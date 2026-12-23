@@ -1,0 +1,6 @@
+{
+  "name": "OpenOBD AI",
+  "description": "Motorsport-styled OBD-II diagnostics with multi-protocol ELM327/Konnwei discovery, live telemetry anomaly detection, technical manual RAG, broken-part photo ID, official web verification, and dual-mode local/cloud AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,71 @@
+package com.example.openobd.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface OpenObdDao {
+    // --- Scan History ---
+    @Query("SELECT * FROM scan_history ORDER BY timestampMs DESC LIMIT 100")
+    fun observeScanHistory(): Flow<List<ScanHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScan(scan: ScanHistoryEntity): Long
+
+    @Query("DELETE FROM scan_history WHERE id = :id")
+    suspend fun deleteScan(id: Long)
+
+    @Query("DELETE FROM scan_history")
+    suspend fun clearScanHistory()
+
+    // --- AI Chat History ---
+    @Query("SELECT * FROM chat_sessions ORDER BY updatedAtMs DESC")
+    fun observeChatSessions(): Flow<List<ChatSessionEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestampMs ASC")
+    fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChatSession(session: ChatSessionEntity): Long
+
+    @Query("UPDATE chat_sessions SET updatedAtMs = :updatedAtMs, backendLabel = :backendLabel WHERE id = :sessionId")
+    suspend fun touchChatSession(sessionId: Long, updatedAtMs: Long, backendLabel: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChatMessage(message: ChatMessageEntity): Long
+
+    @Query("UPDATE chat_messages SET checklistJson = :checklistJson WHERE id = :messageId")
+    suspend fun updateMessageChecklist(messageId: Long, checklistJson: String)
+
+    @Query("DELETE FROM chat_sessions WHERE id = :sessionId")
+    suspend fun deleteChatSession(sessionId: Long)
+
+    // --- Vehicle Profile ---
+    @Query("SELECT * FROM vehicle_profile WHERE id = 1 LIMIT 1")
+    fun observeVehicleProfile(): Flow<VehicleProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVehicleProfile(profile: VehicleProfileEntity)
+
+    // --- Technical Manuals ---
+    @Query("SELECT * FROM manual_documents ORDER BY importedAtMs DESC")
+    fun observeManualDocuments(): Flow<List<ManualDocumentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertManualDocument(doc: ManualDocumentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertManualChunks(chunks: List<ManualChunkEntity>)
+
+    @Query("SELECT * FROM manual_chunks")
+    suspend fun getAllManualChunks(): List<ManualChunkEntity>
+
+    @Query("SELECT * FROM manual_chunks WHERE documentId = :docId ORDER BY pageNumber ASC, id ASC")
+    suspend fun getChunksForDocument(docId: Long): List<ManualChunkEntity>
+
+    @Query("DELETE FROM manual_documents WHERE id = :docId")
+    suspend fun deleteManualDocument(docId: Long)
+}

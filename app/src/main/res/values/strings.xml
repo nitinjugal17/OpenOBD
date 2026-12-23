@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">OpenOBD AI</string>
+    <string name="nav_scanner">Scanner</string>
+    <string name="nav_dashboard">Live</string>
+    <string name="nav_ai">AI Fix</string>
+    <string name="nav_manuals">Manuals</string>
+    <string name="nav_settings">Settings</string>
+</resources>

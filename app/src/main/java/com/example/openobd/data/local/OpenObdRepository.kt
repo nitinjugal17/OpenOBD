@@ -1,0 +1,230 @@
+package com.example.openobd.data.local
+
+import com.example.openobd.domain.ai.PartIdentificationResult
+import com.example.openobd.domain.ai.RepairChecklistStep
+import com.example.openobd.domain.anomaly.AnomalyAlert
+import com.example.openobd.domain.anomaly.TelemetryTrendSummary
+import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.domain.manual.ImportedManualPayload
+import com.example.openobd.domain.manual.ManualChunkItem
+import com.example.openobd.domain.manual.ManualCitation
+import com.example.openobd.domain.manual.ManualDocumentInfo
+import com.example.openobd.domain.manual.OfficialWebCitation
+import com.example.openobd.domain.manual.VehicleProfile
+import com.example.openobd.domain.obd.DtcRecord
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+data class UiChatMessage(
+    val id: Long,
+    val sessionId: Long,
+    val role: String,
+    val content: String,
+    val backendLabel: String,
+    val attachedImagePath: String?,
+    val manualCitations: List<ManualCitation>,
+    val webCitations: List<OfficialWebCitation>,
+    val checklistSteps: List<RepairChecklistStep>,
+    val partIdentification: PartIdentificationResult? = null,
+    val warningBanner: String?,
+    val timestampMs: Long,
+)
+
+class OpenObdRepository(private val dao: OpenObdDao) {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    val scanHistory: Flow<List<ScanHistoryEntity>> = dao.observeScanHistory()
+    val chatSessions: Flow<List<ChatSessionEntity>> = dao.observeChatSessions()
+
+    val vehicleProfile: Flow<VehicleProfile> = dao.observeVehicleProfile().map { entity ->
+        if (entity == null) VehicleProfile()
+        else VehicleProfile(
+            id = entity.id,
+            year = entity.year,
+            make = entity.make,
+            model = entity.model,
+            engine = entity.engine,
+            vin = entity.vin,
+            notes = entity.notes,
+        )
+    }
+
+    val manualDocuments: Flow<List<ManualDocumentInfo>> = dao.observeManualDocuments().map { list ->
+        list.map {
+            ManualDocumentInfo(
+                id = it.id,
+                title = it.title,
+                fileName = it.fileName,
+                mimeType = it.mimeType,
+                pageCount = it.pageCount,
+                chunkCount = it.chunkCount,
+                sizeBytes = it.sizeBytes,
+                importedAtMs = it.importedAtMs,
+            )
+        }
+    }
+
+    fun observeMessages(sessionId: Long): Flow<List<UiChatMessage>> =
+        dao.observeMessages(sessionId).map { rows ->
+            rows.map { r ->
+                UiChatMessage(
+                    id = r.id,
+                    sessionId = r.sessionId,
+                    role = r.role,
+                    content = r.content,
+                    backendLabel = r.backendLabel,
+                    attachedImagePath = r.attachedImagePath,
+                    manualCitations = decodeList(r.manualCitationsJson),
+                    webCitations = decodeList(r.webCitationsJson),
+                    checklistSteps = decodeList(r.checklistJson),
+                    partIdentification = r.partIdentificationJson?.let { raw ->
+                        runCatching { json.decodeFromString<PartIdentificationResult>(raw) }.getOrNull()
+                    },
+                    warningBanner = r.warningBanner,
+                    timestampMs = r.timestampMs,
+                )
+            }
+        }
+
+    suspend fun saveVehicleProfile(profile: VehicleProfile) {
+        dao.upsertVehicleProfile(
+            VehicleProfileEntity(
+                id = 1L,
+                year = profile.year.trim(),
+                make = profile.make.trim(),
+                model = profile.model.trim(),
+                engine = profile.engine.trim(),
+                vin = profile.vin.trim().uppercase(),
+                notes = profile.notes.trim(),
+            )
+        )
+    }
+
+    suspend fun saveScanSnapshot(
+        vehicleLabel: String,
+        adapterName: String,
+        dtcs: List<DtcRecord>,
+        anomalies: List<AnomalyAlert>,
+        trends: TelemetryTrendSummary?,
+        unitSystem: UnitSystem,
+    ) {
+        dao.insertScan(
+            ScanHistoryEntity(
+                timestampMs = System.currentTimeMillis(),
+                vehicleLabel = vehicleLabel,
+                adapterName = adapterName,
+                dtcCount = dtcs.size,
+                anomalyCount = anomalies.size,
+                dtcsJson = json.encodeToString(dtcs),
+                anomaliesSummary = anomalies.joinToString(" | ") { "${it.severity}: ${it.title}" },
+                trendSummaryText = trends?.toPromptBlock(unitSystem).orEmpty(),
+            )
+        )
+    }
+
+    suspend fun deleteScan(id: Long) = dao.deleteScan(id)
+    suspend fun clearScans() = dao.clearScanHistory()
+
+    suspend fun createChatSession(
+        title: String,
+        vehicleLabel: String,
+        backendLabel: String,
+        contextBadge: String,
+    ): Long {
+        val now = System.currentTimeMillis()
+        return dao.insertChatSession(
+            ChatSessionEntity(
+                title = title.take(56).ifBlank { "Diagnostic Session" },
+                vehicleLabel = vehicleLabel,
+                backendLabel = backendLabel,
+                contextBadge = contextBadge,
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        )
+    }
+
+    suspend fun appendMessage(
+        sessionId: Long,
+        role: String,
+        content: String,
+        backendLabel: String = "",
+        attachedImagePath: String? = null,
+        manualCitations: List<ManualCitation> = emptyList(),
+        webCitations: List<OfficialWebCitation> = emptyList(),
+        checklistSteps: List<RepairChecklistStep> = emptyList(),
+        partIdentification: PartIdentificationResult? = null,
+        warningBanner: String? = null,
+    ): Long {
+        val id = dao.insertChatMessage(
+            ChatMessageEntity(
+                sessionId = sessionId,
+                role = role,
+                content = content,
+                backendLabel = backendLabel,
+                attachedImagePath = attachedImagePath,
+                manualCitationsJson = json.encodeToString(manualCitations),
+                webCitationsJson = json.encodeToString(webCitations),
+                checklistJson = json.encodeToString(checklistSteps),
+                partIdentificationJson = partIdentification?.let { json.encodeToString(it) },
+                warningBanner = warningBanner,
+                timestampMs = System.currentTimeMillis(),
+            )
+        )
+        dao.touchChatSession(sessionId, System.currentTimeMillis(), backendLabel)
+        return id
+    }
+
+    suspend fun updateChecklist(messageId: Long, steps: List<RepairChecklistStep>) {
+        dao.updateMessageChecklist(messageId, json.encodeToString(steps))
+    }
+
+    suspend fun deleteChatSession(sessionId: Long) = dao.deleteChatSession(sessionId)
+
+    suspend fun saveImportedManual(payload: ImportedManualPayload): Long {
+        val docId = dao.insertManualDocument(
+            ManualDocumentEntity(
+                title = payload.title,
+                fileName = payload.fileName,
+                mimeType = payload.mimeType,
+                pageCount = payload.pageCount,
+                chunkCount = payload.chunks.size,
+                sizeBytes = payload.sizeBytes,
+                importedAtMs = System.currentTimeMillis(),
+            )
+        )
+        dao.insertManualChunks(
+            payload.chunks.map {
+                ManualChunkEntity(
+                    documentId = docId,
+                    documentTitle = payload.title,
+                    pageNumber = it.pageNumber,
+                    text = it.text,
+                )
+            }
+        )
+        return docId
+    }
+
+    suspend fun getAllManualChunks(): List<ManualChunkItem> =
+        dao.getAllManualChunks().map {
+            ManualChunkItem(
+                id = it.id,
+                documentId = it.documentId,
+                documentTitle = it.documentTitle,
+                pageNumber = it.pageNumber,
+                text = it.text,
+            )
+        }
+
+    suspend fun deleteManual(docId: Long) = dao.deleteManualDocument(docId)
+
+    fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
+
+    private inline fun <reified T> decodeList(raw: String): List<T> {
+        return runCatching { json.decodeFromString<List<T>>(raw) }.getOrDefault(emptyList())
+    }
+}

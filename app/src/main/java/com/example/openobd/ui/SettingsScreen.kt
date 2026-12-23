@@ -1,0 +1,451 @@
+package com.example.openobd.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.openobd.data.settings.UserSettings
+import com.example.openobd.domain.ai.CloudAiProvider
+import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.ui.components.SectionHeader
+import com.example.openobd.ui.components.StatusPill
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CarbonSurface
+import com.example.ui.theme.CrimsonRedline
+import com.example.ui.theme.ElevatedPanel
+import com.example.ui.theme.GunmetalMuted
+import com.example.ui.theme.HairlineDivider
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.OfficialCyan
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SteelSilver
+import com.example.ui.theme.TelemetryEmerald
+
+@Composable
+fun SettingsScreen(
+    settings: UserSettings,
+    modelImportStatus: String?,
+    cloudTestStatus: String?,
+    onSetUnitSystem: (UnitSystem) -> Unit,
+    onUpdateProvider: (CloudAiProvider) -> Unit,
+    onSaveCloudCredentials: (String, String, String) -> Unit,
+    onClearApiKey: () -> Unit,
+    onTestCloudConnection: () -> Unit,
+    onSetForceOffline: (Boolean) -> Unit,
+    onImportLocalModel: (Uri) -> Unit,
+    onClearLocalModel: () -> Unit,
+    onSaveWifiDefaults: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var apiKey by remember(settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
+    var baseUrl by remember(settings.cloudBaseUrl) { mutableStateOf(settings.cloudBaseUrl) }
+    var modelName by remember(settings.cloudModelName) { mutableStateOf(settings.cloudModelName) }
+    var showKey by remember { mutableStateOf(false) }
+
+    var wifiHost by remember(settings.wifiHost) { mutableStateOf(settings.wifiHost) }
+    var wifiPort by remember(settings.wifiPort) { mutableStateOf(settings.wifiPort.toString()) }
+
+    val modelPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportLocalModel(uri)
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBlack),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Text("SETTINGS & GUIDES", style = MaterialTheme.typography.headlineLarge, color = PureWhite)
+            Text(
+                "Units, encrypted API keys, offline Gemma model, and testing walkthroughs",
+                style = MaterialTheme.typography.bodySmall,
+                color = GunmetalMuted,
+            )
+        }
+
+        // Units Toggle
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HairlineDivider),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("MEASUREMENT UNITS", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        UnitSystem.entries.forEach { unit ->
+                            val selected = settings.unitSystem == unit
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetUnitSystem(unit) },
+                                label = { Text(unit.displayName) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CrimsonRedline,
+                                    selectedLabelColor = PureWhite,
+                                    containerColor = ElevatedPanel,
+                                    labelColor = SteelSilver,
+                                ),
+                                modifier = Modifier.testTag("unit_chip_${unit.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cloud AI Credentials (EncryptedSharedPreferences)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Cloud, null, tint = OfficialCyan)
+                            Text("CLOUD AI ENGINE", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                        }
+                        StatusPill(
+                            label = if (settings.isKeyStorageEncrypted) "AES-256" else "PRIVATE",
+                            color = TelemetryEmerald,
+                            dot = false,
+                        )
+                    }
+
+                    Text(
+                        "Supply your own API key to unlock broken-part image identification and live official-website verification (Google Search grounding built into Gemini).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GunmetalMuted,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CloudAiProvider.entries.forEach { provider ->
+                            val selected = settings.cloudProvider == provider
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onUpdateProvider(provider) },
+                                label = { Text(provider.displayName) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficialCyan,
+                                    selectedLabelColor = ObsidianBlack,
+                                    containerColor = ElevatedPanel,
+                                    labelColor = SteelSilver,
+                                ),
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key (stored encrypted on device)") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, null, tint = TelemetryEmerald) },
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = "Toggle key visibility",
+                                    tint = GunmetalMuted,
+                                )
+                            }
+                        },
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = openObdTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_api_key_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = modelName,
+                        onValueChange = { modelName = it },
+                        label = { Text("Model Name") },
+                        singleLine = true,
+                        colors = openObdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("API Base URL") },
+                        singleLine = true,
+                        colors = openObdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSaveCloudCredentials(apiKey, baseUrl, modelName) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("save_cloud_ai_button"),
+                        ) {
+                            Text("Save Key", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onTestCloudConnection,
+                            border = BorderStroke(1.dp, OfficialCyan),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Test Link", color = OfficialCyan)
+                        }
+                        if (settings.cloudApiKey.isNotBlank()) {
+                            IconButton(onClick = {
+                                apiKey = ""
+                                onClearApiKey()
+                            }) {
+                                Icon(Icons.Filled.Delete, "Clear API key", tint = CrimsonRedline)
+                            }
+                        }
+                    }
+
+                    cloudTestStatus?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status.startsWith("OK")) TelemetryEmerald else AmberWarning,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Force Offline / Local-Only Mode", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text("Always route to MediaPipe Gemma even if a Cloud key is saved.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
+                        }
+                        Switch(
+                            checked = settings.forceOfflineMode,
+                            onCheckedChange = onSetForceOffline,
+                            colors = SwitchDefaults.colors(checkedTrackColor = AmberWarning),
+                            modifier = Modifier.testTag("force_offline_switch"),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Local On-Device MediaPipe Gemma Model
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Memory, null, tint = AmberWarning)
+                        Text("OFFLINE MEDIAPIPE LLM", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    }
+
+                    Text(
+                        text = if (settings.localModelPath.isBlank()) {
+                            "No quantized Gemma (.bin / .task) model imported yet."
+                        } else {
+                            "Loaded: ${settings.localModelDisplayName}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (settings.localModelPath.isBlank()) GunmetalMuted else TelemetryEmerald,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberWarning, contentColor = ObsidianBlack),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_gemma_model_button"),
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import .bin / .task", fontWeight = FontWeight.Bold)
+                        }
+                        if (settings.localModelPath.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = onClearLocalModel,
+                                border = BorderStroke(1.dp, HairlineDivider),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("Remove", color = GunmetalMuted)
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = modelImportStatus != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(modelImportStatus.orEmpty(), style = MaterialTheme.typography.labelSmall, color = AmberWarning)
+                            LinearProgressIndicator(
+                                color = AmberWarning,
+                                trackColor = HairlineDivider,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Default Wi-Fi OBD endpoint
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HairlineDivider),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("DEFAULT WI-FI OBD-II SOCKET", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = wifiHost,
+                            onValueChange = { wifiHost = it },
+                            label = { Text("IP Address") },
+                            singleLine = true,
+                            colors = openObdTextFieldColors(),
+                            modifier = Modifier.weight(1.7f),
+                        )
+                        OutlinedTextField(
+                            value = wifiPort,
+                            onValueChange = { wifiPort = it.filter(Char::isDigit) },
+                            label = { Text("Port") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = openObdTextFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onSaveWifiDefaults(wifiHost, wifiPort) },
+                        border = BorderStroke(1.dp, HairlineDivider),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Save Default Endpoint", color = SteelSilver)
+                    }
+                }
+            }
+        }
+
+        // Built-in Step-by-Step Sideload & Simulator Guides
+        item {
+            SectionHeader(title = "Setup & Testing Guides")
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HairlineDivider),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("1. Sideloading a Quantized Gemma Model (Offline AI)", style = MaterialTheme.typography.titleSmall, color = AmberWarning)
+                    Text(
+                        "• Download a MediaPipe-compatible quantized model such as Gemma-3-1B-IT (.task) or Gemma-2-2B-IT (.bin) from Hugging Face (LiteRT Community).\n" +
+                            "• Copy it to your phone Downloads folder and tap 'Import .bin / .task' above — the app copies it into private storage with zero broad storage permissions.\n" +
+                            "• Or push via ADB for dev testing:\n  adb push gemma3-1b-it-int4.task /sdcard/Download/\n  then select it via 'Import .bin / .task'.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SteelSilver,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text("2. Testing With an ELM327 Simulator (Before Real Car)", style = MaterialTheme.typography.titleSmall, color = TelemetryEmerald)
+                    Text(
+                        "• Built-in Mode: Open Scanner → pick any fault scenario (Lean Leak, Overheat, Thermostat Open, Weak Alternator, Idle Misfire, MAF Fault) → tap 'Launch Simulator'. Every reading travels as genuine hex ELM327 frames through the real PID parser, DTC decoder, and Anomaly Detector.\n" +
+                            "• External Simulator: Run ELM327-emulator on a laptop (TCP port 35000) or pair an Arduino/CAN simulator dongle, then enter its IP:35000 under Wi-Fi OBD-II (TCP) or scan Bluetooth.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SteelSilver,
+                    )
+                }
+            }
+        }
+    }
+}

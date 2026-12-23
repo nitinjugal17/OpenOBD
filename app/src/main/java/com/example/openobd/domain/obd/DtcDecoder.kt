@@ -1,0 +1,142 @@
+package com.example.openobd.domain.obd
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class DtcMode(val command: String, val responsePrefix: String, val displayLabel: String) {
+    STORED_03("03", "43", "Stored (03)"),
+    PENDING_07("07", "47", "Pending (07)"),
+    PERMANENT_0A("0A", "4A", "Permanent (0A)"),
+}
+
+@Serializable
+data class DtcRecord(
+    val code: String,
+    val mode: DtcMode,
+    val description: String,
+    val system: String,
+)
+
+/**
+ * Decodes ISO 15765-4 / SAE J1979 DTC responses for Modes 03, 07, and 0A.
+ */
+object DtcDecoder {
+
+    private val dtcDictionary: Map<String, Pair<String, String>> = mapOf(
+        "P0100" to ("Air/Fuel Metering" to "Mass or Volume Air Flow (MAF) Circuit Malfunction"),
+        "P0101" to ("Air/Fuel Metering" to "MAF Sensor Range/Performance Problem"),
+        "P0102" to ("Air/Fuel Metering" to "MAF Sensor Circuit Low Input"),
+        "P0103" to ("Air/Fuel Metering" to "MAF Sensor Circuit High Input"),
+        "P0106" to ("Air/Fuel Metering" to "MAP Sensor Range/Performance Problem"),
+        "P0113" to ("Air/Fuel Metering" to "Intake Air Temp (IAT) Sensor High Input"),
+        "P0118" to ("Cooling System" to "Engine Coolant Temp (ECT) Sensor High Input"),
+        "P0128" to ("Cooling System" to "Coolant Thermostat Below Regulating Temperature"),
+        "P0130" to ("O2 Sensor" to "O2 Sensor Circuit Malfunction (Bank 1 Sensor 1)"),
+        "P0133" to ("O2 Sensor" to "O2 Sensor Slow Response (Bank 1 Sensor 1)"),
+        "P0171" to ("Fuel Trim" to "System Too Lean (Bank 1) — Vacuum leak, weak pump, or dirty MAF"),
+        "P0172" to ("Fuel Trim" to "System Too Rich (Bank 1) — Leaking injector, stuck purge, or skewed MAF"),
+        "P0174" to ("Fuel Trim" to "System Too Lean (Bank 2)"),
+        "P0175" to ("Fuel Trim" to "System Too Rich (Bank 2)"),
+        "P0217" to ("Cooling System" to "Engine Overtemperature Condition"),
+        "P0300" to ("Ignition / Misfire" to "Random / Multiple Cylinder Misfire Detected"),
+        "P0301" to ("Ignition / Misfire" to "Cylinder 1 Misfire Detected"),
+        "P0302" to ("Ignition / Misfire" to "Cylinder 2 Misfire Detected"),
+        "P0303" to ("Ignition / Misfire" to "Cylinder 3 Misfire Detected"),
+        "P0304" to ("Ignition / Misfire" to "Cylinder 4 Misfire Detected"),
+        "P0305" to ("Ignition / Misfire" to "Cylinder 5 Misfire Detected"),
+        "P0306" to ("Ignition / Misfire" to "Cylinder 6 Misfire Detected"),
+        "P0335" to ("Ignition / Timing" to "Crankshaft Position Sensor 'A' Circuit Malfunction"),
+        "P0340" to ("Ignition / Timing" to "Camshaft Position Sensor 'A' Circuit Malfunction"),
+        "P0401" to ("Emissions / EGR" to "Exhaust Gas Recirculation Flow Insufficient"),
+        "P0420" to ("Emissions / Catalyst" to "Catalyst System Efficiency Below Threshold (Bank 1)"),
+        "P0430" to ("Emissions / Catalyst" to "Catalyst System Efficiency Below Threshold (Bank 2)"),
+        "P0442" to ("EVAP System" to "EVAP Emission Control System Small Leak"),
+        "P0455" to ("EVAP System" to "EVAP Emission Control System Large Leak"),
+        "P0456" to ("EVAP System" to "EVAP System Very Small Leak Detected"),
+        "P0507" to ("Idle Control" to "Idle Air Control System RPM Higher Than Expected"),
+        "P0562" to ("Charging System" to "System Voltage Low — Weak battery or failing alternator"),
+        "P0563" to ("Charging System" to "System Voltage High — Overcharging regulator"),
+        "P0700" to ("Transmission" to "Transmission Control System Malfunction (MIL Request)"),
+        "C0035" to ("Chassis / ABS" to "Left Front Wheel Speed Sensor Circuit"),
+        "B0001" to ("Body / Airbag" to "Driver Frontal Stage 1 Deployment Control"),
+        "U0100" to ("Network / CAN" to "Lost Communication with ECM/PCM 'A'"),
+        "U0101" to ("Network / CAN" to "Lost Communication with TCM"),
+    )
+
+    fun decodeResponse(mode: DtcMode, rawResponse: String): List<DtcRecord> {
+        val cleaned = rawResponse
+            .uppercase()
+            .replace("NO DATA", "")
+            .replace("SEARCHING...", "")
+            .replace(Regex("[^0-9A-F]"), "")
+
+        val idx = cleaned.indexOf(mode.responsePrefix)
+        if (idx < 0) return emptyList()
+
+        val payload = cleaned.substring(idx + 2)
+        if (payload.length < 2) return emptyList()
+
+        // CAN / ISO 15765-4 frames include a 1-byte DTC count right after 43/47/4A.
+        val bytesHex = if (payload.length >= 2 && (payload.length % 4 == 2)) {
+            val count = payload.substring(0, 2).toIntOrNull(16) ?: 0
+            if (count == 0) return emptyList()
+            payload.substring(2)
+        } else {
+            payload
+        }
+
+        val results = mutableListOf<DtcRecord>()
+        var i = 0
+        while (i + 3 < bytesHex.length) {
+            val chunk = bytesHex.substring(i, i + 4)
+            i += 4
+            if (chunk == "0000") continue
+            val code = decodePairToCode(chunk) ?: continue
+            val (system, description) = lookup(code)
+            if (results.none { it.code == code }) {
+                results.add(
+                    DtcRecord(
+                        code = code,
+                        mode = mode,
+                        description = description,
+                        system = system,
+                    )
+                )
+            }
+        }
+        return results
+    }
+
+    fun lookup(code: String): Pair<String, String> {
+        val normalized = code.uppercase()
+        dtcDictionary[normalized]?.let { return it }
+        val system = when {
+            normalized.startsWith("P01") || normalized.startsWith("P02") -> "Fuel & Air Metering"
+            normalized.startsWith("P03") -> "Ignition / Misfire"
+            normalized.startsWith("P04") -> "Auxiliary Emissions"
+            normalized.startsWith("P05") -> "Vehicle Speed & Idle / Electrical"
+            normalized.startsWith("P06") -> "Computer & Output Circuits"
+            normalized.startsWith("P07") || normalized.startsWith("P08") -> "Transmission"
+            normalized.startsWith("C") -> "Chassis / ABS"
+            normalized.startsWith("B") -> "Body / Restraints"
+            normalized.startsWith("U") -> "CAN / Network Bus"
+            else -> "Powertrain"
+        }
+        return system to "Diagnostic trouble code $normalized (verify exact OEM definition in manual or official source)"
+    }
+
+    private fun decodePairToCode(fourHex: String): String? {
+        val a = fourHex.substring(0, 2).toIntOrNull(16) ?: return null
+        val b = fourHex.substring(2, 4).toIntOrNull(16) ?: return null
+        val typeChar = when ((a ushr 6) and 0x03) {
+            0 -> 'P'
+            1 -> 'C'
+            2 -> 'B'
+            else -> 'U'
+        }
+        val secondDigit = (a ushr 4) and 0x03
+        val thirdChar = "%X".format(a and 0x0F)
+        val rest = "%02X".format(b)
+        return "$typeChar$secondDigit$thirdChar$rest"
+    }
+}
