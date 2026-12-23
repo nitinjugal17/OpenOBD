@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import java.util.Locale
 
 /**
  * Full-fidelity virtual ELM327 v1.5 adapter responding with real hex OBD-II frames.
@@ -84,7 +85,7 @@ class SimulatedElm327Transport(
             "ATZ" -> "ELM327 v1.5"
             "ATE0", "ATL0", "ATS0", "ATSP0", "ATSP6", "ATH0" -> "OK"
             "ATDP" -> "AUTO, ISO 15765-4 (CAN 11/500)"
-            "ATRV" -> String.format("%.1fV", computeVoltage(scenario))
+            "ATRV" -> String.format(Locale.US, "%.1fV", computeVoltage(scenario))
             // Supported PIDs bitmask:
             // 0100: 04,05,06,07,0B,0C,0D,0F,10,11,20 -> 0x1E1F8001? Let's compute accurately:
             // Bit31=01, Bit28=04, Bit27=05, Bit26=06, Bit25=07, Bit21=0B, Bit20=0C, Bit19=0D,
@@ -273,19 +274,21 @@ class SimulatedElm327Transport(
     private fun encodeDtcResponse(modeHeader: String, dtcs: List<String>): String {
         if (dtcs.isEmpty()) return "${modeHeader}00"
         val encoded = dtcs.joinToString("") { code ->
-            val prefixNibble = when (code.firstOrNull()?.uppercaseChar()) {
+            val safe = code.trim().uppercase()
+            if (safe.length < 5) return@joinToString "0000"
+            val prefixNibble = when (safe[0]) {
                 'P' -> 0
                 'C' -> 4
                 'B' -> 8
                 'U' -> 12
                 else -> 0
             }
-            val second = code.getOrNull(1)?.digitToIntOrNull() ?: 0
-            val a = ((prefixNibble + second) shl 4) or (code.getOrNull(2)?.digitToIntOrNull(16) ?: 0)
-            val b = code.substring(3, 5).toIntOrNull(16) ?: 0
-            "%02X%02X".format(a and 0xFF, b and 0xFF)
+            val second = safe[1].digitToIntOrNull() ?: 0
+            val a = ((prefixNibble + second) shl 4) or (safe[2].digitToIntOrNull(16) ?: 0)
+            val b = safe.substring(3, 5).toIntOrNull(16) ?: 0
+            String.format(Locale.US, "%02X%02X", a and 0xFF, b and 0xFF)
         }
-        return "$modeHeader%02X$encoded".format(dtcs.size)
+        return String.format(Locale.US, "%s%02X%s", modeHeader, dtcs.size, encoded)
     }
 
     private fun Boolean.toInt(): Int = if (this) 1 else 0

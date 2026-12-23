@@ -109,7 +109,7 @@ fun LiveDashboardScreen(
     val (coolantVal, coolantUnit) = UnitFormatter.formatTemp(snapshot?.coolantTempC, unitSystem)
     val (iatVal, iatUnit) = UnitFormatter.formatTemp(snapshot?.intakeAirTempC, unitSystem)
     val (mapVal, mapUnit) = UnitFormatter.formatPressure(snapshot?.mapKpa, unitSystem)
-    val voltVal = snapshot?.voltageV?.let { String.format("%.1f", it) } ?: "--"
+    val voltVal = snapshot?.voltageV?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "--"
 
     val combinedTrim = snapshot?.combinedFuelTrimPercent
     val trimAlert = combinedTrim != null && abs(combinedTrim) > 15.0

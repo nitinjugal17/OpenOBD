@@ -2,6 +2,7 @@ package com.example.openobd.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -305,8 +306,10 @@ fun AiMechanicScreen(
                         onToggleStep = { stepId -> onToggleChecklistStep(msg, stepId) },
                         onReScanVehicle = onReScanVehicle,
                         onOpenUrl = { url ->
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            if (url.startsWith("https://") || url.startsWith("http://")) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                }
                             }
                         },
                         onInspectCitation = { cite -> previewCitation = cite },

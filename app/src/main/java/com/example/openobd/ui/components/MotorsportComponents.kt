@@ -87,9 +87,9 @@ fun TachometerArcGauge(
     speedText: String,
     speedUnit: String,
     voltageText: String,
+    modifier: Modifier = Modifier,
     maxRpm: Float = 8000f,
     redlineStart: Float = 6200f,
-    modifier: Modifier = Modifier,
 ) {
     val targetFraction = ((rpm ?: 0.0).toFloat() / maxRpm).coerceIn(0f, 1f)
     val animatedFraction by animateFloatAsState(
@@ -457,9 +457,9 @@ fun StatusPill(
 @Composable
 fun SectionHeader(
     title: String,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     trailing: @Composable (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -489,10 +489,10 @@ fun EmptyStateCard(
     icon: ImageVector,
     title: String,
     description: String,
+    modifier: Modifier = Modifier,
     accent: Color = TelemetryEmerald,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),

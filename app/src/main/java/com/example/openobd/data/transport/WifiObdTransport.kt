@@ -56,8 +56,8 @@ class WifiObdTransport(
 
     override suspend fun connect() = withContext(Dispatchers.IO) {
         _connectionState.value = ConnectionState.CONNECTING
+        val tcp = Socket()
         try {
-            val tcp = Socket()
             tcp.tcpNoDelay = true
             tcp.connect(InetSocketAddress(host, port), connectTimeoutMs)
             socket = tcp
@@ -66,6 +66,7 @@ class WifiObdTransport(
             _connectionState.value = ConnectionState.CONNECTED
             startReaderLoop()
         } catch (t: Throwable) {
+            runCatching { tcp.close() }
             disconnect()
             _connectionState.value = ConnectionState.ERROR
             throw t

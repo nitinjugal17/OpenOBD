@@ -81,7 +81,7 @@ fun SettingsScreen(
     onUpdateProvider: (CloudAiProvider) -> Unit,
     onSaveCloudCredentials: (String, String, String) -> Unit,
     onClearApiKey: () -> Unit,
-    onTestCloudConnection: () -> Unit,
+    onTestCloudConnection: (String, String, String) -> Unit,
     onSetForceOffline: (Boolean) -> Unit,
     onImportLocalModel: (Uri) -> Unit,
     onClearLocalModel: () -> Unit,
@@ -257,7 +257,7 @@ fun SettingsScreen(
                             Text("Save Key", fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
-                            onClick = onTestCloudConnection,
+                            onClick = { onTestCloudConnection(apiKey, baseUrl, modelName) },
                             border = BorderStroke(1.dp, OfficialCyan),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f),

@@ -2,6 +2,7 @@ package com.example.openobd.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -377,8 +378,10 @@ fun ManualsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)))
+                                        if (link.url.startsWith("https://") || link.url.startsWith("http://")) {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, link.url.toUri()))
+                                            }
                                         }
                                     },
                                 color = CarbonSurface,

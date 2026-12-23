@@ -25,7 +25,7 @@ object UnitFormatter {
     fun formatPressure(kpa: Double?, units: UnitSystem): Pair<String, String> = when {
         kpa == null -> "--" to if (units == UnitSystem.METRIC) "kPa" else "psi"
         units == UnitSystem.METRIC -> "${kpa.roundToInt()}" to "kPa"
-        else -> String.format("%.1f", kpa * 0.145038) to "psi"
+        else -> String.format(java.util.Locale.US, "%.1f", kpa * 0.145038) to "psi"
     }
 }
 

@@ -2,6 +2,7 @@ package com.example.openobd.data.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.openobd.data.transport.WifiObdTransport
@@ -37,7 +38,7 @@ data class UserSettings(
 
 /**
  * Stores user-supplied Cloud AI API keys securely using EncryptedSharedPreferences
- * (AES-256-GCM MasterKey). Falls back safely only if Android Keystore throws on a broken emulator.
+ * (AES-256-GCM MasterKey). Falls back safely only if Android Keystore is unavailable.
  */
 class SettingsRepository(context: Context) {
 
@@ -97,11 +98,11 @@ class SettingsRepository(context: Context) {
         val current = _settings.value
         val newBase = provider.defaultBaseUrl
         val newModel = provider.defaultModel
-        prefs.edit()
-            .putString(KEY_PROVIDER, provider.name)
-            .putString(KEY_BASE_URL, newBase)
-            .putString(KEY_MODEL_NAME, newModel)
-            .apply()
+        prefs.edit {
+            putString(KEY_PROVIDER, provider.name)
+            putString(KEY_BASE_URL, newBase)
+            putString(KEY_MODEL_NAME, newModel)
+        }
         _settings.value = current.copy(
             cloudProvider = provider,
             cloudBaseUrl = newBase,
@@ -113,11 +114,11 @@ class SettingsRepository(context: Context) {
         val cleanBase = baseUrl.trim().ifBlank { _settings.value.cloudProvider.defaultBaseUrl }
         val cleanModel = modelName.trim().ifBlank { _settings.value.cloudProvider.defaultModel }
         val cleanKey = apiKey.trim()
-        prefs.edit()
-            .putString(KEY_API_KEY, cleanKey)
-            .putString(KEY_BASE_URL, cleanBase)
-            .putString(KEY_MODEL_NAME, cleanModel)
-            .apply()
+        prefs.edit {
+            putString(KEY_API_KEY, cleanKey)
+            putString(KEY_BASE_URL, cleanBase)
+            putString(KEY_MODEL_NAME, cleanModel)
+        }
         _settings.value = _settings.value.copy(
             cloudApiKey = cleanKey,
             cloudBaseUrl = cleanBase,
@@ -126,53 +127,53 @@ class SettingsRepository(context: Context) {
     }
 
     fun clearApiKey() {
-        prefs.edit().remove(KEY_API_KEY).apply()
+        prefs.edit { remove(KEY_API_KEY) }
         _settings.value = _settings.value.copy(cloudApiKey = "")
     }
 
     fun setForceOfflineMode(offline: Boolean) {
-        prefs.edit().putBoolean(KEY_FORCE_OFFLINE, offline).apply()
+        prefs.edit { putBoolean(KEY_FORCE_OFFLINE, offline) }
         _settings.value = _settings.value.copy(forceOfflineMode = offline)
     }
 
     fun setLocalModel(path: String, displayName: String) {
-        prefs.edit()
-            .putString(KEY_LOCAL_MODEL_PATH, path)
-            .putString(KEY_LOCAL_MODEL_NAME, displayName)
-            .apply()
+        prefs.edit {
+            putString(KEY_LOCAL_MODEL_PATH, path)
+            putString(KEY_LOCAL_MODEL_NAME, displayName)
+        }
         _settings.value = _settings.value.copy(localModelPath = path, localModelDisplayName = displayName)
     }
 
     fun clearLocalModel() {
-        prefs.edit()
-            .remove(KEY_LOCAL_MODEL_PATH)
-            .remove(KEY_LOCAL_MODEL_NAME)
-            .apply()
+        prefs.edit {
+            remove(KEY_LOCAL_MODEL_PATH)
+            remove(KEY_LOCAL_MODEL_NAME)
+        }
         _settings.value = _settings.value.copy(localModelPath = "", localModelDisplayName = "")
     }
 
     fun setUnitSystem(unitSystem: UnitSystem) {
-        prefs.edit().putString(KEY_UNIT_SYSTEM, unitSystem.name).apply()
+        prefs.edit { putString(KEY_UNIT_SYSTEM, unitSystem.name) }
         _settings.value = _settings.value.copy(unitSystem = unitSystem)
     }
 
     fun setWifiEndpoint(host: String, port: Int) {
         val cleanHost = host.trim().ifBlank { WifiObdTransport.DEFAULT_HOST }
         val cleanPort = port.takeIf { it in 1..65535 } ?: WifiObdTransport.DEFAULT_PORT
-        prefs.edit()
-            .putString(KEY_WIFI_HOST, cleanHost)
-            .putInt(KEY_WIFI_PORT, cleanPort)
-            .apply()
+        prefs.edit {
+            putString(KEY_WIFI_HOST, cleanHost)
+            putInt(KEY_WIFI_PORT, cleanPort)
+        }
         _settings.value = _settings.value.copy(wifiHost = cleanHost, wifiPort = cleanPort)
     }
 
     fun setCheckOfficialSourcesDefault(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_CHECK_OFFICIAL, enabled).apply()
+        prefs.edit { putBoolean(KEY_CHECK_OFFICIAL, enabled) }
         _settings.value = _settings.value.copy(checkOfficialSourcesDefault = enabled)
     }
 
     fun setSearchManualsDefault(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SEARCH_MANUALS, enabled).apply()
+        prefs.edit { putBoolean(KEY_SEARCH_MANUALS, enabled) }
         _settings.value = _settings.value.copy(searchManualsDefault = enabled)
     }
 

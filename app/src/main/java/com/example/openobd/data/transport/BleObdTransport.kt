@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.os.Build
 import com.example.openobd.domain.transport.ConnectionState
 import com.example.openobd.domain.transport.ObdDevice
@@ -114,7 +115,10 @@ class BleObdTransport(
                 val pending = CompletableDeferred<Unit>()
                 descriptorDeferred = pending
                 val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == 0
+                    gatt.writeDescriptor(
+                        cccd,
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    ) == BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
                     cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
@@ -192,12 +196,7 @@ class BleObdTransport(
         val deferred = CompletableDeferred<Unit>()
         connectDeferred = deferred
 
-        gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            remote.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        } else {
-            @Suppress("DEPRECATION")
-            remote.connectGatt(context, false, gattCallback)
-        }
+        gatt = remote.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
 
         try {
             withTimeout(12_000L) {
@@ -234,7 +233,7 @@ class BleObdTransport(
             writeDeferred = pending
 
             val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                activeGatt.writeCharacteristic(target, chunk, writeType) == 0
+                activeGatt.writeCharacteristic(target, chunk, writeType) == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 target.writeType = writeType
@@ -257,6 +256,12 @@ class BleObdTransport(
 
     @SuppressLint("MissingPermission")
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
+        connectDeferred?.cancel()
+        descriptorDeferred?.cancel()
+        writeDeferred?.cancel()
+        connectDeferred = null
+        descriptorDeferred = null
+        writeDeferred = null
         runCatching {
             gatt?.disconnect()
             gatt?.close()

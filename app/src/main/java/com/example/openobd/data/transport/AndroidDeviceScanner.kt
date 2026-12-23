@@ -81,7 +81,7 @@ class AndroidDeviceScanner(
                     btDevice ?: return
                     val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
                         .takeIf { it != Short.MIN_VALUE }?.toInt()
-                    val name = btDevice.name ?: "Classic BT Serial"
+                    val name = runCatching { btDevice.name }.getOrNull() ?: "Classic BT Serial"
                     upsertDevice(
                         ObdDevice(
                             id = "spp:${btDevice.address}",

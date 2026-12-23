@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +73,11 @@ class Elm327ProtocolEngine(
         _initStepLog.value = emptyList()
     }
 
+    fun release() {
+        detachTransport()
+        engineScope.cancel()
+    }
+
     private fun onChunkReceived(chunk: String) {
         synchronized(responseBuffer) {
             responseBuffer.append(chunk)
@@ -107,8 +113,9 @@ class Elm327ProtocolEngine(
                 val result = withTimeoutOrNull(timeoutMs) { deferred.await() } ?: "TIMEOUT"
                 lastResult = result
                 val upper = result.uppercase()
-                val shouldRetry = upper.contains("BUS INIT") && upper.contains("ERROR") ||
-                    upper == "NO DATA"
+                val shouldRetry = (upper.contains("BUS INIT") && upper.contains("ERROR")) ||
+                    upper == "NO DATA" ||
+                    upper.contains("UNABLE TO CONNECT")
                 if (!shouldRetry || attempt == retries) {
                     return@withLock result
                 }

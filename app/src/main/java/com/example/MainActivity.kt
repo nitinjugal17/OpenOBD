@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.openobd.ui.AiMechanicScreen
@@ -70,17 +71,17 @@ import com.example.ui.theme.PureWhite
 
 private data class NavDestination(
     val tab: AppTab,
-    val label: String,
+    val labelRes: Int,
     val activeIcon: ImageVector,
     val inactiveIcon: ImageVector,
 )
 
 private val navItems = listOf(
-    NavDestination(AppTab.SCANNER, "Scanner", Icons.Filled.BluetoothSearching, Icons.Outlined.BluetoothSearching),
-    NavDestination(AppTab.DASHBOARD, "Live", Icons.Filled.Speed, Icons.Outlined.Speed),
-    NavDestination(AppTab.AI_MECHANIC, "AI Fix", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    NavDestination(AppTab.MANUALS, "Manuals", Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
-    NavDestination(AppTab.SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
+    NavDestination(AppTab.SCANNER, R.string.nav_scanner, Icons.Filled.BluetoothSearching, Icons.Outlined.BluetoothSearching),
+    NavDestination(AppTab.DASHBOARD, R.string.nav_dashboard, Icons.Filled.Speed, Icons.Outlined.Speed),
+    NavDestination(AppTab.AI_MECHANIC, R.string.nav_ai, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    NavDestination(AppTab.MANUALS, R.string.nav_manuals, Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+    NavDestination(AppTab.SETTINGS, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
 class MainActivity : ComponentActivity() {
@@ -182,11 +183,11 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                                     ) {
                                         Icon(
                                             imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
-                                            contentDescription = dest.label,
+                                            contentDescription = stringResource(dest.labelRes),
                                         )
                                     }
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(stringResource(dest.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = PureWhite,
                                     selectedTextColor = CrimsonRedline,
@@ -219,10 +220,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
-                                        contentDescription = dest.label,
+                                        contentDescription = stringResource(dest.labelRes),
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(stringResource(dest.labelRes)) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = PureWhite,
                                     selectedTextColor = CrimsonRedline,

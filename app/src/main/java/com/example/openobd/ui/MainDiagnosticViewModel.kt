@@ -707,7 +707,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _uiMessages.tryEmit("Wi-Fi OBD endpoint saved ($host:$port)")
     }
 
-    fun testCloudConnection() {
+    fun testCloudConnection(apiKey: String, baseUrl: String, model: String) {
+        settingsRepository.updateCloudCredentials(apiKey, baseUrl, model)
         viewModelScope.launch {
             _cloudTestStatus.value = "Testing connection…"
             val res = cloudEngine.testConnection()
@@ -774,6 +775,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         super.onCleared()
         scanner.stopScan()
         disconnectInternal()
+        protocolEngine.release()
         aiRouter.release()
     }
 }
