@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="camera_photos" path="camera_photos/" />
+    <cache-path name="telemetry_exports" path="telemetry_exports/" />
     <files-path name="part_photos" path="part_photos/" />
 </paths>

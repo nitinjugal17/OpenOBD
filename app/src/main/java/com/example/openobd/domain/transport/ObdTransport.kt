@@ -42,6 +42,7 @@ enum class SimulatorScenario(
     FAILING_ALTERNATOR("Weak Alternator", "12.6V running, P0562", "VOLT"),
     IDLE_INSTABILITY("Idle / Misfire Risk", "Warm idle ±190 RPM, P0300", "IDLE"),
     MAF_FAULT("MAF Plausibility", "High RPM/load, MAF 1.9 g/s", "MAF"),
+    DIESEL_DPF_HIGH_SOOT("Diesel DPF Soot", "BS6 CRDi · 78% soot, P2002", "DPF"),
 }
 
 /**

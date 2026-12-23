@@ -98,3 +98,27 @@ data class ManualChunkEntity(
     val pageNumber: Int,
     val text: String,
 )
+
+@Entity(tableName = "drag_runs")
+data class DragRunEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long,
+    val vehicleLabel: String,
+    val sourceMode: String,
+    val usedRollout: Boolean,
+    val isSimulated: Boolean,
+    val zeroTo60KmhSec: Double?,
+    val zeroTo100KmhSec: Double?,
+    val zeroTo60MphSec: Double?,
+    val sixtyFtSec: Double?,
+    val eighthMileSec: Double?,
+    val eighthMileTrapKmh: Double?,
+    val quarterMileSec: Double?,
+    val quarterMileTrapKmh: Double?,
+    val peakSpeedKmh: Double,
+    val peakAccelG: Double,
+    val maxRpm: Double?,
+    val slopePercent: Double?,
+    val sampleCount: Int,
+    val telemetryJson: String,
+)

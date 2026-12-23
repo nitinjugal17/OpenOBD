@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,15 +19,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,30 +54,59 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.openobd.domain.alerts.TriggeredTelemetryAlert
 import com.example.openobd.domain.anomaly.AnomalyAlert
+import com.example.openobd.ui.alerts.TelemetryAlertHudBanner
+import com.example.openobd.domain.anomaly.RollingTrendPoint
 import com.example.openobd.domain.anomaly.UnitFormatter
 import com.example.openobd.domain.anomaly.UnitSystem
 import com.example.openobd.domain.anomaly.VehicleHealthSnapshot
+import com.example.openobd.domain.dashboard.DashboardLayoutConfig
+import com.example.openobd.domain.dashboard.DashboardPreset
+import com.example.openobd.domain.dashboard.GaugeSkinTheme
+import com.example.openobd.domain.dashboard.GaugeTileStyle
+import com.example.openobd.domain.dashboard.TelemetryMetric
+import com.example.openobd.domain.fuel.FuelEconomySnapshot
+import com.example.openobd.domain.obd.AllUnitsSensorReport
+import com.example.openobd.domain.obd.DpfHealthLevel
+import com.example.openobd.domain.obd.DpfSnapshot
+import com.example.openobd.domain.obd.DtcCleanupOutcome
+import com.example.openobd.domain.obd.DtcCleanupReport
 import com.example.openobd.domain.obd.DtcMode
 import com.example.openobd.domain.obd.DtcRecord
+import com.example.openobd.domain.obd.EcuDeepInfo
 import com.example.openobd.domain.transport.ConnectionState
 import com.example.openobd.domain.transport.SimulatorScenario
 import com.example.openobd.domain.transport.TransportType
 import com.example.openobd.ui.components.AnomalyBannerCard
 import com.example.openobd.ui.components.EmptyStateCard
+import com.example.openobd.ui.components.FuelEconomyTripCard
+import com.example.openobd.ui.components.LocalGaugeSkin
+import com.example.openobd.ui.components.MiniArcGaugeTile
+import com.example.openobd.ui.components.PrimaryTelemetryHeroGauge
+import com.example.openobd.domain.dyno.DynoVehicleConfig
+import com.example.openobd.domain.dyno.LivePowerPeakSummary
+import com.example.openobd.domain.dyno.LivePowerSample
+import com.example.openobd.domain.dyno.PowerEstimationMode
+import com.example.openobd.domain.dyno.PowerFuelProfile
+import com.example.openobd.ui.components.LivePowerTorqueChartCard
+import com.example.openobd.ui.components.RollingTelemetryChartCard
 import com.example.openobd.ui.components.SectionHeader
+import com.example.openobd.ui.components.ShiftLightStrip
 import com.example.openobd.ui.components.StatusPill
-import com.example.openobd.ui.components.TachometerArcGauge
-import com.example.openobd.ui.components.TelemetryTile
+import com.example.openobd.ui.components.TelemetryBarTile
+import com.example.openobd.ui.components.toPalette
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CrimsonRedline
@@ -75,10 +117,8 @@ import com.example.ui.theme.HairlineDivider
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OfficialCyan
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.RedlineGlow
 import com.example.ui.theme.SteelSilver
 import com.example.ui.theme.TelemetryEmerald
-import kotlin.math.abs
 
 @Composable
 fun LiveDashboardScreen(
@@ -88,41 +128,110 @@ fun LiveDashboardScreen(
     dtcs: List<DtcRecord>,
     isBusyDtc: Boolean,
     unitSystem: UnitSystem,
+    onSetUnitSystem: (UnitSystem) -> Unit,
+    dashboardLayout: DashboardLayoutConfig,
+    sessionPeaks: Map<TelemetryMetric, Double>,
+    fuelEconomy: FuelEconomySnapshot,
+    rollingTrends: List<RollingTrendPoint>,
+    onClearRollingTrends: () -> Unit,
+    ecuInfo: EcuDeepInfo?,
+    cleanupReport: DtcCleanupReport?,
+    dtcClearLocked: Boolean,
+    onOpenEcuScreen: () -> Unit,
+    onOpenTerminal: (startOnFlashTab: Boolean) -> Unit,
+    onResetTripEconomy: () -> Unit,
+    onOpenDragSuite: () -> Unit,
+    onOpenDyno: () -> Unit = {},
+    livePowerSamples: List<LivePowerSample> = emptyList(),
+    livePowerPeak: LivePowerPeakSummary = LivePowerPeakSummary(),
+    dynoConfig: DynoVehicleConfig = DynoVehicleConfig.DEFAULT,
+    livePowerFuelProfile: PowerFuelProfile = PowerFuelProfile.GASOLINE,
+    livePowerMode: PowerEstimationMode = PowerEstimationMode.MAF_RPM,
+    onSelectLivePowerFuelProfile: (PowerFuelProfile) -> Unit = {},
+    onSelectLivePowerMode: (PowerEstimationMode) -> Unit = {},
+    onUpdateVehicleWeightKg: (Double) -> Unit = {},
+    onResetLivePowerChart: () -> Unit = {},
+    onOpenFullScan: () -> Unit = {},
+    allSensorsReport: AllUnitsSensorReport? = null,
+    onOpenAllSensors: () -> Unit = {},
+    dpfSnapshot: DpfSnapshot? = null,
+    onOpenDpfScreen: () -> Unit = {},
+    onOpenProSuite: () -> Unit = {},
+    activeCustomAlerts: List<TriggeredTelemetryAlert> = emptyList(),
+    alertMasterMute: Boolean = false,
+    alertVisualPulse: Boolean = true,
+    onOpenAlertsScreen: () -> Unit = {},
+    onToggleAlertsMute: () -> Unit = {},
+    onApplyPreset: (DashboardPreset) -> Unit,
+    onSetHeroMetric: (TelemetryMetric) -> Unit,
+    onSetSecondaryLeft: (TelemetryMetric) -> Unit,
+    onSetSecondaryRight: (TelemetryMetric) -> Unit,
+    onSetTileStyle: (GaugeTileStyle) -> Unit,
+    onSetSkinTheme: (GaugeSkinTheme) -> Unit,
+    onSetShowShiftLights: (Boolean) -> Unit,
+    onSetRedlineConfig: (maxRpm: Int, redlineRpm: Int) -> Unit,
+    onMovePinnedMetric: (fromIndex: Int, toIndex: Int) -> Unit,
+    onTogglePinnedMetric: (TelemetryMetric) -> Unit,
+    onResetDashboardLayout: () -> Unit,
+    onResetSessionPeaks: () -> Unit,
     onSelectScenario: (SimulatorScenario) -> Unit,
     onDiagnoseAnomaly: (AnomalyAlert) -> Unit,
     onRefreshDtcs: () -> Unit,
     onClearDtcs: () -> Unit,
     onSaveScan: () -> Unit,
     onShareReport: () -> Unit,
+    sessionSampleCount: Int = 0,
+    onExportSession: (com.example.openobd.domain.export.SessionExportFormat) -> Unit = {},
     onOpenPartCamera: () -> Unit,
     onGoToScanner: () -> Unit,
     onStartSimulator: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showCustomizerSheet by remember { mutableStateOf(false) }
+    var isEditingLayout by remember { mutableStateOf(false) }
     var selectedDtcFilter by remember { mutableStateOf<DtcMode?>(null) }
 
     val isConnected = connection.state == ConnectionState.CONNECTED
     val isSimulator = connection.activeDevice?.transportType == TransportType.SIMULATOR
+    val usesAtrvFallback = connection.initReport?.usesAtrvFallback == true
 
-    val (speedVal, speedUnit) = UnitFormatter.formatSpeed(snapshot?.speedKmh, unitSystem)
-    val (coolantVal, coolantUnit) = UnitFormatter.formatTemp(snapshot?.coolantTempC, unitSystem)
-    val (iatVal, iatUnit) = UnitFormatter.formatTemp(snapshot?.intakeAirTempC, unitSystem)
-    val (mapVal, mapUnit) = UnitFormatter.formatPressure(snapshot?.mapKpa, unitSystem)
-    val voltVal = snapshot?.voltageV?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "--"
+    val heroFormatted = dashboardLayout.heroMetric.formatMetric(
+        snapshot = snapshot,
+        unitSystem = unitSystem,
+        peakRaw = sessionPeaks[dashboardLayout.heroMetric],
+        usesAtrvFallback = usesAtrvFallback,
+        maxRpmOverride = dashboardLayout.maxRpm,
+        redlineRpmOverride = dashboardLayout.redlineRpm,
+        fuelEconomy = fuelEconomy,
+    )
+    val leftFormatted = dashboardLayout.heroSecondaryLeft.formatMetric(
+        snapshot = snapshot,
+        unitSystem = unitSystem,
+        peakRaw = sessionPeaks[dashboardLayout.heroSecondaryLeft],
+        usesAtrvFallback = usesAtrvFallback,
+        maxRpmOverride = dashboardLayout.maxRpm,
+        redlineRpmOverride = dashboardLayout.redlineRpm,
+        fuelEconomy = fuelEconomy,
+    )
+    val rightFormatted = dashboardLayout.heroSecondaryRight.formatMetric(
+        snapshot = snapshot,
+        unitSystem = unitSystem,
+        peakRaw = sessionPeaks[dashboardLayout.heroSecondaryRight],
+        usesAtrvFallback = usesAtrvFallback,
+        maxRpmOverride = dashboardLayout.maxRpm,
+        redlineRpmOverride = dashboardLayout.redlineRpm,
+        fuelEconomy = fuelEconomy,
+    )
 
-    val combinedTrim = snapshot?.combinedFuelTrimPercent
-    val trimAlert = combinedTrim != null && abs(combinedTrim) > 15.0
-    val coolantAlert = (snapshot?.coolantTempC ?: 0.0) > 105.0
-    val voltAlert = snapshot?.voltageV?.let { v ->
-        val rpm = snapshot.rpm ?: 0.0
-        (rpm > 600.0 && (v < 13.2 || v > 14.9)) || (rpm == 0.0 && v < 12.1)
-    } ?: false
+    val skinPalette = remember(dashboardLayout.skinTheme) { dashboardLayout.skinTheme.toPalette() }
 
+    CompositionLocalProvider(LocalGaugeSkin provides skinPalette) {
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBlack),
+            .background(skinPalette.screenBg),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -147,21 +256,237 @@ fun LiveDashboardScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(
-                        label = if (isSimulator) "SIM LIVE" else if (isConnected) "ECU LIVE" else "IDLE",
+                        label = if (isSimulator) "SIM" else if (isConnected) "LIVE" else "IDLE",
                         color = if (isConnected) TelemetryEmerald else GunmetalMuted,
                     )
+                    IconButton(
+                        onClick = onOpenAlertsScreen,
+                        modifier = Modifier.testTag("dashboard_alerts_header_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = "Configure audio/visual alert thresholds",
+                            tint = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else AmberWarning,
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenDragSuite,
+                        modifier = Modifier.testTag("dashboard_open_drag_button"),
+                    ) {
+                        Icon(Icons.Filled.Timer, contentDescription = "Open drag timing suite", tint = AmberWarning)
+                    }
+                    IconButton(
+                        onClick = { showCustomizerSheet = true },
+                        modifier = Modifier.testTag("dashboard_customize_button"),
+                    ) {
+                        Icon(Icons.Filled.DashboardCustomize, contentDescription = "Customize gauge layout", tint = OfficialCyan)
+                    }
                     IconButton(
                         onClick = onOpenPartCamera,
                         modifier = Modifier.testTag("dashboard_scan_part_button"),
                     ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = "Scan broken part", tint = OfficialCyan)
+                        Icon(Icons.Filled.CameraAlt, contentDescription = "Scan broken part", tint = SteelSilver)
                     }
                     IconButton(
-                        onClick = onShareReport,
+                        onClick = { showExportDialog = true },
                         modifier = Modifier.testTag("dashboard_share_report_button"),
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = "Export diagnostic report", tint = SteelSilver)
+                        Icon(Icons.Filled.Share, contentDescription = "Export session log or report", tint = SteelSilver)
                     }
+                }
+            }
+        }
+
+        // Pulsing Visual Alert HUD (shown immediately whenever a custom threshold is breached)
+        if (activeCustomAlerts.isNotEmpty()) {
+            item {
+                TelemetryAlertHudBanner(
+                    activeAlerts = activeCustomAlerts,
+                    unitSystem = unitSystem,
+                    masterMute = alertMasterMute,
+                    visualPulseEnabled = alertVisualPulse,
+                    onToggleMute = onToggleAlertsMute,
+                    onConfigure = onOpenAlertsScreen,
+                )
+            }
+        }
+
+        // Racing Telemetry Preset & Quick Edit Bar
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DashboardPreset.entries.forEach { preset ->
+                    val selected = dashboardLayout.activePresetId == preset.id
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onApplyPreset(preset) },
+                        label = {
+                            Text(
+                                text = preset.displayName,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CrimsonRedline,
+                            selectedLabelColor = PureWhite,
+                            containerColor = CarbonSurface,
+                            labelColor = SteelSilver,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = HairlineDivider,
+                            selectedBorderColor = CrimsonRedline,
+                        ),
+                        modifier = Modifier.testTag("quick_preset_${preset.id}"),
+                    )
+                }
+                FilterChip(
+                    selected = isEditingLayout,
+                    onClick = { isEditingLayout = !isEditingLayout },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isEditingLayout) Icons.Filled.Check else Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text(if (isEditingLayout) "Done" else "Reorder", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = OfficialCyan.copy(alpha = 0.22f),
+                        selectedLabelColor = OfficialCyan,
+                        selectedLeadingIconColor = OfficialCyan,
+                        containerColor = CarbonSurface,
+                        labelColor = SteelSilver,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isEditingLayout,
+                        borderColor = HairlineDivider,
+                        selectedBorderColor = OfficialCyan,
+                    ),
+                    modifier = Modifier.testTag("toggle_edit_layout_chip"),
+                )
+                if (sessionPeaks.isNotEmpty()) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onResetSessionPeaks,
+                        label = { Text("Reset Peaks", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = CarbonSurface,
+                            labelColor = AmberWarning,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = false,
+                            borderColor = AmberWarning.copy(alpha = 0.45f),
+                            selectedBorderColor = AmberWarning,
+                        ),
+                        modifier = Modifier.testTag("reset_peaks_chip"),
+                    )
+                }
+            }
+        }
+
+        // One-Tap Gauge Skin Switcher Row
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "SKIN",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = skinPalette.textMuted,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+                GaugeSkinTheme.entries.forEach { skinTheme ->
+                    val preview = skinTheme.toPalette()
+                    val selected = dashboardLayout.skinTheme == skinTheme
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSetSkinTheme(skinTheme) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(preview.primaryAccent),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = skinTheme.shortLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = preview.cardSurface,
+                            selectedLabelColor = preview.textPrimary,
+                            containerColor = skinPalette.cardSurface,
+                            labelColor = skinPalette.textMuted,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = skinPalette.border,
+                            selectedBorderColor = preview.primaryAccent,
+                        ),
+                        modifier = Modifier.testTag("skin_chip_${skinTheme.id}"),
+                    )
+                }
+            }
+        }
+
+        // One-Tap Global Units Toggle Row (syncs across all gauges, charts, fuel & drag screens)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "UNITS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = skinPalette.textMuted,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+                UnitSystem.entries.forEach { unit ->
+                    val selected = unitSystem == unit
+                    val shortLabel = if (unit == UnitSystem.METRIC) "Metric · km/h, °C" else "Imperial · mph, °F"
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSetUnitSystem(unit) },
+                        label = {
+                            Text(
+                                text = shortLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = skinPalette.secondaryAccent.copy(alpha = 0.22f),
+                            selectedLabelColor = skinPalette.secondaryAccent,
+                            containerColor = skinPalette.cardSurface,
+                            labelColor = skinPalette.textMuted,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = skinPalette.border,
+                            selectedBorderColor = skinPalette.secondaryAccent,
+                        ),
+                        modifier = Modifier.testTag("dashboard_unit_chip_${unit.name}"),
+                    )
                 }
             }
         }
@@ -231,17 +556,31 @@ fun LiveDashboardScreen(
             }
         }
 
-        // Hero Tachometer Gauge
+        // Optional Motorsport 12-LED Shift Light Strip
+        if (dashboardLayout.showShiftLights) {
+            item {
+                ShiftLightStrip(
+                    rpm = snapshot?.rpm,
+                    maxRpm = dashboardLayout.maxRpm,
+                    redlineRpm = dashboardLayout.redlineRpm,
+                )
+            }
+        }
+
+        // Dynamic Primary Hero Gauge
         item {
-            TachometerArcGauge(
-                rpm = snapshot?.rpm,
-                speedText = speedVal,
-                speedUnit = speedUnit,
-                voltageText = voltVal,
+            PrimaryTelemetryHeroGauge(
+                hero = heroFormatted,
+                leftSecondary = leftFormatted,
+                rightSecondary = rightFormatted,
+                redlineFraction = dashboardLayout.heroMetric.redlineFraction(
+                    maxRpmOverride = dashboardLayout.maxRpm,
+                    redlineRpmOverride = dashboardLayout.redlineRpm,
+                ),
             )
         }
 
-        // Live Anomaly Alerts (before MIL triggers!)
+        // Live Anomaly Alerts (before MIL triggers)
         items(anomalies, key = { it.ruleId }) { alert ->
             AnomalyBannerCard(
                 alert = alert,
@@ -249,103 +588,643 @@ fun LiveDashboardScreen(
             )
         }
 
-        // Live PID Grid (2-column compact rows)
+        // Real-Time Fuel Economy (MPG / L/100km) & Trip Efficiency Scoring Gauge
         item {
-            SectionHeader(
-                title = "Active Sensor Stream",
-                subtitle = connection.lastRawFrame.takeIf { it.isNotBlank() }?.let { "RX: $it" }
-                    ?: "Core SAE J1979 Mode 01 PIDs",
+            FuelEconomyTripCard(
+                economy = fuelEconomy,
+                unitSystem = unitSystem,
+                onResetTrip = onResetTripEconomy,
             )
         }
 
+        // Quick Launch: GPS & OBD Drag Timing Suite
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TelemetryTile(
-                        label = "Coolant Temp",
-                        value = coolantVal,
-                        unit = coolantUnit,
-                        pidHint = "0105",
-                        isAlert = coolantAlert,
+            Surface(
+                onClick = onOpenDragSuite,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, skinPalette.primaryAccent.copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_drag_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
-                    )
-                    TelemetryTile(
-                        label = "Battery Volt",
-                        value = voltVal,
-                        unit = "V",
-                        pidHint = if (connection.initReport?.usesAtrvFallback == true) "ATRV" else "0142",
-                        isAlert = voltAlert,
-                        accentColor = if (voltAlert) RedlineGlow else TelemetryEmerald,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = skinPalette.primaryAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "DRAG TIMING & TELEMETRY",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "0–100 km/h · 1/4 mile · GPS+OBD · CSV export",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "OPEN", color = skinPalette.primaryAccent, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Virtual Dynamometer (WHP & Torque)
+        item {
+            Surface(
+                onClick = onOpenDyno,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_dyno_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Speed,
+                            contentDescription = null,
+                            tint = CrimsonRedline,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "VIRTUAL DYNAMOMETER",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Est. WHP & Torque · Weight, aero & drag curves",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "DYNO", color = CrimsonRedline, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Automated Full-Vehicle Multi-ECU DTC Scan
+        item {
+            Surface(
+                onClick = onOpenFullScan,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_full_scan_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = TelemetryEmerald,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "FULL-VEHICLE ECU SCAN",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "9 ECUs · Severity scoring · 1-tap history log",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "SCAN", color = TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: All-Units Sensor Discovery & Decoder
+        item {
+            val undecoded = allSensorsReport?.undecodedSensors?.size ?: 0
+            val decoded = allSensorsReport?.decodedSensors?.size ?: 0
+            val unitsCount = allSensorsReport?.respondingUnits?.size ?: 0
+            val bannerAccent = when {
+                allSensorsReport == null -> OfficialCyan
+                undecoded > 0 -> AmberWarning
+                else -> TelemetryEmerald
+            }
+            val bannerSubtitle = when {
+                allSensorsReport == null -> "Discover Mode 01 + UDS 22 · Flag undecoded hex"
+                allSensorsReport.isScanning -> allSensorsReport.currentStepLabel.ifBlank { "Scanning all ECU units…" }
+                else -> "$decoded decoded · $undecoded undecoded · $unitsCount units"
+            }
+            Surface(
+                onClick = onOpenAllSensors,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_all_sensors_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Code,
+                            contentDescription = null,
+                            tint = bannerAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ALL SENSORS & DECODER",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = bannerSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = if (allSensorsReport != null && undecoded > 0) "$undecoded RAW" else "DECODE",
+                        color = bannerAccent,
+                        dot = false,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TelemetryTile(
-                        label = "STFT Bank 1",
-                        value = snapshot?.stftPercent?.let { "%+.1f".format(it) } ?: "--",
-                        unit = "%",
-                        pidHint = "0106",
-                        isAlert = trimAlert,
+            }
+        }
+
+        // Quick Launch & Live Strip: Diesel DPF & Soot Monitor
+        item {
+            val dpfSupported = dpfSnapshot?.supported == true
+            val dpfLevel = dpfSnapshot?.healthLevel ?: DpfHealthLevel.UNSUPPORTED
+            val dpfAccent = if (dpfSupported) dpfHealthColor(dpfLevel) else AmberWarning
+            val sootPct = dpfSnapshot?.sootLoadPct
+            val dpfSubtitle = if (dpfSupported && dpfSnapshot != null) {
+                val parts = buildList {
+                    sootPct?.let { add("Soot ${it.toInt()}%") }
+                    dpfSnapshot.diffPressureKpa?.let { add("ΔP ${UnitFormatter.formatPressure(it, unitSystem)}") }
+                    dpfSnapshot.inletTempC?.let { add(UnitFormatter.formatTemp(it, unitSystem)) }
+                }
+                if (parts.isNotEmpty()) parts.joinToString(" · ") else dpfSnapshot.dataSourceNote
+            } else {
+                "Check Diesel DPF / Soot / Regen"
+            }
+            Surface(
+                onClick = onOpenDpfScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, dpfAccent.copy(alpha = if (dpfSupported) 0.65f else 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_dpf_banner"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = "Open Diesel DPF and soot monitor",
+                                tint = dpfAccent,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = if (dpfSupported) "DIESEL DPF & SOOT MONITOR" else "DPF / SOOT & REGEN SUITE",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = skinPalette.textPrimary,
+                                )
+                                Text(
+                                    text = dpfSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = skinPalette.textMuted,
+                                )
+                            }
+                        }
+                        StatusPill(
+                            label = if (dpfSupported) dpfLevel.label else "DPF",
+                            color = dpfAccent,
+                            dot = dpfSupported && (dpfLevel == DpfHealthLevel.HIGH_SOOT || dpfLevel == DpfHealthLevel.CRITICAL_BLOCKED),
+                        )
+                    }
+                    if (dpfSupported && sootPct != null) {
+                        LinearProgressIndicator(
+                            progress = { (sootPct / 100.0).toFloat().coerceIn(0f, 1f) },
+                            color = dpfAccent,
+                            trackColor = GunmetalDim,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Launch: Pro Engineering Suite (Screens, CAN/DoIP/KWP, ecu.zip DB, PyCLI, 15-Lang)
+        item {
+            Surface(
+                onClick = onOpenProSuite,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_pro_suite_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
-                    )
-                    TelemetryTile(
-                        label = "LTFT Bank 1",
-                        value = snapshot?.ltftPercent?.let { "%+.1f".format(it) } ?: "--",
-                        unit = "%",
-                        pidHint = "0107",
-                        isAlert = trimAlert,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Code,
+                            contentDescription = "Open Pro Engineering Suite",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "PRO ENGINEERING SUITE",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Custom Screens · CAN/DoIP/KWP · ecu.zip · PyCLI · 15 Lang",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "PRO", color = OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Custom Audio/Visual Alert Thresholds
+        item {
+            val alertAccent = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else AmberWarning
+            Surface(
+                onClick = onOpenAlertsScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, alertAccent.copy(alpha = if (activeCustomAlerts.isNotEmpty()) 0.75f else 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_alerts_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = "Open custom telemetry alert thresholds",
+                            tint = alertAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "AUDIO / VISUAL ALERT LIMITS",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = if (activeCustomAlerts.isNotEmpty()) {
+                                    "${activeCustomAlerts.size} active breach(es) · Tap to edit or mute"
+                                } else {
+                                    "Max boost, coolant overheat, RPM & low voltage tones"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = if (activeCustomAlerts.isNotEmpty()) "${activeCustomAlerts.size} HIT" else if (alertMasterMute) "MUTED" else "ARMED",
+                        color = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else if (alertMasterMute) GunmetalMuted else TelemetryEmerald,
+                        dot = activeCustomAlerts.isNotEmpty(),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TelemetryTile(
-                        label = "MAF Air Flow",
-                        value = snapshot?.mafGramsPerSec?.let { "%.2f".format(it) } ?: "--",
-                        unit = "g/s",
-                        pidHint = "0110",
+            }
+        }
+
+        // Quick Launch: Deep ECU Info, VIN, DTC Cleanup & Lock Settings
+        item {
+            val vinInfo = ecuInfo?.vinInfo
+            val milOn = ecuInfo?.milReadiness?.milOn
+            val readiness = ecuInfo?.milReadiness
+            val ecuAccent = when {
+                milOn == true -> CrimsonRedline
+                dtcClearLocked -> AmberWarning
+                vinInfo != null -> TelemetryEmerald
+                else -> OfficialCyan
+            }
+            val subtitle = when {
+                vinInfo != null && readiness != null ->
+                    "VIN ${vinInfo.vin} · ${readiness.completeCount}/${readiness.supportedCount} ready"
+                vinInfo != null ->
+                    "VIN ${vinInfo.vin} · ${ecuInfo.protocolName}"
+                isConnected ->
+                    "Tap to read VIN, OEM details, readiness & locks"
+                else ->
+                    "VIN decoder · Deep ECU settings · Safety & BCM locks"
+            }
+            Surface(
+                onClick = onOpenEcuScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, ecuAccent.copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_ecu_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
-                    )
-                    TelemetryTile(
-                        label = "Engine Load",
-                        value = snapshot?.engineLoadPercent?.let { "%.0f".format(it) } ?: "--",
-                        unit = "%",
-                        pidHint = "0104",
-                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = if (dtcClearLocked) Icons.Filled.Lock else Icons.Filled.DirectionsCar,
+                            contentDescription = "Open ECU details, VIN and locks",
+                            tint = ecuAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = vinInfo?.shortSummary?.uppercase() ?: "ECU, VIN & LOCK SETTINGS",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = when {
+                            milOn == true -> "MIL ON"
+                            dtcClearLocked -> "LOCKED"
+                            vinInfo != null -> "ECU OK"
+                            else -> "ECU"
+                        },
+                        color = ecuAccent,
+                        dot = milOn == true || vinInfo != null,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TelemetryTile(
-                        label = "Throttle Pos",
-                        value = snapshot?.throttlePercent?.let { "%.1f".format(it) } ?: "--",
-                        unit = "%",
-                        pidHint = "0111",
+            }
+        }
+
+        // Quick Launch: ECU Flash, Command Execution Terminal & Help Assistant
+        item {
+            Surface(
+                onClick = { onOpenTerminal(false) },
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.48f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_terminal_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
-                    )
-                    TelemetryTile(
-                        label = "Intake MAP",
-                        value = mapVal,
-                        unit = mapUnit,
-                        pidHint = "010B",
-                        modifier = Modifier.weight(1f),
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Terminal,
+                            contentDescription = "Open ECU flash, command terminal and help assistant",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ECU FLASH & COMMAND TERMINAL",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "AT / OBD-II / UDS shell · Live help assistant · Safe flash workbench",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "SHELL", color = OfficialCyan, dot = false)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TelemetryTile(
-                        label = "Intake Air Temp",
-                        value = iatVal,
-                        unit = iatUnit,
-                        pidHint = "010F",
-                        modifier = Modifier.weight(1f),
+            }
+        }
+
+        // Interactive 60-Second Rolling Trends (RPM, Boost/Vacuum, Coolant Temp)
+        item {
+            RollingTelemetryChartCard(
+                points = rollingTrends,
+                unitSystem = unitSystem,
+                onClearHistory = onClearRollingTrends,
+            )
+        }
+
+        // Real-Time Horsepower & Torque Estimation Chart (Live RPM + MAF + Vehicle Weight)
+        item {
+            LivePowerTorqueChartCard(
+                samples = livePowerSamples,
+                peakSummary = livePowerPeak,
+                latestSnapshot = snapshot,
+                dynoConfig = dynoConfig,
+                fuelProfile = livePowerFuelProfile,
+                estimationMode = livePowerMode,
+                unitSystem = unitSystem,
+                isSimulated = connection.activeDevice?.transportType == TransportType.SIMULATOR,
+                onSelectFuelProfile = onSelectLivePowerFuelProfile,
+                onSelectEstimationMode = onSelectLivePowerMode,
+                onUpdateTotalWeightKg = onUpdateVehicleWeightKg,
+                onResetChart = onResetLivePowerChart,
+                onOpenVirtualDyno = onOpenDyno,
+            )
+        }
+
+        // Active Sensor Stream Header
+        item {
+            SectionHeader(
+                title = "Active Sensor Stream",
+                subtitle = if (isEditingLayout) {
+                    "Use arrows to reorder · star to set hero · X to hide"
+                } else {
+                    connection.lastRawFrame.takeIf { it.isNotBlank() }?.let { "RX: $it" }
+                        ?: "${dashboardLayout.pinnedMetrics.size} PIDs · ${dashboardLayout.tileStyle.label} view"
+                },
+                trailing = {
+                    if (isEditingLayout) {
+                        TextButton(
+                            onClick = { showCustomizerSheet = true },
+                            modifier = Modifier.testTag("add_pid_inline_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add PID", color = OfficialCyan)
+                        }
+                    }
+                },
+            )
+        }
+
+        // Customizable 2-Column Telemetry Grid
+        val rows = dashboardLayout.pinnedMetrics.chunked(2)
+        items(
+            items = rows.indices.toList(),
+            key = { rowIndex -> "pid_row_${rows[rowIndex].joinToString("_") { it.name }}" },
+        ) { rowIndex ->
+            val pair = rows[rowIndex]
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEachIndexed { colIndex, metric ->
+                    val globalIndex = rowIndex * 2 + colIndex
+                    val formatted = metric.formatMetric(
+                        snapshot = snapshot,
+                        unitSystem = unitSystem,
+                        peakRaw = sessionPeaks[metric],
+                        usesAtrvFallback = usesAtrvFallback,
+                        maxRpmOverride = dashboardLayout.maxRpm,
+                        redlineRpmOverride = dashboardLayout.redlineRpm,
+                        fuelEconomy = fuelEconomy,
                     )
-                    TelemetryTile(
-                        label = "Combined Trim",
-                        value = combinedTrim?.let { "%+.1f".format(it) } ?: "--",
-                        unit = "%",
-                        pidHint = "S+L",
-                        isAlert = trimAlert,
-                        accentColor = if (trimAlert) AmberWarning else TelemetryEmerald,
-                        modifier = Modifier.weight(1f),
-                    )
+                    val moveBack = { onMovePinnedMetric(globalIndex, globalIndex - 1) }
+                    val moveForward = { onMovePinnedMetric(globalIndex, globalIndex + 1) }
+                    val promote = { onSetHeroMetric(metric) }
+                    val remove = { onTogglePinnedMetric(metric) }
+                    val canMoveBack = globalIndex > 0
+                    val canMoveForward = globalIndex < dashboardLayout.pinnedMetrics.lastIndex
+                    val canRemove = dashboardLayout.pinnedMetrics.size > 1
+
+                    if (dashboardLayout.tileStyle == GaugeTileStyle.MINI_ARC) {
+                        MiniArcGaugeTile(
+                            formatted = formatted,
+                            redlineFraction = metric.redlineFraction(
+                                maxRpmOverride = dashboardLayout.maxRpm,
+                                redlineRpmOverride = dashboardLayout.redlineRpm,
+                            ),
+                            isEditing = isEditingLayout,
+                            canMoveBack = canMoveBack,
+                            canMoveForward = canMoveForward,
+                            canRemove = canRemove,
+                            onMoveBack = moveBack,
+                            onMoveForward = moveForward,
+                            onPromoteHero = promote,
+                            onRemove = remove,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        TelemetryBarTile(
+                            formatted = formatted,
+                            isEditing = isEditingLayout,
+                            canMoveBack = canMoveBack,
+                            canMoveForward = canMoveForward,
+                            canRemove = canRemove,
+                            onMoveBack = moveBack,
+                            onMoveForward = moveForward,
+                            onPromoteHero = promote,
+                            onRemove = remove,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -384,7 +1263,68 @@ fun LiveDashboardScreen(
             }
         }
 
-        // Mode filter chips + Clear button
+        // Last DTC Cleanup & Post-Clear Sync Summary Banner
+        if (cleanupReport != null) {
+            item {
+                val reportColor = when (cleanupReport.outcome) {
+                    DtcCleanupOutcome.VERIFIED_CLEAN -> TelemetryEmerald
+                    DtcCleanupOutcome.PERMANENT_REMAIN,
+                    DtcCleanupOutcome.LOCKED_BY_SAFETY -> AmberWarning
+                    DtcCleanupOutcome.ACTIVE_FAULT_PERSISTED,
+                    DtcCleanupOutcome.CLEAR_FAILED -> CrimsonRedline
+                }
+                val reportLabel = when (cleanupReport.outcome) {
+                    DtcCleanupOutcome.VERIFIED_CLEAN -> "VERIFIED CLEAN"
+                    DtcCleanupOutcome.PERMANENT_REMAIN -> "PERMANENT LEFT"
+                    DtcCleanupOutcome.ACTIVE_FAULT_PERSISTED -> "FAULT PERSISTS"
+                    DtcCleanupOutcome.LOCKED_BY_SAFETY -> "SAFETY LOCKED"
+                    DtcCleanupOutcome.CLEAR_FAILED -> "CLEAR FAILED"
+                }
+                Surface(
+                    onClick = onOpenEcuScreen,
+                    color = CarbonSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, reportColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_cleanup_report_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "LAST CLEANUP & SYNC",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = reportColor,
+                            )
+                            StatusPill(label = reportLabel, color = reportColor, dot = false)
+                        }
+                        Text(
+                            text = cleanupReport.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SteelSilver,
+                        )
+                        Text(
+                            text = "Stored ${cleanupReport.beforeStoredCount}→${cleanupReport.afterStoredCount} · " +
+                                "Pending ${cleanupReport.beforePendingCount}→${cleanupReport.afterPendingCount} · " +
+                                "Permanent ${cleanupReport.beforePermanentCount}→${cleanupReport.afterPermanentCount} · Tap for steps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Mode filter chips
         item {
             Row(
                 modifier = Modifier
@@ -478,25 +1418,71 @@ fun LiveDashboardScreen(
             }
         }
 
-        // Clear DTCs (Mode 04) button with safety dialog
+        // Clear DTCs (Mode 04) button with safety lock & dialog
         item {
             OutlinedButton(
-                onClick = { showClearDialog = true },
+                onClick = {
+                    if (dtcClearLocked) onOpenEcuScreen() else showClearDialog = true
+                },
                 enabled = isConnected && !isBusyDtc,
-                border = BorderStroke(1.dp, if (isConnected) CrimsonRedline else HairlineDivider),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        !isConnected -> HairlineDivider
+                        dtcClearLocked -> AmberWarning
+                        else -> CrimsonRedline
+                    },
+                ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("clear_dtcs_button"),
             ) {
-                Icon(Icons.Filled.DeleteSweep, null, tint = if (isConnected) CrimsonRedline else GunmetalDim, modifier = Modifier.size(18.dp))
+                val btnTint = when {
+                    !isConnected -> GunmetalDim
+                    dtcClearLocked -> AmberWarning
+                    else -> CrimsonRedline
+                }
+                Icon(
+                    imageVector = if (dtcClearLocked) Icons.Filled.Lock else Icons.Filled.DeleteSweep,
+                    contentDescription = if (dtcClearLocked) "DTC clear is locked" else "Clear DTCs",
+                    tint = btnTint,
+                    modifier = Modifier.size(18.dp),
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Clear Stored & Pending DTCs (Mode 04)",
-                    color = if (isConnected) CrimsonRedline else GunmetalDim,
+                    text = if (dtcClearLocked) {
+                        "DTC Clear Locked — Open ECU & Locks"
+                    } else {
+                        "Clear & Sync DTCs (Mode 04)"
+                    },
+                    color = btnTint,
                 )
             }
         }
+    }
+    } // CompositionLocalProvider(LocalGaugeSkin)
+
+    if (showCustomizerSheet) {
+        DashboardCustomizerSheet(
+            layout = dashboardLayout,
+            snapshot = snapshot,
+            unitSystem = unitSystem,
+            onSetUnitSystem = onSetUnitSystem,
+            fuelEconomy = fuelEconomy,
+            onDismiss = { showCustomizerSheet = false },
+            onApplyPreset = onApplyPreset,
+            onSetHeroMetric = onSetHeroMetric,
+            onSetSecondaryLeft = onSetSecondaryLeft,
+            onSetSecondaryRight = onSetSecondaryRight,
+            onSetTileStyle = onSetTileStyle,
+            onSetSkinTheme = onSetSkinTheme,
+            onSetShowShiftLights = onSetShowShiftLights,
+            onSetRedlineConfig = onSetRedlineConfig,
+            onMovePinned = onMovePinnedMetric,
+            onTogglePinned = onTogglePinnedMetric,
+            onResetLayout = onResetDashboardLayout,
+        )
     }
 
     if (showClearDialog) {
@@ -529,6 +1515,18 @@ fun LiveDashboardScreen(
                     Text("Cancel", color = GunmetalMuted)
                 }
             },
+        )
+    }
+
+    if (showExportDialog) {
+        com.example.openobd.ui.components.ExportSessionDialog(
+            sampleCount = sessionSampleCount,
+            dtcCount = dtcs.size,
+            anomalyCount = anomalies.size,
+            unitSystem = unitSystem,
+            onExportFile = onExportSession,
+            onSharePlainText = onShareReport,
+            onDismiss = { showExportDialog = false },
         )
     }
 }

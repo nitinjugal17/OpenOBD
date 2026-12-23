@@ -4,8 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -53,14 +55,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.openobd.domain.drag.SavedDragRun
 import com.example.openobd.ui.AiMechanicScreen
 import com.example.openobd.ui.AppTab
+import com.example.openobd.ui.DpfControlScreen
+import com.example.openobd.ui.DragTimingScreen
+import com.example.openobd.ui.EcuControlsScreen
+import com.example.openobd.ui.FlashAndTerminalScreen
 import com.example.openobd.ui.LiveDashboardScreen
 import com.example.openobd.ui.MainDiagnosticViewModel
 import com.example.openobd.ui.ManualsScreen
 import com.example.openobd.ui.PartCameraScreen
 import com.example.openobd.ui.ScannerScreen
+import com.example.openobd.domain.dyno.DynoRunResult
+import com.example.openobd.domain.pro.I18nCatalogEngine
+import com.example.openobd.ui.FullVehicleScanScreen
 import com.example.openobd.ui.SettingsScreen
+import com.example.openobd.ui.VirtualDynoScreen
+import com.example.openobd.ui.alerts.TelemetryAlertScreen
+import com.example.openobd.ui.pro.ProEngineeringSuiteScreen
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CrimsonRedline
@@ -100,6 +113,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        viewModel.trimLocalModelMemory(level)
+    }
 }
 
 @Composable
@@ -109,6 +127,54 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
 
     val currentTab by vm.currentTab.collectAsStateWithLifecycle()
     val isCameraOpen by vm.isCameraOpen.collectAsStateWithLifecycle()
+    val isDragSuiteOpen by vm.isDragSuiteOpen.collectAsStateWithLifecycle()
+    val isDynoOpen by vm.isDynoOpen.collectAsStateWithLifecycle()
+    val isFullScanOpen by vm.isFullScanOpen.collectAsStateWithLifecycle()
+    val fullScanReport by vm.fullScanReport.collectAsStateWithLifecycle()
+    val isAllSensorsOpen by vm.isAllSensorsOpen.collectAsStateWithLifecycle()
+    val allSensorsReport by vm.allSensorsReport.collectAsStateWithLifecycle()
+    val isEcuScreenOpen by vm.isEcuScreenOpen.collectAsStateWithLifecycle()
+    val isDpfScreenOpen by vm.isDpfScreenOpen.collectAsStateWithLifecycle()
+    val dpfSnapshot by vm.dpfSnapshot.collectAsStateWithLifecycle()
+    val dpfCleanupReport by vm.dpfCleanupReport.collectAsStateWithLifecycle()
+    val dpfCleanupSteps by vm.dpfCleanupSteps.collectAsStateWithLifecycle()
+    val isBusyDpf by vm.isBusyDpf.collectAsStateWithLifecycle()
+    val isProSuiteOpen by vm.isProSuiteOpen.collectAsStateWithLifecycle()
+    val customScreens by vm.customScreens.collectAsStateWithLifecycle()
+    val isRecordingScreen by vm.isRecordingScreen.collectAsStateWithLifecycle()
+    val recordedFramesCount by vm.recordedFramesCount.collectAsStateWithLifecycle()
+    val lastScreenRecording by vm.lastScreenRecording.collectAsStateWithLifecycle()
+    val isSniffingCan by vm.isSniffingCan.collectAsStateWithLifecycle()
+    val canFrames by vm.canFrames.collectAsStateWithLifecycle()
+    val canStats by vm.canStats.collectAsStateWithLifecycle()
+    val doipStatusText by vm.doipStatusText.collectAsStateWithLifecycle()
+    val kwpStatusText by vm.kwpStatusText.collectAsStateWithLifecycle()
+    val dbDocuments by vm.dbDocuments.collectAsStateWithLifecycle()
+    val dbGraphics by vm.dbGraphics.collectAsStateWithLifecycle()
+    val dbStatusText by vm.dbStatusText.collectAsStateWithLifecycle()
+    val plugins by vm.plugins.collectAsStateWithLifecycle()
+    val lastPluginReport by vm.lastPluginReport.collectAsStateWithLifecycle()
+    val pyCliLogs by vm.pyCliLogs.collectAsStateWithLifecycle()
+    val isBusyPro by vm.isBusyPro.collectAsStateWithLifecycle()
+    val isAlertsScreenOpen by vm.isAlertsScreenOpen.collectAsStateWithLifecycle()
+    val activeCustomAlerts by vm.activeCustomAlerts.collectAsStateWithLifecycle()
+    val i18nCatalogs by vm.i18nCatalogs.collectAsStateWithLifecycle()
+    val activeLanguageCode by vm.activeLanguageCode.collectAsStateWithLifecycle()
+    val ecuInfo by vm.ecuInfo.collectAsStateWithLifecycle()
+    val isReadingEcu by vm.isReadingEcu.collectAsStateWithLifecycle()
+    val cleanupReport by vm.cleanupReport.collectAsStateWithLifecycle()
+    val cleanupProgress by vm.cleanupProgress.collectAsStateWithLifecycle()
+    val lockState by vm.lockState.collectAsStateWithLifecycle()
+    val isTerminalOpen by vm.isTerminalOpen.collectAsStateWithLifecycle()
+    val terminalInitialFlashTab by vm.terminalInitialFlashTab.collectAsStateWithLifecycle()
+    val terminalEntries by vm.terminalEntries.collectAsStateWithLifecycle()
+    val terminalHistory by vm.terminalHistory.collectAsStateWithLifecycle()
+    val isPollingPausedForTerminal by vm.isPollingPausedForTerminal.collectAsStateWithLifecycle()
+    val isRunningTerminalCommand by vm.isRunningTerminalCommand.collectAsStateWithLifecycle()
+    val flashState by vm.flashState.collectAsStateWithLifecycle()
+    val gpsStatus by vm.gpsStatus.collectAsStateWithLifecycle()
+    val dragState by vm.dragState.collectAsStateWithLifecycle()
+    val savedDragRuns by vm.savedDragRuns.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val devices by vm.discoveredDevices.collectAsStateWithLifecycle()
     val isScanning by vm.isScanning.collectAsStateWithLifecycle()
@@ -116,6 +182,14 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val connection by vm.connectionState.collectAsStateWithLifecycle()
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
     val anomalies by vm.anomalies.collectAsStateWithLifecycle()
+    val sessionPeaks by vm.sessionPeaks.collectAsStateWithLifecycle()
+    val fuelEconomy by vm.fuelEconomy.collectAsStateWithLifecycle()
+    val rollingTrends by vm.rollingTrends.collectAsStateWithLifecycle()
+    val livePowerSamples by vm.livePowerSamples.collectAsStateWithLifecycle()
+    val livePowerPeak by vm.livePowerPeak.collectAsStateWithLifecycle()
+    val livePowerFuelProfile by vm.livePowerFuelProfile.collectAsStateWithLifecycle()
+    val livePowerMode by vm.livePowerMode.collectAsStateWithLifecycle()
+    val sessionSampleCount by vm.sessionSampleCount.collectAsStateWithLifecycle()
     val dtcs by vm.dtcs.collectAsStateWithLifecycle()
     val isBusyDtc by vm.isBusyDtc.collectAsStateWithLifecycle()
     val aiState by vm.aiState.collectAsStateWithLifecycle()
@@ -128,10 +202,31 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val scanHistory by vm.scanHistory.collectAsStateWithLifecycle()
     val modelImportStatus by vm.modelImportStatus.collectAsStateWithLifecycle()
     val cloudTestStatus by vm.cloudTestStatus.collectAsStateWithLifecycle()
+    val deviceAiCapabilities by vm.deviceAiCapabilities.collectAsStateWithLifecycle()
+    val localModelStatus by vm.localModelStatus.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         vm.uiMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val ecuDbPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importEcuDatabaseUri(uri)
+    }
+    val poFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importPoCatalogUri(uri)
+    }
+    val shareExportedPair: (Pair<android.net.Uri, String>?, String) -> Unit = { exported, mime ->
+        if (exported != null) {
+            val (uri, fileName) = exported
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI — $fileName")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { context.startActivity(Intent.createChooser(intent, "Share $fileName")) }
         }
     }
 
@@ -144,6 +239,95 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
         }
         runCatching {
             context.startActivity(Intent.createChooser(intent, "Export Diagnostic Report"))
+        }
+    }
+
+    val shareTerminalLog: () -> Unit = {
+        val text = vm.buildTerminalLogShareText()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Terminal Log")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Terminal Log"))
+        }
+    }
+
+    val shareTimeSlip: (SavedDragRun) -> Unit = { run ->
+        val slip = run.buildTimeSlipText(settings.unitSystem)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Drag Time Slip")
+            putExtra(Intent.EXTRA_TEXT, slip)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Drag Time Slip"))
+        }
+    }
+
+    val exportDragCsv: (SavedDragRun) -> Unit = { run ->
+        val uri = vm.exportDragRunCsvUri(run)
+        if (uri != null) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_SUBJECT, "OpenOBD Drag Telemetry Run #${run.id}")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(intent, "Export Telemetry CSV"))
+            }
+        }
+    }
+
+    val shareDynoSheet: (DynoRunResult) -> Unit = { result ->
+        val sheet = result.buildShareSheetText(settings.unitSystem)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Virtual Dyno Sheet")
+            putExtra(Intent.EXTRA_TEXT, sheet)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Virtual Dyno Sheet"))
+        }
+    }
+
+    val shareSessionFile: (com.example.openobd.domain.export.SessionExportFormat) -> Unit = { format ->
+        val exported = vm.exportSessionLogUri(format)
+        if (exported != null) {
+            val (uri, fileName) = exported
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = format.mimeType
+                putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Session Log — $fileName")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(intent, "Export ${format.label}"))
+            }
+        }
+    }
+
+    val shareFullScanReport: (com.example.openobd.domain.obd.FullVehicleScanReport) -> Unit = { report ->
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Full-Vehicle Scan Report")
+            putExtra(Intent.EXTRA_TEXT, report.buildShareReportText())
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Full-Vehicle Scan"))
+        }
+    }
+
+    val shareAllSensorsReport: (com.example.openobd.domain.obd.AllUnitsSensorReport) -> Unit = { report ->
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI All-Units Sensor Report")
+            putExtra(Intent.EXTRA_TEXT, report.buildShareReportText())
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share Sensor Report"))
         }
     }
 
@@ -260,12 +444,60 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             dtcs = dtcs,
                             isBusyDtc = isBusyDtc,
                             unitSystem = settings.unitSystem,
+                            onSetUnitSystem = vm::setUnitSystem,
+                            dashboardLayout = settings.dashboardLayout,
+                            sessionPeaks = sessionPeaks,
+                            fuelEconomy = fuelEconomy,
+                            rollingTrends = rollingTrends,
+                            onClearRollingTrends = vm::resetRollingTrends,
+                            ecuInfo = ecuInfo,
+                            cleanupReport = cleanupReport,
+                            dtcClearLocked = lockState.dtcClearLocked,
+                            onOpenEcuScreen = vm::openEcuScreen,
+                            onOpenTerminal = vm::openTerminal,
+                            onResetTripEconomy = vm::resetTripFuelEconomy,
+                            onOpenDragSuite = vm::openDragSuite,
+                            onOpenDyno = vm::openDynoScreen,
+                            livePowerSamples = livePowerSamples,
+                            livePowerPeak = livePowerPeak,
+                            dynoConfig = settings.dynoConfig,
+                            livePowerFuelProfile = livePowerFuelProfile,
+                            livePowerMode = livePowerMode,
+                            onSelectLivePowerFuelProfile = vm::setLivePowerFuelProfile,
+                            onSelectLivePowerMode = vm::setLivePowerMode,
+                            onUpdateVehicleWeightKg = vm::updateVehicleTotalWeightKg,
+                            onResetLivePowerChart = vm::resetLivePowerChart,
+                            onOpenFullScan = vm::openFullScanScreen,
+                            allSensorsReport = allSensorsReport,
+                            onOpenAllSensors = vm::openAllSensorsScreen,
+                            dpfSnapshot = dpfSnapshot,
+                            onOpenDpfScreen = vm::openDpfScreen,
+                            onOpenProSuite = vm::openProSuite,
+                            activeCustomAlerts = activeCustomAlerts,
+                            alertMasterMute = settings.alertConfig.masterMute,
+                            alertVisualPulse = settings.alertConfig.visualPulseEnabled,
+                            onOpenAlertsScreen = vm::openAlertsScreen,
+                            onToggleAlertsMute = vm::toggleAlertsMasterMute,
+                            onApplyPreset = vm::applyDashboardPreset,
+                            onSetHeroMetric = vm::setHeroMetric,
+                            onSetSecondaryLeft = vm::setHeroSecondaryLeft,
+                            onSetSecondaryRight = vm::setHeroSecondaryRight,
+                            onSetTileStyle = vm::setGaugeTileStyle,
+                            onSetSkinTheme = vm::setGaugeSkinTheme,
+                            onSetShowShiftLights = vm::setShowShiftLights,
+                            onSetRedlineConfig = vm::setRedlineConfig,
+                            onMovePinnedMetric = vm::movePinnedMetric,
+                            onTogglePinnedMetric = vm::togglePinnedMetric,
+                            onResetDashboardLayout = vm::resetDashboardLayout,
+                            onResetSessionPeaks = vm::resetSessionPeaks,
                             onSelectScenario = vm::setSimulatorScenario,
                             onDiagnoseAnomaly = vm::diagnoseAnomalyWithAi,
                             onRefreshDtcs = { vm.refreshDtcs(saveToHistory = true) },
                             onClearDtcs = vm::clearDtcsConfirmed,
                             onSaveScan = vm::saveCurrentScanToHistory,
                             onShareReport = shareReport,
+                            sessionSampleCount = sessionSampleCount,
+                            onExportSession = shareSessionFile,
                             onOpenPartCamera = vm::openPartCamera,
                             onGoToScanner = { vm.selectTab(AppTab.SCANNER) },
                             onStartSimulator = { vm.startSimulator() },
@@ -313,6 +545,13 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             settings = settings,
                             modelImportStatus = modelImportStatus,
                             cloudTestStatus = cloudTestStatus,
+                            deviceAiCapabilities = deviceAiCapabilities,
+                            localModelStatus = localModelStatus,
+                            onRefreshDeviceAiCapabilities = vm::refreshDeviceAiCapabilities,
+                            onSetLocalModelBackend = vm::setLocalModelBackend,
+                            onSetLocalModelMaxTokens = vm::setLocalModelMaxTokens,
+                            onWarmUpLocalModel = vm::warmUpLocalModel,
+                            onUnloadLocalModel = vm::unloadLocalModel,
                             onSetUnitSystem = vm::setUnitSystem,
                             onUpdateProvider = vm::updateCloudProvider,
                             onSaveCloudCredentials = vm::saveCloudCredentials,
@@ -326,6 +565,266 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                     }
                 }
             }
+        }
+
+        if (isDragSuiteOpen) {
+            DragTimingScreen(
+                dragState = dragState,
+                gpsStatus = gpsStatus,
+                savedRuns = savedDragRuns,
+                unitSystem = settings.unitSystem,
+                isSimulatorConnected = connection.activeDevice?.transportType == com.example.openobd.domain.transport.TransportType.SIMULATOR &&
+                    connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                isObdConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                onSetSourceMode = vm::setDragSourceMode,
+                onToggleRollout = vm::setDragRollout,
+                onRequestStartGps = vm::startGpsTracking,
+                onArmRun = vm::armDragRun,
+                onStopAndSaveRun = vm::stopAndSaveDragRun,
+                onResetRun = vm::resetDragRun,
+                onRunSafetySimulation = vm::runSafetySimulationPull,
+                onShareTimeSlip = shareTimeSlip,
+                onExportCsv = exportDragCsv,
+                onDeleteRun = vm::deleteDragRun,
+                onOpenDyno = vm::openDynoScreen,
+                onClose = vm::closeDragSuite,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isDynoOpen) {
+            VirtualDynoScreen(
+                dynoConfig = settings.dynoConfig,
+                savedRuns = savedDragRuns,
+                liveDragState = dragState,
+                vehicleLabel = vehicleProfile.displayTitle(),
+                unitSystem = settings.unitSystem,
+                isObdConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                onUpdateDynoConfig = vm::updateDynoConfig,
+                onArmLivePull = vm::armDragRun,
+                onStopAndSavePull = vm::stopAndSaveDragRun,
+                onRunSafetySimPull = vm::runSafetySimulationPull,
+                onOpenDragSuite = vm::openDragSuite,
+                onShareDynoSheet = shareDynoSheet,
+                onClose = vm::closeDynoScreen,
+                livePowerSamples = livePowerSamples,
+                livePowerPeak = livePowerPeak,
+                latestSnapshot = snapshot,
+                livePowerFuelProfile = livePowerFuelProfile,
+                livePowerMode = livePowerMode,
+                isSimulatedConnection = connection.activeDevice?.transportType == com.example.openobd.domain.transport.TransportType.SIMULATOR,
+                onSelectLivePowerFuelProfile = vm::setLivePowerFuelProfile,
+                onSelectLivePowerMode = vm::setLivePowerMode,
+                onUpdateVehicleWeightKg = vm::updateVehicleTotalWeightKg,
+                onResetLivePowerChart = vm::resetLivePowerChart,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isFullScanOpen) {
+            FullVehicleScanScreen(
+                report = fullScanReport,
+                isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                onStartScan = vm::startFullVehicleScan,
+                onLogToHistory = vm::logFullScanToHistory,
+                onShareReport = shareFullScanReport,
+                onAskAi = { prompt -> vm.askAiFromWorkbench(prompt, "Multi-ECU Scan") },
+                onClose = vm::closeFullScanScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isAllSensorsOpen) {
+            com.example.openobd.ui.AllSensorsDecoderScreen(
+                report = allSensorsReport,
+                isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                onStartScan = vm::startAllSensorsScan,
+                onExportReport = { asJson ->
+                    shareExportedPair(
+                        vm.exportAllSensorsReportUri(asJson),
+                        if (asJson) "application/json" else "text/csv",
+                    )
+                },
+                onShareReport = shareAllSensorsReport,
+                onInspectInTerminal = vm::inspectSensorInTerminal,
+                onAnalyzeWithAi = vm::analyzeSensorWithAi,
+                onClose = vm::closeAllSensorsScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isDpfScreenOpen) {
+            DpfControlScreen(
+                dpfSnapshot = dpfSnapshot,
+                cleanupReport = dpfCleanupReport,
+                cleanupSteps = dpfCleanupSteps,
+                isBusy = isBusyDpf,
+                isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                ecuSettingsLocked = lockState.ecuSettingsLocked,
+                coolantTempC = snapshot?.coolantTempC,
+                speedKmh = snapshot?.speedKmh,
+                batteryVoltageV = snapshot?.voltageV,
+                activeDtcs = dtcs,
+                unitSystem = settings.unitSystem,
+                onRefreshDpf = { vm.refreshDpfStatus(silent = false) },
+                onStartRegen = vm::startDpfRegeneration,
+                onResetAdaptation = vm::resetDpfAdaptation,
+                onOpenEcuControls = {
+                    vm.closeDpfScreen()
+                    vm.openEcuScreen()
+                },
+                onClose = vm::closeDpfScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isProSuiteOpen) {
+            val activeCat = i18nCatalogs.firstOrNull { it.code.equals(activeLanguageCode, ignoreCase = true) }
+                ?: I18nCatalogEngine.byCode(activeLanguageCode)
+            ProEngineeringSuiteScreen(
+                isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                isBusy = isBusyPro,
+                snapshot = snapshot,
+                activeCatalog = activeCat,
+                allCatalogs = i18nCatalogs,
+                customScreens = customScreens,
+                isRecordingScreen = isRecordingScreen,
+                recordedFramesCount = recordedFramesCount,
+                lastRecording = lastScreenRecording,
+                isSniffingCan = isSniffingCan,
+                canFrames = canFrames,
+                canStats = canStats,
+                doipStatusText = doipStatusText,
+                kwpStatusText = kwpStatusText,
+                dbDocuments = dbDocuments,
+                dbGraphics = dbGraphics,
+                dbStatusText = dbStatusText,
+                plugins = plugins,
+                lastPluginReport = lastPluginReport,
+                pyCliLogs = pyCliLogs,
+                onSaveCustomScreens = vm::saveCustomScreens,
+                onStartScreenRecording = vm::startScreenRecording,
+                onStopScreenRecording = vm::stopScreenRecording,
+                onExportScreenRecording = { asJson ->
+                    shareExportedPair(vm.exportScreenRecordingUri(asJson), if (asJson) "application/json" else "text/csv")
+                },
+                onProbeCommandInTerminal = vm::probeProCommand,
+                onToggleCanSniffer = vm::toggleCanSniffer,
+                onClearCanFrames = vm::clearCanFrames,
+                onExportCanFrames = { asJson ->
+                    shareExportedPair(vm.exportCanFramesUri(asJson), if (asJson) "application/json" else "text/csv")
+                },
+                onProbeDoipUdp = vm::probeDoipUdp,
+                onProbeDoipTcp = vm::probeDoipTcp,
+                onRunKwpInit = vm::runKwp2000Init,
+                onPickEcuZipOrXml = { ecuDbPicker.launch(arrayOf("application/zip", "application/xml", "text/xml", "*/*")) },
+                onLoadSampleEcuZip = vm::loadSampleEcuZip,
+                onRunPlugin = vm::runDiagnosticPlugin,
+                onImportPluginJson = vm::importPluginJson,
+                onRunPyScript = vm::runPyCliScript,
+                onClearPyLogs = vm::clearPyCliLogs,
+                onSelectLanguage = vm::selectLanguageCode,
+                onImportPoFile = { poFilePicker.launch(arrayOf("text/plain", "text/x-gettext-translation", "*/*")) },
+                onExportActivePo = {
+                    shareExportedPair(vm.exportActivePoCatalogUri(), "text/plain")
+                },
+                onOpenFullScan = {
+                    vm.closeProSuite()
+                    vm.openFullScanScreen()
+                },
+                onOpenEcuControls = {
+                    vm.closeProSuite()
+                    vm.openEcuScreen()
+                },
+                onClose = vm::closeProSuite,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isAlertsScreenOpen) {
+            TelemetryAlertScreen(
+                config = settings.alertConfig,
+                activeAlerts = activeCustomAlerts,
+                unitSystem = settings.unitSystem,
+                onUpdateConfig = vm::updateAlertConfig,
+                onTestRule = vm::testAlertRule,
+                onClose = vm::closeAlertsScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isEcuScreenOpen) {
+            EcuControlsScreen(
+                connection = connection,
+                ecuInfo = ecuInfo,
+                isReadingEcu = isReadingEcu,
+                cleanupReport = cleanupReport,
+                cleanupProgress = cleanupProgress,
+                isBusyCleanup = isBusyDtc,
+                lockState = lockState,
+                unitSystem = settings.unitSystem,
+                onRescanDeepEcu = { vm.scanDeepEcuInfo(autoSyncProfile = false) },
+                onSyncVinToProfile = { vm.syncVinToVehicleProfile(silent = false) },
+                onRunFullCleanup = vm::clearDtcsConfirmed,
+                onToggleDtcClearLock = vm::setDtcClearLocked,
+                onToggleEcuSettingsLock = vm::setEcuSettingsLocked,
+                onProbeBodyModule = vm::probeBodyControlModule,
+                onSetDoorsLocked = vm::setDoorsLocked,
+                onSetAutoLockSetting = vm::setAutoLockAtSpeed,
+                onSetHornChirpSetting = vm::setLockHornChirp,
+                onSelectProtocol = vm::selectElmProtocol,
+                onOpenTerminal = { startFlash -> vm.openTerminal(startFlash) },
+                onAskAiAboutEcu = vm::askAiFromWorkbench,
+                onClose = vm::closeEcuScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isTerminalOpen) {
+            FlashAndTerminalScreen(
+                connection = connection,
+                snapshot = snapshot,
+                ecuInfo = ecuInfo,
+                lockState = lockState,
+                terminalEntries = terminalEntries,
+                terminalHistory = terminalHistory,
+                isPollingPausedForTerminal = isPollingPausedForTerminal,
+                isRunningTerminalCommand = isRunningTerminalCommand,
+                flashState = flashState,
+                unitSystem = settings.unitSystem,
+                initialFlashTab = terminalInitialFlashTab,
+                onExecuteCommand = vm::executeTerminalCommand,
+                onClearTerminal = vm::clearTerminalLog,
+                onShareTerminalLog = shareTerminalLog,
+                onTogglePollingPause = vm::setPollingPausedForTerminal,
+                onToggleEcuSettingsLock = vm::setEcuSettingsLocked,
+                onLoadFirmwareUri = vm::loadFirmwareFromUri,
+                onLoadSampleFirmware = vm::loadSampleFirmwareImage,
+                onCaptureFlashBackup = vm::captureFlashBackupId,
+                onProbeBootloader = vm::probeBootloaderUds,
+                onStartFlashWorkflow = vm::startFlashWorkflow,
+                onAskAiAssistant = vm::askAiFromWorkbench,
+                onClose = vm::closeTerminal,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
         }
 
         if (isCameraOpen) {

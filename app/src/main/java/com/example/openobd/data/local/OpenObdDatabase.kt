@@ -13,8 +13,9 @@ import androidx.room.RoomDatabase
         VehicleProfileEntity::class,
         ManualDocumentEntity::class,
         ManualChunkEntity::class,
+        DragRunEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class OpenObdDatabase : RoomDatabase() {

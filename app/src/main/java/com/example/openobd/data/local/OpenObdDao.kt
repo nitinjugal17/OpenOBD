@@ -68,4 +68,17 @@ interface OpenObdDao {
 
     @Query("DELETE FROM manual_documents WHERE id = :docId")
     suspend fun deleteManualDocument(docId: Long)
+
+    // --- Drag Timing Runs ---
+    @Query("SELECT * FROM drag_runs ORDER BY timestampMs DESC LIMIT 100")
+    fun observeDragRuns(): Flow<List<DragRunEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDragRun(run: DragRunEntity): Long
+
+    @Query("DELETE FROM drag_runs WHERE id = :runId")
+    suspend fun deleteDragRun(runId: Long)
+
+    @Query("DELETE FROM drag_runs")
+    suspend fun clearDragRuns()
 }

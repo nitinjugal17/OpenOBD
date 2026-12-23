@@ -8,7 +8,14 @@ import androidx.security.crypto.MasterKey
 import com.example.openobd.data.transport.WifiObdTransport
 import com.example.openobd.domain.ai.CloudAiConfig
 import com.example.openobd.domain.ai.CloudAiProvider
+import com.example.openobd.domain.ai.LocalLlmBackend
+import com.example.openobd.domain.alerts.TelemetryAlertConfig
+import com.example.openobd.domain.alerts.TelemetryAlertConfigCodec
 import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.domain.dashboard.DashboardLayoutCodec
+import com.example.openobd.domain.dashboard.DashboardLayoutConfig
+import com.example.openobd.domain.dyno.DynoConfigCodec
+import com.example.openobd.domain.dyno.DynoVehicleConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,12 +28,20 @@ data class UserSettings(
     val forceOfflineMode: Boolean = false,
     val localModelPath: String = "",
     val localModelDisplayName: String = "",
+    val localModelSizeBytes: Long = 0L,
+    val localModelBackend: LocalLlmBackend = LocalLlmBackend.AUTO,
+    val localModelMaxTokens: Int = 1024,
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     val wifiHost: String = WifiObdTransport.DEFAULT_HOST,
     val wifiPort: Int = WifiObdTransport.DEFAULT_PORT,
     val checkOfficialSourcesDefault: Boolean = true,
     val searchManualsDefault: Boolean = true,
     val isKeyStorageEncrypted: Boolean = true,
+    val dashboardLayout: DashboardLayoutConfig = DashboardLayoutConfig.DEFAULT,
+    val dynoConfig: DynoVehicleConfig = DynoVehicleConfig.DEFAULT,
+    val selectedLanguageCode: String = "en",
+    val customScreensJson: String = "",
+    val alertConfig: TelemetryAlertConfig = TelemetryAlertConfig.DEFAULT,
 ) {
     fun toCloudAiConfig() = CloudAiConfig(
         provider = cloudProvider,
@@ -74,6 +89,11 @@ class SettingsRepository(context: Context) {
         val unitName = prefs.getString(KEY_UNIT_SYSTEM, UnitSystem.METRIC.name)
         val unit = runCatching { UnitSystem.valueOf(unitName ?: "") }
             .getOrDefault(UnitSystem.METRIC)
+        val layoutRaw = prefs.getString(KEY_DASHBOARD_LAYOUT, null)
+        val localBackendName = prefs.getString(KEY_LOCAL_MODEL_BACKEND, LocalLlmBackend.AUTO.name)
+        val localBackend = runCatching { LocalLlmBackend.valueOf(localBackendName ?: "") }
+            .getOrDefault(LocalLlmBackend.AUTO)
+        val localMaxTokens = prefs.getInt(KEY_LOCAL_MODEL_MAX_TOKENS, 1024).coerceIn(512, 2048)
         return UserSettings(
             cloudProvider = provider,
             cloudApiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
@@ -84,6 +104,9 @@ class SettingsRepository(context: Context) {
             forceOfflineMode = prefs.getBoolean(KEY_FORCE_OFFLINE, false),
             localModelPath = prefs.getString(KEY_LOCAL_MODEL_PATH, "").orEmpty(),
             localModelDisplayName = prefs.getString(KEY_LOCAL_MODEL_NAME, "").orEmpty(),
+            localModelSizeBytes = prefs.getLong(KEY_LOCAL_MODEL_SIZE, 0L).coerceAtLeast(0L),
+            localModelBackend = localBackend,
+            localModelMaxTokens = localMaxTokens,
             unitSystem = unit,
             wifiHost = prefs.getString(KEY_WIFI_HOST, WifiObdTransport.DEFAULT_HOST)
                 .orEmpty().ifBlank { WifiObdTransport.DEFAULT_HOST },
@@ -91,6 +114,11 @@ class SettingsRepository(context: Context) {
             checkOfficialSourcesDefault = prefs.getBoolean(KEY_CHECK_OFFICIAL, true),
             searchManualsDefault = prefs.getBoolean(KEY_SEARCH_MANUALS, true),
             isKeyStorageEncrypted = encryptedOk,
+            dashboardLayout = DashboardLayoutCodec.decode(layoutRaw),
+            dynoConfig = DynoConfigCodec.decode(prefs.getString(KEY_DYNO_CONFIG, null)),
+            selectedLanguageCode = prefs.getString(KEY_LANGUAGE_CODE, "en").orEmpty().ifBlank { "en" },
+            customScreensJson = prefs.getString(KEY_CUSTOM_SCREENS, "").orEmpty(),
+            alertConfig = TelemetryAlertConfigCodec.decode(prefs.getString(KEY_ALERT_CONFIG, null)),
         )
     }
 
@@ -136,20 +164,42 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(forceOfflineMode = offline)
     }
 
-    fun setLocalModel(path: String, displayName: String) {
+    fun setLocalModel(path: String, displayName: String, sizeBytes: Long = 0L) {
+        val safeSize = sizeBytes.coerceAtLeast(0L)
         prefs.edit {
             putString(KEY_LOCAL_MODEL_PATH, path)
             putString(KEY_LOCAL_MODEL_NAME, displayName)
+            putLong(KEY_LOCAL_MODEL_SIZE, safeSize)
         }
-        _settings.value = _settings.value.copy(localModelPath = path, localModelDisplayName = displayName)
+        _settings.value = _settings.value.copy(
+            localModelPath = path,
+            localModelDisplayName = displayName,
+            localModelSizeBytes = safeSize,
+        )
+    }
+
+    fun setLocalModelBackend(backend: LocalLlmBackend) {
+        prefs.edit { putString(KEY_LOCAL_MODEL_BACKEND, backend.name) }
+        _settings.value = _settings.value.copy(localModelBackend = backend)
+    }
+
+    fun setLocalModelMaxTokens(maxTokens: Int) {
+        val safe = maxTokens.coerceIn(512, 2048)
+        prefs.edit { putInt(KEY_LOCAL_MODEL_MAX_TOKENS, safe) }
+        _settings.value = _settings.value.copy(localModelMaxTokens = safe)
     }
 
     fun clearLocalModel() {
         prefs.edit {
             remove(KEY_LOCAL_MODEL_PATH)
             remove(KEY_LOCAL_MODEL_NAME)
+            remove(KEY_LOCAL_MODEL_SIZE)
         }
-        _settings.value = _settings.value.copy(localModelPath = "", localModelDisplayName = "")
+        _settings.value = _settings.value.copy(
+            localModelPath = "",
+            localModelDisplayName = "",
+            localModelSizeBytes = 0L,
+        )
     }
 
     fun setUnitSystem(unitSystem: UnitSystem) {
@@ -177,6 +227,41 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(searchManualsDefault = enabled)
     }
 
+    fun updateDashboardLayout(config: DashboardLayoutConfig) {
+        val normalized = config.normalized()
+        val encoded = DashboardLayoutCodec.encode(normalized)
+        prefs.edit { putString(KEY_DASHBOARD_LAYOUT, encoded) }
+        _settings.value = _settings.value.copy(dashboardLayout = normalized)
+    }
+
+    fun resetDashboardLayout() {
+        prefs.edit { remove(KEY_DASHBOARD_LAYOUT) }
+        _settings.value = _settings.value.copy(dashboardLayout = DashboardLayoutConfig.DEFAULT)
+    }
+
+    fun updateDynoConfig(config: DynoVehicleConfig) {
+        val normalized = config.normalized()
+        val encoded = DynoConfigCodec.encode(normalized)
+        prefs.edit { putString(KEY_DYNO_CONFIG, encoded) }
+        _settings.value = _settings.value.copy(dynoConfig = normalized)
+    }
+
+    fun setLanguageCode(code: String) {
+        val clean = code.trim().lowercase().ifBlank { "en" }
+        prefs.edit { putString(KEY_LANGUAGE_CODE, clean) }
+        _settings.value = _settings.value.copy(selectedLanguageCode = clean)
+    }
+
+    fun saveCustomScreensJson(rawJson: String) {
+        prefs.edit { putString(KEY_CUSTOM_SCREENS, rawJson) }
+        _settings.value = _settings.value.copy(customScreensJson = rawJson)
+    }
+
+    fun updateAlertConfig(config: TelemetryAlertConfig) {
+        prefs.edit { putString(KEY_ALERT_CONFIG, TelemetryAlertConfigCodec.encode(config)) }
+        _settings.value = _settings.value.copy(alertConfig = config)
+    }
+
     companion object {
         private const val PREFS_NAME = "openobd_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "openobd_prefs_fallback"
@@ -187,10 +272,18 @@ class SettingsRepository(context: Context) {
         private const val KEY_FORCE_OFFLINE = "force_offline"
         private const val KEY_LOCAL_MODEL_PATH = "local_model_path"
         private const val KEY_LOCAL_MODEL_NAME = "local_model_name"
+        private const val KEY_LOCAL_MODEL_SIZE = "local_model_size_bytes"
+        private const val KEY_LOCAL_MODEL_BACKEND = "local_model_backend"
+        private const val KEY_LOCAL_MODEL_MAX_TOKENS = "local_model_max_tokens"
         private const val KEY_UNIT_SYSTEM = "unit_system"
         private const val KEY_WIFI_HOST = "wifi_host"
         private const val KEY_WIFI_PORT = "wifi_port"
         private const val KEY_CHECK_OFFICIAL = "check_official_sources"
         private const val KEY_SEARCH_MANUALS = "search_manuals"
+        private const val KEY_DASHBOARD_LAYOUT = "dashboard_layout_json"
+        private const val KEY_DYNO_CONFIG = "dyno_vehicle_config_json"
+        private const val KEY_LANGUAGE_CODE = "selected_language_code"
+        private const val KEY_CUSTOM_SCREENS = "custom_ecu_screens_json"
+        private const val KEY_ALERT_CONFIG = "telemetry_alert_config_json"
     }
 }

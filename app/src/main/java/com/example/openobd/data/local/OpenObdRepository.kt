@@ -5,6 +5,9 @@ import com.example.openobd.domain.ai.RepairChecklistStep
 import com.example.openobd.domain.anomaly.AnomalyAlert
 import com.example.openobd.domain.anomaly.TelemetryTrendSummary
 import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.domain.drag.DragRunSnapshot
+import com.example.openobd.domain.drag.SavedDragRun
+import com.example.openobd.domain.drag.SpeedSourceMode
 import com.example.openobd.domain.manual.ImportedManualPayload
 import com.example.openobd.domain.manual.ManualChunkItem
 import com.example.openobd.domain.manual.ManualCitation
@@ -38,6 +41,34 @@ class OpenObdRepository(private val dao: OpenObdDao) {
 
     val scanHistory: Flow<List<ScanHistoryEntity>> = dao.observeScanHistory()
     val chatSessions: Flow<List<ChatSessionEntity>> = dao.observeChatSessions()
+
+    val dragRuns: Flow<List<SavedDragRun>> = dao.observeDragRuns().map { rows ->
+        rows.map { r ->
+            SavedDragRun(
+                id = r.id,
+                timestampMs = r.timestampMs,
+                vehicleLabel = r.vehicleLabel,
+                sourceMode = runCatching { SpeedSourceMode.valueOf(r.sourceMode) }
+                    .getOrDefault(SpeedSourceMode.FUSED),
+                usedRollout = r.usedRollout,
+                isSimulated = r.isSimulated,
+                zeroTo60KmhSec = r.zeroTo60KmhSec,
+                zeroTo100KmhSec = r.zeroTo100KmhSec,
+                zeroTo60MphSec = r.zeroTo60MphSec,
+                sixtyFtSec = r.sixtyFtSec,
+                eighthMileSec = r.eighthMileSec,
+                eighthMileTrapKmh = r.eighthMileTrapKmh,
+                quarterMileSec = r.quarterMileSec,
+                quarterMileTrapKmh = r.quarterMileTrapKmh,
+                peakSpeedKmh = r.peakSpeedKmh,
+                peakAccelG = r.peakAccelG,
+                maxRpm = r.maxRpm,
+                slopePercent = r.slopePercent,
+                sampleCount = r.sampleCount,
+                samples = decodeList(r.telemetryJson),
+            )
+        }
+    }
 
     val vehicleProfile: Flow<VehicleProfile> = dao.observeVehicleProfile().map { entity ->
         if (entity == null) VehicleProfile()
@@ -221,6 +252,35 @@ class OpenObdRepository(private val dao: OpenObdDao) {
         }
 
     suspend fun deleteManual(docId: Long) = dao.deleteManualDocument(docId)
+
+    suspend fun saveDragRun(vehicleLabel: String, snapshot: DragRunSnapshot): Long {
+        return dao.insertDragRun(
+            DragRunEntity(
+                timestampMs = System.currentTimeMillis(),
+                vehicleLabel = vehicleLabel,
+                sourceMode = snapshot.sourceMode.name,
+                usedRollout = snapshot.useRollout,
+                isSimulated = snapshot.isSimulated,
+                zeroTo60KmhSec = snapshot.splits.zeroTo60KmhSec,
+                zeroTo100KmhSec = snapshot.splits.zeroTo100KmhSec,
+                zeroTo60MphSec = snapshot.splits.zeroTo60MphSec,
+                sixtyFtSec = snapshot.splits.sixtyFtSec,
+                eighthMileSec = snapshot.splits.eighthMileSec,
+                eighthMileTrapKmh = snapshot.splits.eighthMileTrapKmh,
+                quarterMileSec = snapshot.splits.quarterMileSec,
+                quarterMileTrapKmh = snapshot.splits.quarterMileTrapKmh,
+                peakSpeedKmh = snapshot.peakSpeedKmh,
+                peakAccelG = snapshot.peakAccelG,
+                maxRpm = snapshot.maxRpm,
+                slopePercent = snapshot.slopePercent,
+                sampleCount = snapshot.samples.size,
+                telemetryJson = json.encodeToString(snapshot.samples),
+            )
+        )
+    }
+
+    suspend fun deleteDragRun(runId: Long) = dao.deleteDragRun(runId)
+    suspend fun clearDragRuns() = dao.clearDragRuns()
 
     fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
 

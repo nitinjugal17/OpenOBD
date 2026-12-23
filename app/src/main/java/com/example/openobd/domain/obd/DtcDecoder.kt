@@ -61,6 +61,11 @@ object DtcDecoder {
         "B0001" to ("Body / Airbag" to "Driver Frontal Stage 1 Deployment Control"),
         "U0100" to ("Network / CAN" to "Lost Communication with ECM/PCM 'A'"),
         "U0101" to ("Network / CAN" to "Lost Communication with TCM"),
+        "P2002" to ("DPF / Exhaust" to "Diesel Particulate Filter Efficiency Below Threshold (Bank 1)"),
+        "P242F" to ("DPF / Exhaust" to "Diesel Particulate Filter Restriction — Ash Accumulation"),
+        "P2452" to ("DPF / Exhaust" to "DPF Differential Pressure Sensor 'A' Circuit"),
+        "P2453" to ("DPF / Exhaust" to "DPF Differential Pressure Sensor 'A' Range/Performance"),
+        "P2463" to ("DPF / Exhaust" to "Diesel Particulate Filter Restriction — Soot Accumulation"),
     )
 
     fun decodeResponse(mode: DtcMode, rawResponse: String): List<DtcRecord> {

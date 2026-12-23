@@ -23,9 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -57,6 +55,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.openobd.data.settings.UserSettings
 import com.example.openobd.domain.ai.CloudAiProvider
+import com.example.openobd.domain.ai.DeviceAiCapabilities
+import com.example.openobd.domain.ai.LocalLlmBackend
+import com.example.openobd.domain.ai.LocalModelRuntimeStatus
 import com.example.openobd.domain.anomaly.UnitSystem
 import com.example.openobd.ui.components.SectionHeader
 import com.example.openobd.ui.components.StatusPill
@@ -77,6 +78,13 @@ fun SettingsScreen(
     settings: UserSettings,
     modelImportStatus: String?,
     cloudTestStatus: String?,
+    deviceAiCapabilities: DeviceAiCapabilities,
+    localModelStatus: LocalModelRuntimeStatus,
+    onRefreshDeviceAiCapabilities: () -> Unit,
+    onSetLocalModelBackend: (LocalLlmBackend) -> Unit,
+    onSetLocalModelMaxTokens: (Int) -> Unit,
+    onWarmUpLocalModel: () -> Unit,
+    onUnloadLocalModel: () -> Unit,
     onSetUnitSystem: (UnitSystem) -> Unit,
     onUpdateProvider: (CloudAiProvider) -> Unit,
     onSaveCloudCredentials: (String, String, String) -> Unit,
@@ -304,68 +312,19 @@ fun SettingsScreen(
 
         // Local On-Device MediaPipe Gemma Model
         item {
-            Surface(
-                color = CarbonSurface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Memory, null, tint = AmberWarning)
-                        Text("OFFLINE MEDIAPIPE LLM", style = MaterialTheme.typography.titleLarge, color = PureWhite)
-                    }
-
-                    Text(
-                        text = if (settings.localModelPath.isBlank()) {
-                            "No quantized Gemma (.bin / .task) model imported yet."
-                        } else {
-                            "Loaded: ${settings.localModelDisplayName}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (settings.localModelPath.isBlank()) GunmetalMuted else TelemetryEmerald,
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberWarning, contentColor = ObsidianBlack),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("import_gemma_model_button"),
-                        ) {
-                            Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import .bin / .task", fontWeight = FontWeight.Bold)
-                        }
-                        if (settings.localModelPath.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = onClearLocalModel,
-                                border = BorderStroke(1.dp, HairlineDivider),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Text("Remove", color = GunmetalMuted)
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = modelImportStatus != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(modelImportStatus.orEmpty(), style = MaterialTheme.typography.labelSmall, color = AmberWarning)
-                            LinearProgressIndicator(
-                                color = AmberWarning,
-                                trackColor = HairlineDivider,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
+            OfflineModelSettingsCard(
+                settings = settings,
+                capabilities = deviceAiCapabilities,
+                runtimeStatus = localModelStatus,
+                modelImportStatus = modelImportStatus,
+                onRefreshCapabilities = onRefreshDeviceAiCapabilities,
+                onSelectBackend = onSetLocalModelBackend,
+                onSelectMaxTokens = onSetLocalModelMaxTokens,
+                onImportModel = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                onWarmUpModel = onWarmUpLocalModel,
+                onUnloadModel = onUnloadLocalModel,
+                onClearModel = onClearLocalModel,
+            )
         }
 
         // Default Wi-Fi OBD endpoint
