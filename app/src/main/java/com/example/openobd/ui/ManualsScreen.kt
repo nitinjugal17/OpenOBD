@@ -62,7 +62,17 @@ import com.example.openobd.domain.manual.ManualDocumentInfo
 import com.example.openobd.domain.manual.OfficialLookupLinks
 import com.example.openobd.domain.manual.VehicleProfile
 import com.example.openobd.domain.obd.DtcRecord
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import com.example.openobd.domain.ai.ActiveAiBackend
+import com.example.openobd.domain.ai.GroundingVerificationMode
+import com.example.openobd.domain.ai.OfficialVerificationReport
+import com.example.openobd.domain.ai.OfficialVerificationState
 import com.example.openobd.ui.components.EmptyStateCard
+import com.example.openobd.ui.components.OfficialGroundingCard
 import com.example.openobd.ui.components.SectionHeader
 import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.CarbonSurface
@@ -87,6 +97,12 @@ fun ManualsScreen(
     manualImportStatus: String?,
     scanHistory: List<ScanHistoryEntity>,
     activeDtcs: List<DtcRecord>,
+    specVerificationState: OfficialVerificationState = OfficialVerificationState.Idle,
+    activeAiBackend: ActiveAiBackend = ActiveAiBackend.UNAVAILABLE,
+    onVerifySpecOrDtc: (String, GroundingVerificationMode) -> Unit = { _, _ -> },
+    onShareVerificationReport: (OfficialVerificationReport) -> Unit = {},
+    onCopiedFeedback: (String) -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     onSaveProfile: (VehicleProfile) -> Unit,
     onImportManual: (Uri) -> Unit,
     onDeleteManual: (Long) -> Unit,
@@ -103,6 +119,8 @@ fun ManualsScreen(
     var engine by remember(vehicleProfile.engine) { mutableStateOf(vehicleProfile.engine) }
     var vin by remember(vehicleProfile.vin) { mutableStateOf(vehicleProfile.vin) }
     var searchQuery by remember { mutableStateOf("") }
+    var verifyQuery by remember { mutableStateOf("") }
+    var verifyMode by remember { mutableStateOf(GroundingVerificationMode.TECH_SPEC) }
 
     val docPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -359,6 +377,142 @@ fun ManualsScreen(
                                 StatusPill(label = "${hit.documentTitle} · p.${hit.pageNumber}", color = TelemetryEmerald, dot = false)
                                 Text(hit.excerpt, style = MaterialTheme.typography.bodySmall, color = SteelSilver)
                             }
+                        }
+                    }
+                }
+
+                // Live Gemini Google Search Grounding Verifier for Technical Specs & DTCs
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeader(
+                        title = "Verify Specs & DTCs Online",
+                        subtitle = "Live Gemini Google Search grounding against official OEM & NHTSA portals",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        color = CarbonSurface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manuals_grounding_verifier_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = verifyMode == GroundingVerificationMode.TECH_SPEC,
+                                    onClick = { verifyMode = GroundingVerificationMode.TECH_SPEC },
+                                    label = { Text("Technical Spec") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = OfficialCyan.copy(alpha = 0.22f),
+                                        selectedLabelColor = OfficialCyan,
+                                        containerColor = ElevatedPanel,
+                                        labelColor = SteelSilver,
+                                    ),
+                                    modifier = Modifier.testTag("grounding_mode_spec"),
+                                )
+                                FilterChip(
+                                    selected = verifyMode == GroundingVerificationMode.DTC,
+                                    onClick = { verifyMode = GroundingVerificationMode.DTC },
+                                    label = { Text("DTC Code") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = TelemetryEmerald.copy(alpha = 0.22f),
+                                        selectedLabelColor = TelemetryEmerald,
+                                        containerColor = ElevatedPanel,
+                                        labelColor = SteelSilver,
+                                    ),
+                                    modifier = Modifier.testTag("grounding_mode_dtc"),
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = verifyQuery,
+                                onValueChange = { verifyQuery = it },
+                                label = {
+                                    Text(
+                                        if (verifyMode == GroundingVerificationMode.TECH_SPEC) {
+                                            "Spec (e.g. oil capacity, lug nut torque, plug gap)"
+                                        } else {
+                                            "DTC code (e.g. P0171, P0420, P1320)"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Public, null, tint = OfficialCyan) },
+                                singleLine = true,
+                                colors = openObdTextFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("manuals_verify_query_input"),
+                            )
+
+                            val quickSuggestions = if (verifyMode == GroundingVerificationMode.TECH_SPEC) {
+                                listOf(
+                                    "Wheel lug nut torque spec",
+                                    "Engine oil viscosity & capacity",
+                                    "Spark plug OEM part & gap",
+                                    "Coolant type & capacity",
+                                )
+                            } else {
+                                buildList {
+                                    activeDtcs.map { it.code }.distinct().take(2).forEach { add(it) }
+                                    addAll(listOf("P0171", "P0420", "P0300"))
+                                }.distinct().take(4)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                quickSuggestions.forEach { preset ->
+                                    FilterChip(
+                                        selected = verifyQuery.equals(preset, ignoreCase = true),
+                                        onClick = {
+                                            verifyQuery = preset
+                                            onVerifySpecOrDtc(preset, verifyMode)
+                                        },
+                                        label = { Text(preset, maxLines = 1) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = TelemetryEmerald.copy(alpha = 0.2f),
+                                            selectedLabelColor = TelemetryEmerald,
+                                            containerColor = ElevatedPanel,
+                                            labelColor = SteelSilver,
+                                        ),
+                                    )
+                                }
+                            }
+
+                            OfficialGroundingCard(
+                                tagKey = "manuals_spec_verifier",
+                                title = "GEMINI GOOGLE SEARCH GROUNDING",
+                                description = "Verifies specs for ${vehicleProfile.displayTitle()} against official manufacturer service portals, NHTSA/EPA databases, and OEM catalogs with clickable citation links.",
+                                buttonLabel = if (verifyMode == GroundingVerificationMode.TECH_SPEC) {
+                                    "Verify Technical Spec"
+                                } else {
+                                    "Verify DTC Code"
+                                },
+                                state = specVerificationState,
+                                activeBackend = activeAiBackend,
+                                onVerify = { onVerifySpecOrDtc(verifyQuery, verifyMode) },
+                                onOpenUrl = { url ->
+                                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                        }
+                                    }
+                                },
+                                onShareReport = onShareVerificationReport,
+                                onCopiedFeedback = onCopiedFeedback,
+                                onOpenSettings = onOpenAiSettings,
+                            )
                         }
                     }
                 }

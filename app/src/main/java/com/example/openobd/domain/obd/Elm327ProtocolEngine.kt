@@ -234,6 +234,50 @@ class Elm327ProtocolEngine(
         )
     }
 
+    /**
+     * Polls optional Mode 01 thermal/AFR/boost-reference PIDs while the EGT monitor is active:
+     * - 0178: EGT Bank 1 Sensor 1 (°C)
+     * - 013C: Catalyst Temp Bank 1 Sensor 1 (°C)
+     * - 0144: Commanded AFR Equivalence Ratio (λ)
+     * - 0133: Barometric Pressure (kPa)
+     * - 010E: Timing Advance (° before TDC)
+     */
+    suspend fun readEgtSensorBundle(supportedPids: Set<Int>): com.example.openobd.domain.egt.EgtObdSensorBundle {
+        suspend fun rawIfSupported(pidByte: Int, cmd: String): String? {
+            if (supportedPids.isNotEmpty() && pidByte !in supportedPids) return null
+            return sendCommand(cmd, timeoutMs = 1_100L, retries = 0).takeIf { it.isNotBlank() }
+        }
+        fun parseBytes(raw: String?, prefix: String): List<Int>? {
+            if (raw == null) return null
+            val clean = raw.uppercase().replace(Regex("[^0-9A-F]"), "")
+            val idx = clean.indexOf(prefix)
+            if (idx < 0) return null
+            val rest = clean.substring(idx + prefix.length)
+            return rest.chunked(2).filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) }
+        }
+
+        val egt1 = rawIfSupported(0x78, "0178")?.let { DpfDecoder.decodeEgtTempC(it) }
+        val catB1 = parseBytes(rawIfSupported(0x3C, "013C"), "413C")?.takeIf { it.size >= 2 }?.let { b ->
+            (((b[0] * 256) + b[1]) / 10.0 - 40.0).takeIf { it in 50.0..1200.0 }
+        }
+        val lambda = parseBytes(rawIfSupported(0x44, "0144"), "4144")?.takeIf { it.size >= 2 }?.let { b ->
+            (((b[0] * 256) + b[1]) * (2.0 / 65536.0)).takeIf { it in 0.5..2.0 }
+        }
+        val baro = parseBytes(rawIfSupported(0x33, "0133"), "4133")?.takeIf { it.isNotEmpty() }?.let { b ->
+            b[0].toDouble().takeIf { it in 50.0..115.0 }
+        }
+        val timing = parseBytes(rawIfSupported(0x0E, "010E"), "410E")?.takeIf { it.isNotEmpty() }?.let { b ->
+            (b[0] / 2.0 - 64.0).takeIf { it in -40.0..60.0 }
+        }
+        return com.example.openobd.domain.egt.EgtObdSensorBundle(
+            egtBank1C = egt1,
+            catalystTempB1S1C = catB1,
+            commandedLambda = lambda,
+            baroKpa = baro,
+            timingAdvanceDeg = timing,
+        )
+    }
+
     suspend fun readAllDtcs(): List<DtcRecord> {
         val all = mutableListOf<DtcRecord>()
         for (mode in DtcMode.entries) {

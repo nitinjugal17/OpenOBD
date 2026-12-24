@@ -173,6 +173,12 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private val dragEngine = DragTimingEngine()
     private val manualImporter = ManualImporter(application)
     val imageProcessor = PartImageProcessor(application)
+    private val batteryClient = com.example.openobd.data.transport.AndroidBatteryHardwareClient(application)
+    private var batteryFeedJob: Job? = null
+    private var batteryTestJob: Job? = null
+    private var batteryStartMs: Long = System.currentTimeMillis()
+    private val tpmsClient = com.example.openobd.data.transport.AndroidTpmsClient(application)
+    private var tpmsSimJob: Job? = null
 
     private val cloudEngine = CloudAiEngine(configProvider = { settingsRepository.settings.value.toCloudAiConfig() })
     private val localEngine = LocalMediaPipeEngine(
@@ -231,11 +237,75 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private val _isCameraOpen = MutableStateFlow(false)
     val isCameraOpen: StateFlow<Boolean> = _isCameraOpen.asStateFlow()
 
+    private val _partScanState = MutableStateFlow<com.example.openobd.domain.ai.PartScanUiState>(
+        com.example.openobd.domain.ai.PartScanUiState.Idle
+    )
+    val partScanState: StateFlow<com.example.openobd.domain.ai.PartScanUiState> = _partScanState.asStateFlow()
+
     private val _isDragSuiteOpen = MutableStateFlow(false)
     val isDragSuiteOpen: StateFlow<Boolean> = _isDragSuiteOpen.asStateFlow()
 
     private val _isDynoOpen = MutableStateFlow(false)
     val isDynoOpen: StateFlow<Boolean> = _isDynoOpen.asStateFlow()
+
+    private val gForceTracker = com.example.openobd.data.sensor.AndroidGForceSensorTracker(application)
+    private val gForceProcessor = com.example.openobd.domain.gforce.GForceProcessor()
+    private val gForceLogBuffer = com.example.openobd.domain.export.GForceLogBuffer()
+    private var gForceSimJob: Job? = null
+
+    private val _gForceLogCount = MutableStateFlow(0)
+    val gForceLogCount: StateFlow<Int> = _gForceLogCount.asStateFlow()
+
+    private val _isGForceOpen = MutableStateFlow(false)
+    val isGForceOpen: StateFlow<Boolean> = _isGForceOpen.asStateFlow()
+
+    private val _gForceUiState = MutableStateFlow(
+        com.example.openobd.domain.gforce.GForceUiState(
+            hasSensor = gForceTracker.status.value.hasSensor,
+            sensorName = gForceTracker.status.value.sensorName,
+            usesLinearAccel = gForceTracker.status.value.usesLinearAccel,
+            statusMessage = gForceTracker.status.value.message,
+        )
+    )
+    val gForceUiState: StateFlow<com.example.openobd.domain.gforce.GForceUiState> = _gForceUiState.asStateFlow()
+
+    private val egtCalculator = com.example.openobd.domain.egt.EgtAndTurbineCalculator()
+    private var egtSimJob: Job? = null
+    private var egtLastBundlePollMs: Long = 0L
+
+    private val _isEgtScreenOpen = MutableStateFlow(false)
+    val isEgtScreenOpen: StateFlow<Boolean> = _isEgtScreenOpen.asStateFlow()
+
+    private val _egtUiState = MutableStateFlow(com.example.openobd.domain.egt.EgtMonitorUiState())
+    val egtUiState: StateFlow<com.example.openobd.domain.egt.EgtMonitorUiState> = _egtUiState.asStateFlow()
+
+    private val acousticManager = com.example.openobd.data.audio.AndroidAcousticCaptureManager(application)
+    private val acousticEngine = com.example.openobd.domain.acoustics.AcousticAnalyzerEngine()
+    private var acousticSimJob: Job? = null
+
+    private val _isAcousticOpen = MutableStateFlow(false)
+    val isAcousticOpen: StateFlow<Boolean> = _isAcousticOpen.asStateFlow()
+
+    private val _acousticUiState = MutableStateFlow(
+        com.example.openobd.domain.acoustics.AcousticAnalyzerUiState(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            availableMics = acousticManager.devices.value,
+            statusMessage = acousticManager.statusMessage.value,
+        )
+    )
+    val acousticUiState: StateFlow<com.example.openobd.domain.acoustics.AcousticAnalyzerUiState> = _acousticUiState.asStateFlow()
+
+    private val _isCockpitOpen = MutableStateFlow(false)
+    val isCockpitOpen: StateFlow<Boolean> = _isCockpitOpen.asStateFlow()
+
+    private val wiringRepository = com.example.openobd.data.wiring.WiringDiagramRepository(application)
+    private var wiringBoardLoaded = false
+
+    private val _isWiringScreenOpen = MutableStateFlow(false)
+    val isWiringScreenOpen: StateFlow<Boolean> = _isWiringScreenOpen.asStateFlow()
+
+    private val _wiringUiState = MutableStateFlow(com.example.openobd.domain.wiring.WiringUiState())
+    val wiringUiState: StateFlow<com.example.openobd.domain.wiring.WiringUiState> = _wiringUiState.asStateFlow()
 
     private val _isFullScanOpen = MutableStateFlow(false)
     val isFullScanOpen: StateFlow<Boolean> = _isFullScanOpen.asStateFlow()
@@ -248,6 +318,51 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     private val _allSensorsReport = MutableStateFlow<com.example.openobd.domain.obd.AllUnitsSensorReport?>(null)
     val allSensorsReport: StateFlow<com.example.openobd.domain.obd.AllUnitsSensorReport?> = _allSensorsReport.asStateFlow()
+
+    private val dtcBookmarkPrefs = application.getSharedPreferences("openobd_dtc_bookmarks", android.content.Context.MODE_PRIVATE)
+    private val _isDtcDatabaseOpen = MutableStateFlow(false)
+    val isDtcDatabaseOpen: StateFlow<Boolean> = _isDtcDatabaseOpen.asStateFlow()
+
+    private val _dtcDatabaseInitialQuery = MutableStateFlow("")
+    val dtcDatabaseInitialQuery: StateFlow<String> = _dtcDatabaseInitialQuery.asStateFlow()
+
+    private val _bookmarkedDtcCodes = MutableStateFlow(
+        dtcBookmarkPrefs.getStringSet("codes", emptySet())?.toSet().orEmpty()
+    )
+    val bookmarkedDtcCodes: StateFlow<Set<String>> = _bookmarkedDtcCodes.asStateFlow()
+
+    private val _dtcAiAdviceMap = MutableStateFlow<Map<String, com.example.openobd.domain.ai.DtcAiAdvisorState>>(emptyMap())
+    val dtcAiAdviceMap: StateFlow<Map<String, com.example.openobd.domain.ai.DtcAiAdvisorState>> = _dtcAiAdviceMap.asStateFlow()
+
+    private val _dtcVerificationMap = MutableStateFlow<Map<String, com.example.openobd.domain.ai.OfficialVerificationState>>(emptyMap())
+    val dtcVerificationMap: StateFlow<Map<String, com.example.openobd.domain.ai.OfficialVerificationState>> = _dtcVerificationMap.asStateFlow()
+
+    private val _specVerificationState = MutableStateFlow<com.example.openobd.domain.ai.OfficialVerificationState>(
+        com.example.openobd.domain.ai.OfficialVerificationState.Idle
+    )
+    val specVerificationState: StateFlow<com.example.openobd.domain.ai.OfficialVerificationState> = _specVerificationState.asStateFlow()
+
+    private val _isBatteryTesterOpen = MutableStateFlow(false)
+    val isBatteryTesterOpen: StateFlow<Boolean> = _isBatteryTesterOpen.asStateFlow()
+
+    private val _batteryUiState = MutableStateFlow(com.example.openobd.domain.battery.BatteryTesterUiState())
+    val batteryUiState: StateFlow<com.example.openobd.domain.battery.BatteryTesterUiState> = _batteryUiState.asStateFlow()
+
+    val savedBatteryTests: StateFlow<List<com.example.openobd.domain.battery.SavedBatteryTest>> = repository.batteryTests
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _isTpmsOpen = MutableStateFlow(false)
+    val isTpmsOpen: StateFlow<Boolean> = _isTpmsOpen.asStateFlow()
+
+    private val _tpmsUiState = MutableStateFlow(
+        com.example.openobd.domain.tpms.TpmsUiState(
+            loadConfig = com.example.openobd.domain.tpms.TireLoadConfig(
+                curbWeightKg = settingsRepository.settings.value.dynoConfig.curbWeightKg,
+                ambientTempC = settingsRepository.settings.value.dynoConfig.ambientTempC,
+            )
+        )
+    )
+    val tpmsUiState: StateFlow<com.example.openobd.domain.tpms.TpmsUiState> = _tpmsUiState.asStateFlow()
 
     private val _isEcuScreenOpen = MutableStateFlow(false)
     val isEcuScreenOpen: StateFlow<Boolean> = _isEcuScreenOpen.asStateFlow()
@@ -463,6 +578,143 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
         }
+        // Start battery hardware collectors only after all StateFlows (including _batteryUiState) are initialized.
+        batteryClient.setConfigProvider { _batteryUiState.value.config }
+        viewModelScope.launch {
+            batteryClient.connectionStatus.collect { status ->
+                if (_batteryUiState.value.connectionStatus != com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING &&
+                    _batteryUiState.value.connectionStatus != com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED
+                ) {
+                    _batteryUiState.value = _batteryUiState.value.copy(connectionStatus = status)
+                }
+            }
+        }
+        viewModelScope.launch {
+            batteryClient.isScanning.collect { scanning ->
+                _batteryUiState.value = _batteryUiState.value.copy(isScanning = scanning)
+            }
+        }
+        viewModelScope.launch {
+            batteryClient.statusMessage.collect { msg ->
+                if (msg != null) _batteryUiState.value = _batteryUiState.value.copy(statusMessage = msg)
+            }
+        }
+        viewModelScope.launch {
+            batteryClient.discoveredDevices.collect { list ->
+                _batteryUiState.value = _batteryUiState.value.copy(discoveredDevices = list)
+            }
+        }
+        viewModelScope.launch {
+            batteryClient.rawLogs.collect { line ->
+                _batteryUiState.value = _batteryUiState.value.copy(
+                    rawLogLines = (_batteryUiState.value.rawLogLines + line).takeLast(60)
+                )
+            }
+        }
+        viewModelScope.launch {
+            batteryClient.readings.collect { reading ->
+                appendBatteryReading(reading)
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.connectionStatus.collect { status ->
+                if (_tpmsUiState.value.connectionStatus != com.example.openobd.domain.tpms.TpmsConnectionStatus.SIMULATING &&
+                    _tpmsUiState.value.connectionStatus != com.example.openobd.domain.tpms.TpmsConnectionStatus.CONNECTED_OBD
+                ) {
+                    _tpmsUiState.value = _tpmsUiState.value.copy(connectionStatus = status)
+                }
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.statusMessage.collect { msg ->
+                if (msg != null) _tpmsUiState.value = _tpmsUiState.value.copy(statusMessage = msg)
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.isScanning.collect { scanning ->
+                _tpmsUiState.value = _tpmsUiState.value.copy(isScanning = scanning)
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.discoveredDevices.collect { devices ->
+                _tpmsUiState.value = _tpmsUiState.value.copy(discoveredDevices = devices)
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.readings.collect { reading ->
+                val cur = _tpmsUiState.value
+                _tpmsUiState.value = cur.copy(readings = cur.readings + (reading.position to reading))
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.rawLogs.collect { line ->
+                _tpmsUiState.value = _tpmsUiState.value.copy(rawLogLines = (_tpmsUiState.value.rawLogLines + line).takeLast(80))
+            }
+        }
+        viewModelScope.launch {
+            gForceTracker.status.collect { st ->
+                _gForceUiState.value = _gForceUiState.value.copy(
+                    hasSensor = st.hasSensor,
+                    sensorName = st.sensorName,
+                    usesLinearAccel = st.usesLinearAccel,
+                    isLive = st.isListening && !_gForceUiState.value.isSimulating,
+                    sampleRateHz = if (_gForceUiState.value.isSimulating) 25f else st.sampleRateHz,
+                    statusMessage = st.message,
+                )
+            }
+        }
+        viewModelScope.launch {
+            gForceTracker.readings.collect { reading ->
+                if (reading == null || !_isGForceOpen.value || _gForceUiState.value.isSimulating) return@collect
+                val sample = gForceProcessor.processHardwareReading(reading)
+                publishGForceSample(sample, reading.sampleRateHz)
+            }
+        }
+        viewModelScope.launch {
+            _connectionState.collect { conn ->
+                val connected = conn.state == ConnectionState.CONNECTED
+                if (_egtUiState.value.isObdConnected != connected) {
+                    _egtUiState.value = _egtUiState.value.copy(
+                        isObdConnected = connected,
+                        statusHint = when {
+                            _egtUiState.value.isSimulating -> "Safety Simulation Mode active."
+                            connected -> "Connected — streaming OBD-II airflow, AFR & thermal estimates."
+                            else -> "Connect OBD-II adapter or start Safety Sim to monitor EGT & turbine efficiency."
+                        },
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            acousticManager.devices.collect { list ->
+                _acousticUiState.value = _acousticUiState.value.copy(
+                    hasMicPermission = acousticManager.hasRecordPermission(),
+                    availableMics = list,
+                )
+            }
+        }
+        viewModelScope.launch {
+            acousticManager.activeCount.collect { count ->
+                _acousticUiState.value = _acousticUiState.value.copy(
+                    parallelActiveCount = count,
+                    isCapturing = count > 0,
+                )
+            }
+        }
+        viewModelScope.launch {
+            acousticManager.statusMessage.collect { msg ->
+                if (!_acousticUiState.value.isSimulating) {
+                    _acousticUiState.value = _acousticUiState.value.copy(statusMessage = msg)
+                }
+            }
+        }
+        viewModelScope.launch {
+            acousticManager.frames.collect { frame ->
+                if (!_acousticUiState.value.isSimulating) {
+                    ingestAcousticFrame(frame)
+                }
+            }
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -664,6 +916,39 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 )
                 _livePowerSamples.value = nextPower
                 _livePowerPeak.value = com.example.openobd.domain.dyno.LivePowerEstimator.computePeaks(nextPower)
+                if (_isEgtScreenOpen.value && !_egtUiState.value.isSimulating) {
+                    val nowMs = System.currentTimeMillis()
+                    val bundle = if (nowMs - egtLastBundlePollMs >= 1_200L) {
+                        egtLastBundlePollMs = nowMs
+                        runCatching { protocolEngine.readEgtSensorBundle(supportedPids) }
+                            .getOrDefault(_egtUiState.value.sensorBundle)
+                    } else {
+                        _egtUiState.value.sensorBundle
+                    }
+                    val curEgt = _egtUiState.value
+                    val egtSample = egtCalculator.calculate(
+                        snapshot = snap,
+                        bundle = bundle,
+                        fuelType = curEgt.fuelType,
+                        config = curEgt.turbineConfig,
+                        isSimulation = false,
+                    )
+                    _egtUiState.value = curEgt.copy(
+                        sensorBundle = bundle,
+                        latest = egtSample,
+                        history = egtCalculator.historySnapshot(),
+                        peaks = egtCalculator.peakSummary(),
+                        isObdConnected = true,
+                        statusHint = when (egtSample.source) {
+                            com.example.openobd.domain.egt.EgtDataSource.OBD_DIRECT_0178 ->
+                                "Reading direct Mode 0178 exhaust gas temperature sensor."
+                            com.example.openobd.domain.egt.EgtDataSource.CATALYST_013C ->
+                                "Using Catalyst B1S1 (013C) + load-compensated manifold offset."
+                            else ->
+                                "Estimating EGT from live ${if (egtSample.isAirflowEstimated) "Speed-Density" else "MAF"} airflow & ${if (egtSample.isLambdaEstimated) "trim-adjusted" else "Mode 0144"} AFR."
+                        },
+                    )
+                }
                 _sessionSampleCount.value = sessionLogBuffer.ingest(snap)
                 _fuelEconomy.value = fuelEconomyEngine.ingest(snap)
                 _sessionPeaks.value = updateSessionPeaks(_sessionPeaks.value, snap)
@@ -1458,10 +1743,981 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         return header + lines
     }
 
+    fun openDtcDatabase(initialQuery: String = "") {
+        _dtcDatabaseInitialQuery.value = initialQuery.trim().uppercase()
+        _isEcuScreenOpen.value = false
+        _isDtcDatabaseOpen.value = true
+    }
+
+    fun closeDtcDatabase() {
+        _isDtcDatabaseOpen.value = false
+    }
+
+    fun toggleDtcBookmark(code: String) {
+        val norm = code.trim().uppercase()
+        val current = _bookmarkedDtcCodes.value
+        val updated = if (norm in current) current - norm else current + norm
+        _bookmarkedDtcCodes.value = updated
+        dtcBookmarkPrefs.edit().putStringSet("codes", updated).apply()
+        _uiMessages.tryEmit(if (norm in updated) "Saved $norm offline" else "Removed $norm from saved codes")
+    }
+
+    fun showUiMessage(message: String) {
+        _uiMessages.tryEmit(message)
+    }
+
+    fun requestDtcAiAdviceForEntry(entry: com.example.openobd.domain.obd.DtcEntry) {
+        val ctx = com.example.openobd.domain.ai.DtcAiLookupContext.fromEntry(
+            entry = entry,
+            vehicleLabel = vehicleProfile.value.displayTitle(),
+        )
+        fetchDtcAiAdvice(ctx)
+    }
+
+    fun requestDtcAiAdviceForStructure(structure: com.example.openobd.domain.obd.DtcCodeStructure) {
+        val ctx = com.example.openobd.domain.ai.DtcAiLookupContext.fromStructure(
+            structure = structure,
+            vehicleLabel = vehicleProfile.value.displayTitle(),
+        )
+        fetchDtcAiAdvice(ctx)
+    }
+
+    private fun fetchDtcAiAdvice(ctx: com.example.openobd.domain.ai.DtcAiLookupContext) {
+        val current = _dtcAiAdviceMap.value[ctx.cacheKey]
+        if (current is com.example.openobd.domain.ai.DtcAiAdvisorState.Loading) return
+        viewModelScope.launch {
+            _dtcAiAdviceMap.value = _dtcAiAdviceMap.value + (
+                ctx.cacheKey to com.example.openobd.domain.ai.DtcAiAdvisorState.Loading("Preparing ${ctx.code} repair & cost guide…")
+            )
+            val result = aiRouter.explainDtcForLookup(
+                dtcContext = ctx,
+                vehicleProfile = vehicleProfile.value,
+                unitSystem = settings.value.unitSystem,
+                onStatus = { status ->
+                    _dtcAiAdviceMap.value = _dtcAiAdviceMap.value + (
+                        ctx.cacheKey to com.example.openobd.domain.ai.DtcAiAdvisorState.Loading(status)
+                    )
+                },
+            )
+            _dtcAiAdviceMap.value = _dtcAiAdviceMap.value + (ctx.cacheKey to result)
+        }
+    }
+
+    fun openAiSettingsFromDtcDatabase() {
+        _isDtcDatabaseOpen.value = false
+        _currentTab.value = AppTab.SETTINGS
+    }
+
+    fun openAiSettingsFromManuals() {
+        _currentTab.value = AppTab.SETTINGS
+    }
+
+    // --- KONNWEI & Open-Hardware Battery Tester ---
+    fun openBatteryTester() {
+        _isEcuScreenOpen.value = false
+        _isBatteryTesterOpen.value = true
+    }
+
+    fun closeBatteryTester() {
+        _isBatteryTesterOpen.value = false
+    }
+
+    fun startBatteryBleScan() {
+        batteryClient.startScan()
+    }
+
+    fun stopBatteryBleScan() {
+        batteryClient.stopScan()
+    }
+
+    fun connectBatteryBleDevice(device: com.example.openobd.domain.battery.DiscoveredBatteryDevice) {
+        stopBatterySyntheticFeed()
+        batteryStartMs = System.currentTimeMillis()
+        _batteryUiState.value = _batteryUiState.value.copy(
+            connectedDeviceName = device.name,
+            connectedDeviceAddress = device.address,
+            activeProtocol = device.protocolHint,
+            liveWaveform = emptyList(),
+            healthResult = null,
+            crankingResult = null,
+            chargingResult = null,
+        )
+        batteryClient.connect(device)
+    }
+
+    fun startBatteryObdFeed() {
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an OBD-II adapter or Simulator first.")
+            return
+        }
+        batteryClient.disconnect()
+        stopBatterySyntheticFeed()
+        batteryStartMs = System.currentTimeMillis()
+        _batteryUiState.value = _batteryUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED,
+            connectedDeviceName = _connectionState.value.activeDevice?.name ?: "OBD-II Adapter",
+            connectedDeviceAddress = "ELM327 ATRV+0142",
+            activeProtocol = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+            statusMessage = "OBD-II direct mode active — reading pin-16 (ATRV), ECU (0142), RPM (010C), and harness ΔV.",
+            liveWaveform = emptyList(),
+            healthResult = null,
+            crankingResult = null,
+            chargingResult = null,
+        )
+        batteryFeedJob = viewModelScope.launch(Dispatchers.IO) {
+            var tick = 0
+            while (isActive && _connectionState.value.state == ConnectionState.CONNECTED) {
+                if (_batteryUiState.value.isRunningTest || _isPollingPausedForTerminal.value) {
+                    delay(300L)
+                    continue
+                }
+                val snap = _snapshot.value
+                val atrvRaw = if (tick % 3 == 0) {
+                    runCatching { protocolEngine.executeTerminalCommand("ATRV").second }.getOrNull()
+                } else null
+                val pin16V = atrvRaw?.let(com.example.openobd.domain.battery.ObdBatteryParser::parseAtrvVoltage)
+                    ?: snap?.voltageV
+                val ecuV = snap?.voltageV
+                val rpm = snap?.rpm?.toInt()
+                val ambC = snap?.intakeAirTempC
+                val dropV = com.example.openobd.domain.battery.ObdBatteryParser.computeHarnessDropV(pin16V, ecuV)
+                val primaryV = pin16V ?: ecuV
+                if (primaryV != null && primaryV in 4.0..20.0) {
+                    val obdSnap = com.example.openobd.domain.battery.ObdBatterySnapshot(
+                        adapterPin16VoltageV = pin16V,
+                        ecuModuleVoltageV = ecuV,
+                        harnessDropV = dropV,
+                        engineRpm = rpm,
+                        ambientTempC = ambC,
+                        bmsSocPct = _batteryUiState.value.obdBatterySnapshot?.bmsSocPct,
+                        bmsTempC = _batteryUiState.value.obdBatterySnapshot?.bmsTempC,
+                        bmsModuleFound = _batteryUiState.value.obdBatterySnapshot?.bmsModuleFound == true,
+                        enginePhaseLabel = com.example.openobd.domain.battery.ObdBatteryParser.classifyEnginePhase(rpm, primaryV),
+                        bmsProbeSummary = _batteryUiState.value.obdBatterySnapshot?.bmsProbeSummary.orEmpty(),
+                    )
+                    _batteryUiState.value = _batteryUiState.value.copy(
+                        obdBatterySnapshot = obdSnap,
+                        config = if (ambC != null) _batteryUiState.value.config.copy(ambientTempC = ambC) else _batteryUiState.value.config,
+                    )
+                    appendBatteryReading(
+                        com.example.openobd.domain.battery.LiveBatteryReading(
+                            voltageV = primaryV,
+                            temperatureC = ambC ?: _batteryUiState.value.config.ambientTempC,
+                            reportedSocPct = obdSnap.bmsSocPct,
+                            protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                            rawFrame = com.example.openobd.domain.battery.ObdBatteryParser.formatSnapshotRaw(obdSnap),
+                        )
+                    )
+                }
+                tick++
+                delay(450L)
+            }
+        }
+    }
+
+    fun probeObdBatteryAndBms() {
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an OBD-II adapter or Simulator first.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _batteryUiState.value = _batteryUiState.value.copy(
+                isRunningTest = true,
+                activeTestProgress = "Probing OBD-II ATRV, 0142, 0146, and UDS BMS DIDs…",
+            )
+            _isPollingPausedForTerminal.value = true
+            try {
+                val atrvRaw = protocolEngine.executeTerminalCommand("ATRV").second
+                val p42Raw = protocolEngine.executeTerminalCommand("0142").second
+                val rpmRaw = protocolEngine.executeTerminalCommand("010C").second
+                val ambRaw = protocolEngine.executeTerminalCommand("0146").second
+                val pin16V = com.example.openobd.domain.battery.ObdBatteryParser.parseAtrvVoltage(atrvRaw)
+                val ecuV = com.example.openobd.domain.battery.ObdBatteryParser.parsePid42Voltage(p42Raw)
+                val rpm = com.example.openobd.domain.battery.ObdBatteryParser.parsePid0CRpm(rpmRaw)
+                val ambC = com.example.openobd.domain.battery.ObdBatteryParser.parsePid46AmbientTempC(ambRaw)
+                val dropV = com.example.openobd.domain.battery.ObdBatteryParser.computeHarnessDropV(pin16V, ecuV)
+
+                // Safe read-only UDS BMS probes (SOC% / Temp)
+                var bmsSoc: Double? = null
+                var bmsTemp: Double? = null
+                var bmsFound = false
+                for (hdr in listOf("7E0", "726", "730")) {
+                    protocolEngine.executeTerminalCommand("ATSH $hdr")
+                    val socRaw = protocolEngine.executeTerminalCommand("224029").second
+                    val socBytes = com.example.openobd.domain.battery.ObdBatteryParser.parseUdsDidPayload(socRaw, "40", "29")
+                    if (socBytes != null && socBytes.isNotEmpty()) {
+                        bmsSoc = (socBytes[0] * 100.0 / 255.0).coerceIn(0.0, 100.0)
+                        bmsFound = true
+                    }
+                    val tempRaw = protocolEngine.executeTerminalCommand("22402B").second
+                    val tempBytes = com.example.openobd.domain.battery.ObdBatteryParser.parseUdsDidPayload(tempRaw, "40", "2B")
+                    if (tempBytes != null && tempBytes.isNotEmpty()) {
+                        bmsTemp = (tempBytes[0] - 40.0).coerceIn(-40.0, 85.0)
+                        bmsFound = true
+                    }
+                    if (bmsFound) break
+                }
+                protocolEngine.executeTerminalCommand("ATSH 7DF")
+
+                val summary = buildString {
+                    append(if (pin16V != null) "ATRV ${"%.2f".format(pin16V)}V" else "ATRV N/A")
+                    append(" · ")
+                    append(if (ecuV != null) "0142 ${"%.2f".format(ecuV)}V" else "0142 N/A")
+                    if (dropV != null) append(" · ΔV ${"%.2f".format(dropV)}V")
+                    if (ambC != null) append(" · Amb ${ambC.toInt()}°C")
+                    append(if (bmsFound) " · BMS DID responded!" else " · No OEM BMS UDS DID (using ATRV+0142)")
+                }
+                val obdSnap = com.example.openobd.domain.battery.ObdBatterySnapshot(
+                    adapterPin16VoltageV = pin16V,
+                    ecuModuleVoltageV = ecuV,
+                    harnessDropV = dropV,
+                    engineRpm = rpm,
+                    ambientTempC = ambC,
+                    bmsSocPct = bmsSoc,
+                    bmsTempC = bmsTemp,
+                    bmsModuleFound = bmsFound,
+                    enginePhaseLabel = com.example.openobd.domain.battery.ObdBatteryParser.classifyEnginePhase(rpm, pin16V ?: ecuV),
+                    bmsProbeSummary = summary,
+                )
+                val primaryV = pin16V ?: ecuV
+                if (primaryV != null) {
+                    appendBatteryReading(
+                        com.example.openobd.domain.battery.LiveBatteryReading(
+                            voltageV = primaryV,
+                            temperatureC = bmsTemp ?: ambC ?: _batteryUiState.value.config.ambientTempC,
+                            reportedSocPct = bmsSoc,
+                            protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                            rawFrame = com.example.openobd.domain.battery.ObdBatteryParser.formatSnapshotRaw(obdSnap),
+                        )
+                    )
+                }
+                _batteryUiState.value = _batteryUiState.value.copy(
+                    obdBatterySnapshot = obdSnap,
+                    isRunningTest = false,
+                    activeTestProgress = null,
+                    statusMessage = summary,
+                )
+                _uiMessages.tryEmit(summary)
+            } finally {
+                _isPollingPausedForTerminal.value = false
+            }
+        }
+    }
+
+    fun startBatterySimulation() {
+        batteryClient.disconnect()
+        stopBatterySyntheticFeed()
+        batteryStartMs = System.currentTimeMillis()
+        _batteryUiState.value = _batteryUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING,
+            connectedDeviceName = "KONNWEI BK200 (Bench Sim)",
+            connectedDeviceAddress = "SIM-00:00:00",
+            activeProtocol = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
+            statusMessage = "Safety Simulation Mode active — streaming realistic 12V battery curves.",
+            liveWaveform = emptyList(),
+            healthResult = null,
+            crankingResult = null,
+            chargingResult = null,
+        )
+        batteryFeedJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                val cfg = _batteryUiState.value.config
+                val wave = kotlin.math.sin(tick * 0.45) * 0.03
+                val v = (cfg.chemistry.nominalFullV - 0.14 + wave).coerceIn(11.6, 13.8)
+                appendBatteryReading(
+                    com.example.openobd.domain.battery.LiveBatteryReading(
+                        voltageV = v,
+                        currentA = -0.18 + kotlin.math.sin(tick * 0.3) * 0.04,
+                        temperatureC = cfg.ambientTempC,
+                        resistanceMohm = com.example.openobd.domain.battery.BatteryTestAnalyzer.baselineHealthyResistanceMohm(cfg) * 1.08,
+                        protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
+                        rawFrame = """{"v":${"%.2f".format(v)},"i":-0.18,"t":${cfg.ambientTempC}}""",
+                    )
+                )
+                tick++
+                delay(450L)
+            }
+        }
+    }
+
+    fun disconnectBatteryHardware() {
+        stopBatterySyntheticFeed()
+        batteryTestJob?.cancel()
+        batteryTestJob = null
+        batteryClient.disconnect()
+        _batteryUiState.value = _batteryUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.battery.BatteryConnectionStatus.DISCONNECTED,
+            connectedDeviceName = "",
+            connectedDeviceAddress = "",
+            isRunningTest = false,
+            activeTestProgress = null,
+            statusMessage = "Disconnected.",
+        )
+    }
+
+    private fun stopBatterySyntheticFeed() {
+        batteryFeedJob?.cancel()
+        batteryFeedJob = null
+    }
+
+    fun updateBatteryConfig(config: com.example.openobd.domain.battery.BatteryConfig) {
+        _batteryUiState.value = _batteryUiState.value.copy(config = config)
+    }
+
+    fun evaluateBatteryParasiticDraw(drawMa: Double, ahCapacity: Double) {
+        val res = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateParasiticDraw(drawMa, ahCapacity)
+        _batteryUiState.value = _batteryUiState.value.copy(parasiticDrawResult = res)
+        _uiMessages.tryEmit("Parasitic draw: ${res.verdictLabel} (${res.drawMa.toInt()} mA)")
+    }
+
+    fun evaluateBatteryCableDrop(dropV: Double, loadAmps: Double?) {
+        val res = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateCableVoltageDrop(dropV, loadAmps)
+        _batteryUiState.value = _batteryUiState.value.copy(cableDropResult = res)
+        _uiMessages.tryEmit("Cable drop: ${res.verdictLabel} (${"%.2f".format(res.dropVoltageV)} V)")
+    }
+
+    fun toggleBmsChecklistItem(id: String) {
+        val cur = _batteryUiState.value.bmsChecklistDoneIds
+        val next = if (id in cur) cur - id else cur + id
+        _batteryUiState.value = _batteryUiState.value.copy(bmsChecklistDoneIds = next)
+    }
+
+    fun runFullBatterySuite() {
+        if (_batteryUiState.value.isRunningTest) return
+        batteryTestJob?.cancel()
+        batteryTestJob = viewModelScope.launch {
+            runBatteryHealthInternal()
+            delay(350L)
+            runBatteryCrankingInternal()
+            delay(350L)
+            runBatteryChargingInternal()
+            _uiMessages.tryEmit("Full battery suite completed (Health → Cranking → Charging).")
+        }
+    }
+
+    private fun appendBatteryReading(reading: com.example.openobd.domain.battery.LiveBatteryReading) {
+        val sample = com.example.openobd.domain.battery.BatteryWaveformSample(
+            offsetMs = (System.currentTimeMillis() - batteryStartMs).coerceAtLeast(0L),
+            voltageV = reading.voltageV,
+            currentA = reading.currentA,
+            temperatureC = reading.temperatureC,
+            resistanceMohm = reading.resistanceMohm,
+        )
+        _batteryUiState.value = _batteryUiState.value.copy(
+            liveReading = reading,
+            liveWaveform = (_batteryUiState.value.liveWaveform + sample).takeLast(120),
+        )
+    }
+
+    fun runBatteryHealthTest() {
+        if (_batteryUiState.value.isRunningTest) return
+        batteryTestJob?.cancel()
+        batteryTestJob = viewModelScope.launch { runBatteryHealthInternal() }
+    }
+
+    private suspend fun runBatteryHealthInternal() {
+        val isObd = _batteryUiState.value.connectionStatus == com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = true,
+            activeTestProgress = if (isObd) "Sampling OBD-II ATRV + PID 0142 resting voltage…" else "Sampling resting OCV & internal resistance…",
+        )
+        val obdSamples = mutableListOf<com.example.openobd.domain.battery.BatteryWaveformSample>()
+        if (isObd && _connectionState.value.state == ConnectionState.CONNECTED) {
+            _isPollingPausedForTerminal.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val start = System.currentTimeMillis()
+                    repeat(6) {
+                        val rawV = protocolEngine.executeTerminalCommand("ATRV").second
+                        val v = com.example.openobd.domain.battery.ObdBatteryParser.parseAtrvVoltage(rawV)
+                            ?: _snapshot.value?.voltageV
+                        if (v != null) {
+                            obdSamples.add(com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, v))
+                            appendBatteryReading(
+                                com.example.openobd.domain.battery.LiveBatteryReading(
+                                    voltageV = v,
+                                    protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                                    rawFrame = "ATRV:${"%.2f".format(v)}V",
+                                )
+                            )
+                        }
+                        delay(180L)
+                    }
+                }
+            } finally {
+                _isPollingPausedForTerminal.value = false
+            }
+        } else {
+            delay(1100L)
+        }
+        val st = _batteryUiState.value
+        val sampleSource = if (obdSamples.isNotEmpty()) obdSamples else st.liveWaveform.takeLast(16)
+        val health = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateBatteryHealth(
+            samples = sampleSource,
+            config = st.config,
+            reportedResistanceMohm = st.liveReading?.resistanceMohm,
+            reportedCca = st.liveReading?.reportedCca,
+            reportedSohPct = st.liveReading?.reportedSohPct,
+            reportedSocPct = st.liveReading?.reportedSocPct ?: st.obdBatterySnapshot?.bmsSocPct,
+        )
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = false,
+            activeTestProgress = null,
+            healthResult = health,
+        )
+        _uiMessages.tryEmit("Health test done: ${health.verdict.label} (${health.sohPct.toInt()}% SOH)")
+    }
+
+    fun runBatteryCrankingTest() {
+        if (_batteryUiState.value.isRunningTest) return
+        batteryTestJob?.cancel()
+        batteryTestJob = viewModelScope.launch { runBatteryCrankingInternal() }
+    }
+
+    private suspend fun runBatteryCrankingInternal() {
+        val status = _batteryUiState.value.connectionStatus
+        val isSim = status == com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING
+        val isObd = status == com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = true,
+            activeTestProgress = when {
+                isSim -> "Simulating starter cranking sag waveform…"
+                isObd -> "High-speed OBD ATRV burst — start engine now…"
+                else -> "Start the engine now — capturing cranking voltage sag…"
+            },
+        )
+        val capture = mutableListOf<com.example.openobd.domain.battery.BatteryWaveformSample>()
+        if (isSim) {
+            val baseV = _batteryUiState.value.config.chemistry.nominalFullV - 0.12
+            val pattern = listOf(baseV, baseV - 0.1, 10.65, 9.95, 10.18, 10.42, 10.85, 11.4, 12.1, 13.7, 14.15)
+            pattern.forEachIndexed { i, v ->
+                val r = com.example.openobd.domain.battery.LiveBatteryReading(
+                    voltageV = v,
+                    currentA = if (i in 2..6) 185.0 else 0.0,
+                    protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
+                    rawFrame = """{"v":${"%.2f".format(v)},"i":${if (i in 2..6) 185 else 0}}""",
+                )
+                appendBatteryReading(r)
+                capture.add(com.example.openobd.domain.battery.BatteryWaveformSample(i * 220L, v, r.currentA))
+                delay(180L)
+            }
+        } else if (isObd && _connectionState.value.state == ConnectionState.CONNECTED) {
+            _isPollingPausedForTerminal.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val start = System.currentTimeMillis()
+                    repeat(28) {
+                        val raw = protocolEngine.executeTerminalCommand("ATRV").second
+                        val v = com.example.openobd.domain.battery.ObdBatteryParser.parseAtrvVoltage(raw)
+                            ?: _snapshot.value?.voltageV
+                        if (v != null) {
+                            val s = com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, v)
+                            capture.add(s)
+                            appendBatteryReading(
+                                com.example.openobd.domain.battery.LiveBatteryReading(
+                                    voltageV = v,
+                                    protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                                    rawFrame = "CRANK-ATRV:${"%.2f".format(v)}V",
+                                )
+                            )
+                        }
+                        delay(110L)
+                    }
+                }
+            } finally {
+                _isPollingPausedForTerminal.value = false
+            }
+        } else {
+            val start = System.currentTimeMillis()
+            repeat(20) {
+                _batteryUiState.value.liveReading?.let { live ->
+                    capture.add(
+                        com.example.openobd.domain.battery.BatteryWaveformSample(
+                            offsetMs = System.currentTimeMillis() - start,
+                            voltageV = live.voltageV,
+                            currentA = live.currentA,
+                        )
+                    )
+                }
+                delay(200L)
+            }
+        }
+        val result = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateCrankingTest(capture)
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = false,
+            activeTestProgress = null,
+            crankingResult = result,
+        )
+        _uiMessages.tryEmit("Cranking test: ${result.verdictLabel} (${"%.2f".format(result.minVoltageV)} V min)")
+    }
+
+    fun runBatteryChargingTest() {
+        if (_batteryUiState.value.isRunningTest) return
+        batteryTestJob?.cancel()
+        batteryTestJob = viewModelScope.launch { runBatteryChargingInternal() }
+    }
+
+    private suspend fun runBatteryChargingInternal() {
+        val status = _batteryUiState.value.connectionStatus
+        val isSim = status == com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING
+        val isObd = status == com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = true,
+            activeTestProgress = when {
+                isSim -> "Simulating alternator idle & 2,500 RPM ripple…"
+                isObd -> "OBD ATRV burst — idle, then hold 2,000–2,500 RPM…"
+                else -> "Hold engine at 2,000–2,500 RPM to measure charging & ripple…"
+            },
+        )
+        val idle = mutableListOf<com.example.openobd.domain.battery.BatteryWaveformSample>()
+        val loaded = mutableListOf<com.example.openobd.domain.battery.BatteryWaveformSample>()
+        if (isSim) {
+            repeat(6) { i ->
+                val v = 14.12 + kotlin.math.sin(i * 1.1) * 0.04
+                appendBatteryReading(
+                    com.example.openobd.domain.battery.LiveBatteryReading(
+                        voltageV = v,
+                        currentA = 14.5,
+                        protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
+                    )
+                )
+                idle.add(com.example.openobd.domain.battery.BatteryWaveformSample(i * 200L, v, 14.5))
+                delay(140L)
+            }
+            repeat(8) { i ->
+                val v = 14.32 + kotlin.math.sin(i * 1.8) * 0.08
+                appendBatteryReading(
+                    com.example.openobd.domain.battery.LiveBatteryReading(
+                        voltageV = v,
+                        currentA = 22.0,
+                        protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
+                    )
+                )
+                loaded.add(com.example.openobd.domain.battery.BatteryWaveformSample((i + 6) * 200L, v, 22.0))
+                delay(140L)
+            }
+        } else if (isObd && _connectionState.value.state == ConnectionState.CONNECTED) {
+            _isPollingPausedForTerminal.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val start = System.currentTimeMillis()
+                    repeat(10) {
+                        val v = com.example.openobd.domain.battery.ObdBatteryParser.parseAtrvVoltage(
+                            protocolEngine.executeTerminalCommand("ATRV").second
+                        ) ?: _snapshot.value?.voltageV
+                        if (v != null) {
+                            idle.add(com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, v))
+                            appendBatteryReading(
+                                com.example.openobd.domain.battery.LiveBatteryReading(
+                                    voltageV = v,
+                                    protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                                    rawFrame = "CHG-IDLE:${"%.2f".format(v)}V",
+                                )
+                            )
+                        }
+                        delay(150L)
+                    }
+                    _batteryUiState.value = _batteryUiState.value.copy(activeTestProgress = "Now hold 2,000–2,500 RPM (measuring ripple)…")
+                    repeat(14) {
+                        val v = com.example.openobd.domain.battery.ObdBatteryParser.parseAtrvVoltage(
+                            protocolEngine.executeTerminalCommand("ATRV").second
+                        ) ?: _snapshot.value?.voltageV
+                        if (v != null) {
+                            loaded.add(com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, v))
+                            appendBatteryReading(
+                                com.example.openobd.domain.battery.LiveBatteryReading(
+                                    voltageV = v,
+                                    protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
+                                    rawFrame = "CHG-LOAD:${"%.2f".format(v)}V",
+                                )
+                            )
+                        }
+                        delay(130L)
+                    }
+                }
+            } finally {
+                _isPollingPausedForTerminal.value = false
+            }
+        } else {
+            val start = System.currentTimeMillis()
+            repeat(8) {
+                _batteryUiState.value.liveReading?.let { live ->
+                    idle.add(com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, live.voltageV))
+                }
+                delay(200L)
+            }
+            repeat(10) {
+                _batteryUiState.value.liveReading?.let { live ->
+                    loaded.add(com.example.openobd.domain.battery.BatteryWaveformSample(System.currentTimeMillis() - start, live.voltageV))
+                }
+                delay(200L)
+            }
+        }
+        val result = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateChargingTest(idle, loaded, _batteryUiState.value.config)
+        _batteryUiState.value = _batteryUiState.value.copy(
+            isRunningTest = false,
+            activeTestProgress = null,
+            chargingResult = result,
+        )
+        _uiMessages.tryEmit("Charging test: ${result.verdictLabel} (${result.rippleMv.toInt()} mV ripple)")
+    }
+
+    // --- TPMS & Load-Based Tire Pressure Actions ---
+    fun openTpmsScreen() {
+        val dyno = settingsRepository.settings.value.dynoConfig
+        val mappedDrivetrain = when (dyno.drivetrain) {
+            com.example.openobd.domain.dyno.DynoDrivetrain.FWD -> com.example.openobd.domain.tpms.DrivetrainLayout.FWD
+            com.example.openobd.domain.dyno.DynoDrivetrain.RWD -> com.example.openobd.domain.tpms.DrivetrainLayout.RWD
+            com.example.openobd.domain.dyno.DynoDrivetrain.AWD -> com.example.openobd.domain.tpms.DrivetrainLayout.AWD
+            com.example.openobd.domain.dyno.DynoDrivetrain.EV -> com.example.openobd.domain.tpms.DrivetrainLayout.EV
+            com.example.openobd.domain.dyno.DynoDrivetrain.CUSTOM -> com.example.openobd.domain.tpms.DrivetrainLayout.AWD
+        }
+        val cur = _tpmsUiState.value
+        _tpmsUiState.value = cur.copy(
+            loadConfig = cur.loadConfig.copy(
+                curbWeightKg = dyno.curbWeightKg,
+                drivetrain = mappedDrivetrain,
+                ambientTempC = _snapshot.value?.intakeAirTempC ?: dyno.ambientTempC,
+            )
+        )
+        _isTpmsOpen.value = true
+    }
+
+    fun closeTpmsScreen() {
+        _isTpmsOpen.value = false
+    }
+
+    fun startTpmsBleScan() {
+        tpmsSimJob?.cancel()
+        tpmsSimJob = null
+        _tpmsUiState.value = _tpmsUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.tpms.TpmsConnectionStatus.SCANNING,
+        )
+        tpmsClient.startScan()
+    }
+
+    fun stopTpmsBleScan() {
+        tpmsClient.stopScan()
+    }
+
+    fun connectTpmsReceiver(device: com.example.openobd.domain.tpms.DiscoveredTpmsDevice) {
+        tpmsSimJob?.cancel()
+        tpmsSimJob = null
+        tpmsClient.connectReceiver(device)
+    }
+
+    fun probeObdTpms() {
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an OBD-II adapter first to probe factory TPMS ECUs.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _tpmsUiState.value = _tpmsUiState.value.copy(
+                isProbingObd = true,
+                statusMessage = "Probing OBD-II / UDS TPMS ECU headers (7E0/726/750/7C0/730)…",
+            )
+            _isPollingPausedForTerminal.value = true
+            try {
+                val headers = listOf("7E0" to "Engine", "726" to "BCM", "750" to "TPMS/Body", "7C0" to "Cluster", "730" to "TPMS")
+                val dids = listOf("22C00B", "222813", "220111", "220210")
+                val logs = mutableListOf<String>()
+                var foundWheels: Map<com.example.openobd.domain.tpms.TirePosition, Double> = emptyMap()
+                var foundModule = ""
+                for ((hdr, label) in headers) {
+                    protocolEngine.executeTerminalCommand("ATSH $hdr")
+                    for (did in dids) {
+                        val rx = protocolEngine.executeTerminalCommand(did).second.trim()
+                        if (rx.isNotEmpty() && !rx.contains("NO DATA", true) && !rx.contains("ERROR", true)) {
+                            logs.add("$hdr ($label) $did → ${rx.replace("\n", " ").take(60)}")
+                            val decoded = com.example.openobd.domain.tpms.TpmsProtocolParser.parseObdTpmsDidResponse(rx)
+                            if (decoded.isNotEmpty()) {
+                                foundWheels = decoded
+                                foundModule = "$hdr ($label)"
+                                break
+                            }
+                        }
+                    }
+                    if (foundWheels.isNotEmpty()) break
+                }
+                protocolEngine.executeTerminalCommand("ATSH 7DF")
+                val probe = if (foundWheels.isNotEmpty()) {
+                    com.example.openobd.domain.tpms.TpmsObdProbeResult(
+                        ecuResponded = true,
+                        summary = "Factory TPMS module responded on $foundModule with 4 live wheel pressures.",
+                        moduleName = foundModule,
+                        decodedWheelPressuresPsi = foundWheels,
+                        rawDetails = logs,
+                    )
+                } else {
+                    com.example.openobd.domain.tpms.TpmsObdProbeResult(
+                        ecuResponded = false,
+                        summary = "No direct OBD-II TPMS pressure DIDs responded. Vehicle may use indirect ABS TPMS or require BLE valve sensors.",
+                        rawDetails = logs,
+                    )
+                }
+                val nextReadings = if (foundWheels.isNotEmpty()) {
+                    _tpmsUiState.value.readings + foundWheels.map { (pos, psi) ->
+                        pos to com.example.openobd.domain.tpms.TpmsSensorReading(
+                            position = pos,
+                            sensorId = "OBD-${pos.shortLabel}",
+                            pressurePsi = psi,
+                            temperatureC = _snapshot.value?.intakeAirTempC ?: 24.0,
+                            sourceLabel = "OBD-UDS",
+                            rawFrame = foundModule,
+                        )
+                    }
+                } else {
+                    _tpmsUiState.value.readings
+                }
+                _tpmsUiState.value = _tpmsUiState.value.copy(
+                    isProbingObd = false,
+                    obdProbeResult = probe,
+                    readings = nextReadings,
+                    connectionStatus = if (foundWheels.isNotEmpty()) {
+                        com.example.openobd.domain.tpms.TpmsConnectionStatus.CONNECTED_OBD
+                    } else {
+                        _tpmsUiState.value.connectionStatus
+                    },
+                    statusMessage = probe.summary,
+                    rawLogLines = (_tpmsUiState.value.rawLogLines + logs).takeLast(80),
+                )
+                _uiMessages.tryEmit(probe.summary)
+            } finally {
+                _isPollingPausedForTerminal.value = false
+            }
+        }
+    }
+
+    fun startTpmsSimulation() {
+        tpmsClient.disconnect()
+        tpmsSimJob?.cancel()
+        _tpmsUiState.value = _tpmsUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.tpms.TpmsConnectionStatus.SIMULATING,
+            statusMessage = "Safety Simulation Mode active — streaming 4-wheel TPMS telemetry.",
+        )
+        tpmsSimJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                val baseF = _tpmsUiState.value.loadConfig.placardFrontPsi
+                val baseR = _tpmsUiState.value.loadConfig.placardRearPsi
+                val wave = kotlin.math.sin(tick * 0.25) * 0.2
+                val readings = mapOf(
+                    com.example.openobd.domain.tpms.TirePosition.FL to com.example.openobd.domain.tpms.TpmsSensorReading(
+                        position = com.example.openobd.domain.tpms.TirePosition.FL,
+                        sensorId = "A10F21",
+                        pressurePsi = baseF + 0.1 + wave,
+                        temperatureC = 28.0 + (tick % 4),
+                        batteryPct = 92,
+                        sourceLabel = "SIM",
+                    ),
+                    com.example.openobd.domain.tpms.TirePosition.FR to com.example.openobd.domain.tpms.TpmsSensorReading(
+                        position = com.example.openobd.domain.tpms.TirePosition.FR,
+                        sensorId = "A10F22",
+                        pressurePsi = baseF - 0.3 + wave,
+                        temperatureC = 29.0 + (tick % 3),
+                        batteryPct = 88,
+                        sourceLabel = "SIM",
+                    ),
+                    com.example.openobd.domain.tpms.TirePosition.RL to com.example.openobd.domain.tpms.TpmsSensorReading(
+                        position = com.example.openobd.domain.tpms.TirePosition.RL,
+                        sensorId = "B20C11",
+                        pressurePsi = baseR - 3.6 + wave,
+                        temperatureC = 26.0,
+                        batteryPct = 76,
+                        sourceLabel = "SIM",
+                    ),
+                    com.example.openobd.domain.tpms.TirePosition.RR to com.example.openobd.domain.tpms.TpmsSensorReading(
+                        position = com.example.openobd.domain.tpms.TirePosition.RR,
+                        sensorId = "B20C12",
+                        pressurePsi = baseR + 0.4 + wave,
+                        temperatureC = 27.0,
+                        batteryPct = 18,
+                        sourceLabel = "SIM",
+                    ),
+                )
+                _tpmsUiState.value = _tpmsUiState.value.copy(readings = readings)
+                tick++
+                delay(1200L)
+            }
+        }
+    }
+
+    fun disconnectTpms() {
+        tpmsSimJob?.cancel()
+        tpmsSimJob = null
+        tpmsClient.disconnect()
+        _tpmsUiState.value = _tpmsUiState.value.copy(
+            connectionStatus = com.example.openobd.domain.tpms.TpmsConnectionStatus.DISCONNECTED,
+            statusMessage = "TPMS disconnected.",
+        )
+    }
+
+    fun updateTireLoadConfig(config: com.example.openobd.domain.tpms.TireLoadConfig) {
+        _tpmsUiState.value = _tpmsUiState.value.copy(loadConfig = config)
+    }
+
+    fun swapTpmsWheels(a: com.example.openobd.domain.tpms.TirePosition, b: com.example.openobd.domain.tpms.TirePosition) {
+        val cur = _tpmsUiState.value.readings.toMutableMap()
+        val rA = cur[a]
+        val rB = cur[b]
+        if (rA != null) cur[b] = rA.copy(position = b) else cur.remove(b)
+        if (rB != null) cur[a] = rB.copy(position = a) else cur.remove(a)
+        _tpmsUiState.value = _tpmsUiState.value.copy(readings = cur)
+    }
+
+    fun sendBatteryRawCommand(cmd: String) {
+        val sent = batteryClient.sendRawCommand(cmd)
+        if (!sent) _uiMessages.tryEmit("No writable BLE characteristic connected.")
+    }
+
+    fun saveCurrentBatteryTest(note: String) {
+        val st = _batteryUiState.value
+        val health = st.healthResult ?: com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateBatteryHealth(
+            samples = st.liveWaveform,
+            config = st.config,
+            reportedResistanceMohm = st.liveReading?.resistanceMohm,
+            reportedCca = st.liveReading?.reportedCca,
+        )
+        val type = when {
+            st.healthResult != null && (st.crankingResult != null || st.chargingResult != null) ->
+                com.example.openobd.domain.battery.BatteryTestType.FULL_SUITE
+            st.crankingResult != null && st.healthResult == null -> com.example.openobd.domain.battery.BatteryTestType.CRANKING
+            st.chargingResult != null && st.healthResult == null -> com.example.openobd.domain.battery.BatteryTestType.CHARGING
+            else -> com.example.openobd.domain.battery.BatteryTestType.HEALTH
+        }
+        val test = com.example.openobd.domain.battery.SavedBatteryTest(
+            timestampMs = System.currentTimeMillis(),
+            vehicleLabel = vehicleProfile.value.displayTitle(),
+            hardwareName = st.connectedDeviceName.ifBlank { "Manual / OBD" },
+            protocolKind = st.activeProtocol,
+            testType = type,
+            chemistry = st.config.chemistry,
+            standard = st.config.standard,
+            ratedCca = st.config.ratedValue,
+            ambientTempC = st.config.ambientTempC,
+            restingVoltageV = health.restingVoltageV,
+            socPct = health.socPct,
+            sohPct = health.sohPct,
+            measuredCca = health.measuredCca,
+            internalResistanceMohm = health.internalResistanceMohm,
+            crankingMinV = st.crankingResult?.minVoltageV,
+            crankingDurationMs = st.crankingResult?.durationMs,
+            crankingVerdict = st.crankingResult?.verdictLabel.orEmpty(),
+            chargingIdleV = st.chargingResult?.idleVoltageV,
+            chargingLoadedV = st.chargingResult?.loadedVoltageV,
+            rippleMv = st.chargingResult?.rippleMv,
+            chargingVerdict = st.chargingResult?.verdictLabel.orEmpty(),
+            overallVerdict = health.verdict,
+            notes = note.trim(),
+            isSimulated = st.connectionStatus == com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING,
+            waveform = st.liveWaveform.takeLast(80),
+        )
+        viewModelScope.launch {
+            val id = repository.saveBatteryTest(test)
+            _batteryUiState.value = _batteryUiState.value.copy(lastSavedTestId = id)
+            _uiMessages.tryEmit("Battery report saved to database (#$id)")
+        }
+    }
+
+    fun deleteBatteryTest(testId: Long) {
+        viewModelScope.launch {
+            repository.deleteBatteryTest(testId)
+            _uiMessages.tryEmit("Deleted battery test #$testId")
+        }
+    }
+
+    fun exportBatteryTestsUri(asJson: Boolean): Pair<Uri, String>? {
+        val list = savedBatteryTests.value
+        if (list.isEmpty()) {
+            _uiMessages.tryEmit("No saved battery tests to export yet.")
+            return null
+        }
+        val ext = if (asJson) "json" else "csv"
+        val content = if (asJson) {
+            kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(com.example.openobd.domain.battery.SavedBatteryTest.serializer()),
+                list,
+            )
+        } else {
+            buildString {
+                appendLine(com.example.openobd.domain.battery.SavedBatteryTest.CSV_HEADER)
+                list.forEach { appendLine(it.toCsvRow()) }
+            }
+        }
+        return writeExportCacheFile("battery_tests_${System.currentTimeMillis()}.$ext", content)
+    }
+
+    fun verifyDtcWithGoogleSearch(entry: com.example.openobd.domain.obd.DtcEntry) {
+        val cacheKey = "${entry.code.uppercase()}:${entry.manufacturer.name}"
+        val extra = "${entry.manufacturer.displayName} · ${entry.system} · Local definition: ${entry.title}"
+        runDtcVerification(cacheKey, "${entry.code} ${entry.manufacturer.displayName} ${entry.title}", extra)
+    }
+
+    fun verifyStructureWithGoogleSearch(structure: com.example.openobd.domain.obd.DtcCodeStructure) {
+        val cacheKey = "${structure.normalizedCode}:STRUCTURE"
+        val extra = "${structure.categoryLabel}; ${structure.scope.label}; subsystem: ${structure.subsystemLabel}"
+        runDtcVerification(cacheKey, "${structure.normalizedCode} ${structure.scope.shortLabel} DTC", extra)
+    }
+
+    private fun runDtcVerification(cacheKey: String, query: String, extraContext: String) {
+        if (_dtcVerificationMap.value[cacheKey] is com.example.openobd.domain.ai.OfficialVerificationState.Loading) return
+        viewModelScope.launch {
+            _dtcVerificationMap.value = _dtcVerificationMap.value + (
+                cacheKey to com.example.openobd.domain.ai.OfficialVerificationState.Loading("Searching official OEM & NHTSA portals…")
+            )
+            val result = aiRouter.verifyWithGoogleSearch(
+                query = query,
+                mode = com.example.openobd.domain.ai.GroundingVerificationMode.DTC,
+                vehicleLabel = vehicleProfile.value.displayTitle(),
+                extraContext = extraContext,
+                onStatus = { status ->
+                    _dtcVerificationMap.value = _dtcVerificationMap.value + (
+                        cacheKey to com.example.openobd.domain.ai.OfficialVerificationState.Loading(status)
+                    )
+                },
+            )
+            _dtcVerificationMap.value = _dtcVerificationMap.value + (cacheKey to result)
+        }
+    }
+
+    fun verifySpecOrDtcWithGoogleSearch(
+        query: String,
+        mode: com.example.openobd.domain.ai.GroundingVerificationMode,
+    ) {
+        if (_specVerificationState.value is com.example.openobd.domain.ai.OfficialVerificationState.Loading) return
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _specVerificationState.value = com.example.openobd.domain.ai.OfficialVerificationState.Error(
+                "Enter a DTC code or technical spec (e.g., lug nut torque, oil capacity, P0171)."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _specVerificationState.value = com.example.openobd.domain.ai.OfficialVerificationState.Loading(
+                "Searching official portals for \"$clean\"…"
+            )
+            val extra = buildString {
+                if (_dtcs.value.isNotEmpty()) append("Active DTCs: ${_dtcs.value.joinToString(", ") { it.code }}")
+            }
+            val result = aiRouter.verifyWithGoogleSearch(
+                query = clean,
+                mode = mode,
+                vehicleLabel = vehicleProfile.value.displayTitle(),
+                extraContext = extra,
+                onStatus = { status ->
+                    _specVerificationState.value = com.example.openobd.domain.ai.OfficialVerificationState.Loading(status)
+                },
+            )
+            _specVerificationState.value = result
+        }
+    }
+
     fun askAiFromWorkbench(prompt: String, badge: String) {
         _isTerminalOpen.value = false
         _isEcuScreenOpen.value = false
         _isAllSensorsOpen.value = false
+        _isDtcDatabaseOpen.value = false
         _isPollingPausedForTerminal.value = false
         _currentTab.value = AppTab.AI_MECHANIC
         sendAiMessage(prompt, startNewSession = true, badge = badge)
@@ -1964,28 +3220,78 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Broken-Part Camera & Photo Attachments ---
     fun openPartCamera() {
+        _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Idle
         _isCameraOpen.value = true
     }
 
     fun closePartCamera() {
         _isCameraOpen.value = false
+        _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Idle
     }
 
-    fun analyzeCapturedPart(uri: Uri, userNote: String) {
+    fun resetPartScanState() {
+        _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Idle
+    }
+
+    fun openAiSettingsFromCamera() {
+        _isCameraOpen.value = false
+        _currentTab.value = AppTab.SETTINGS
+    }
+
+    fun scanPartWithGemini(uri: Uri, userNote: String) {
+        if (_partScanState.value is com.example.openobd.domain.ai.PartScanUiState.Analyzing) return
+        viewModelScope.launch {
+            _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Analyzing("Preparing photo for Gemini Vision…")
+            try {
+                val attachment = imageProcessor.prepareAttachment(uri, "Camera Part Scan")
+                val result = aiRouter.analyzePartStandalone(
+                    image = attachment,
+                    vehicleLabel = vehicleProfile.value.displayTitle(),
+                    dtcCodes = _dtcs.value.map { it.code },
+                    userNote = userNote,
+                    onStatus = { status ->
+                        _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Analyzing(status)
+                    },
+                )
+                _partScanState.value = result
+            } catch (t: Throwable) {
+                _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Error(
+                    t.localizedMessage ?: "Failed to process captured photo"
+                )
+            }
+        }
+    }
+
+    fun continuePartToManualGuide(
+        uri: Uri,
+        userNote: String,
+        identified: com.example.openobd.domain.ai.PartIdentificationResult?,
+    ) {
         _isCameraOpen.value = false
         _currentTab.value = AppTab.AI_MECHANIC
         viewModelScope.launch {
             try {
                 val attachment = imageProcessor.prepareAttachment(uri, "Camera Part Scan")
                 _aiState.value = _aiState.value.copy(pendingImage = attachment, errorText = null)
-                val prompt = userNote.ifBlank {
-                    "Identify this broken vehicle component, match it and any stamped part number against my official repair manuals, and give verified step-by-step inspection and replacement instructions."
+                val prompt = buildString {
+                    if (identified != null) {
+                        append("Provide step-by-step inspection and replacement instructions for the identified ${identified.partName}")
+                        if (identified.partNumberMarking.isNotBlank()) append(" (stamped ${identified.partNumberMarking})")
+                        append(". ")
+                    } else {
+                        append("Identify this broken vehicle component, suggest replacement part numbers, and match it against my official repair manuals. ")
+                    }
+                    if (userNote.isNotBlank()) append("User note: $userNote")
                 }
-                sendAiMessage(prompt, startNewSession = true, badge = "Part Scan")
+                sendAiMessage(prompt.trim(), startNewSession = true, badge = "Part Scan")
             } catch (t: Throwable) {
                 _uiMessages.tryEmit(t.localizedMessage ?: "Failed to process captured photo")
             }
         }
+    }
+
+    fun analyzeCapturedPart(uri: Uri, userNote: String) {
+        continuePartToManualGuide(uri, userNote, null)
     }
 
     fun attachPhotoFromUri(uri: Uri, label: String = "Part Photo") {
@@ -2216,6 +3522,684 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         if (!_isDragSuiteOpen.value) gpsTracker.stopTracking()
     }
 
+    // --- G-Force Accelerometer Visualization Gauge ---
+    fun openGForceScreen() {
+        _isGForceOpen.value = true
+        if (!_gForceUiState.value.isSimulating) {
+            gForceTracker.start()
+        }
+    }
+
+    fun closeGForceScreen() {
+        _isGForceOpen.value = false
+        gForceSimJob?.cancel()
+        gForceSimJob = null
+        _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false, isLive = false)
+        gForceTracker.stop()
+    }
+
+    fun setGForceRange(range: com.example.openobd.domain.gforce.GForceRange) {
+        _gForceUiState.value = _gForceUiState.value.copy(range = range)
+    }
+
+    fun setGForceMountMode(mode: com.example.openobd.domain.gforce.GForceMountMode) {
+        gForceProcessor.setMountMode(mode)
+        _gForceUiState.value = _gForceUiState.value.copy(
+            mountMode = mode,
+            calibration = gForceProcessor.getCalibration(),
+        )
+    }
+
+    fun setGForceFilterMode(mode: com.example.openobd.domain.gforce.GForceFilterMode) {
+        gForceProcessor.setFilterMode(mode)
+        _gForceUiState.value = _gForceUiState.value.copy(filterMode = mode)
+    }
+
+    fun toggleGForcePeakPolygon() {
+        _gForceUiState.value = _gForceUiState.value.copy(showPeakPolygon = !_gForceUiState.value.showPeakPolygon)
+    }
+
+    fun toggleGForceInvertLateral() {
+        val next = !_gForceUiState.value.invertLateralAxis
+        gForceProcessor.setInvertLateral(next)
+        _gForceUiState.value = _gForceUiState.value.copy(invertLateralAxis = next)
+    }
+
+    fun calibrateGForceZero() {
+        val cal = gForceProcessor.calibrateZero()
+        _gForceUiState.value = _gForceUiState.value.copy(
+            calibration = cal,
+            currentLateralG = 0f,
+            currentLongitudinalG = 0f,
+            currentCombinedG = 0f,
+            maneuver = com.example.openobd.domain.gforce.DrivingManeuver.CRUISE,
+        )
+        showUiMessage("G-force sensor zeroed at current mount angle.")
+    }
+
+    fun resetGForcePeaks() {
+        gForceProcessor.resetPeaks()
+        gForceLogBuffer.reset()
+        _gForceLogCount.value = 0
+        _gForceUiState.value = _gForceUiState.value.copy(
+            peaks = gForceProcessor.getPeaks(),
+            trail = emptyList(),
+            waveform = emptyList(),
+        )
+    }
+
+    fun toggleGForceSimulation() {
+        if (gForceSimJob?.isActive == true) {
+            gForceSimJob?.cancel()
+            gForceSimJob = null
+            _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false)
+            if (_isGForceOpen.value) gForceTracker.start()
+            return
+        }
+        gForceTracker.stop()
+        _gForceUiState.value = _gForceUiState.value.copy(
+            isSimulating = true,
+            isLive = false,
+            sampleRateHz = 25f,
+        )
+        gForceSimJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                val t = tick * 0.04
+                // Synthetic spirited cornering, trail braking, and launch exit loop
+                val phase = (t % 12.0)
+                val (lat, lon) = when {
+                    phase < 2.2 -> {
+                        val p = phase / 2.2
+                        0.08 * kotlin.math.sin(p * Math.PI) to 0.72 * kotlin.math.sin(p * Math.PI)
+                    }
+                    phase < 4.5 -> {
+                        val p = (phase - 2.2) / 2.3
+                        (-0.65 * kotlin.math.sin(p * Math.PI)) to (-0.88 * kotlin.math.sin(p * Math.PI * 0.9))
+                    }
+                    phase < 7.2 -> {
+                        val p = (phase - 4.5) / 2.7
+                        (-0.98 * kotlin.math.sin(p * Math.PI)) to (0.18 * kotlin.math.sin(p * Math.PI))
+                    }
+                    phase < 9.8 -> {
+                        val p = (phase - 7.2) / 2.6
+                        (0.92 * kotlin.math.sin(p * Math.PI)) to (-0.52 * kotlin.math.cos(p * Math.PI))
+                    }
+                    else -> {
+                        val p = (phase - 9.8) / 2.2
+                        (0.12 * kotlin.math.sin(p * Math.PI)) to (0.45 * kotlin.math.sin(p * Math.PI))
+                    }
+                }
+                val sample = gForceProcessor.ingestCalibratedG(
+                    rawLateralG = lat.toFloat(),
+                    rawLongitudinalG = lon.toFloat(),
+                    timestampMs = System.currentTimeMillis(),
+                )
+                publishGForceSample(sample, 25f)
+                tick++
+                delay(40L)
+            }
+        }
+    }
+
+    private fun publishGForceSample(sample: com.example.openobd.domain.gforce.GForceSample, hz: Float) {
+        _gForceLogCount.value = gForceLogBuffer.ingest(sample)
+        val maneuver = com.example.openobd.domain.gforce.GForceProcessor.classifyManeuver(
+            sample.lateralG,
+            sample.longitudinalG,
+        )
+        _gForceUiState.value = _gForceUiState.value.copy(
+            currentLateralG = sample.lateralG,
+            currentLongitudinalG = sample.longitudinalG,
+            currentCombinedG = sample.combinedG,
+            maneuver = maneuver,
+            peaks = gForceProcessor.getPeaks(),
+            trail = gForceProcessor.trailSnapshot(),
+            waveform = gForceProcessor.waveformSnapshot(),
+            sampleRateHz = hz,
+        )
+    }
+
+    // --- EGT Live Telemetry Monitor & Turbine Efficiency Calculator ---
+    fun openEgtScreen() {
+        _isEgtScreenOpen.value = true
+        val connected = _connectionState.value.state == ConnectionState.CONNECTED
+        _egtUiState.value = _egtUiState.value.copy(isObdConnected = connected)
+        val snap = _snapshot.value
+        if (connected && snap != null && !_egtUiState.value.isSimulating) {
+            val cur = _egtUiState.value
+            val sample = egtCalculator.calculate(
+                snapshot = snap,
+                bundle = cur.sensorBundle,
+                fuelType = cur.fuelType,
+                config = cur.turbineConfig,
+                isSimulation = false,
+            )
+            _egtUiState.value = cur.copy(
+                latest = sample,
+                history = egtCalculator.historySnapshot(),
+                peaks = egtCalculator.peakSummary(),
+            )
+        }
+    }
+
+    fun closeEgtScreen() {
+        _isEgtScreenOpen.value = false
+        egtSimJob?.cancel()
+        egtSimJob = null
+        _egtUiState.value = _egtUiState.value.copy(isSimulating = false)
+    }
+
+    // --- One-Window Adaptive Drive Cockpit ---
+    fun openCockpitScreen() {
+        _isCockpitOpen.value = true
+    }
+
+    fun closeCockpitScreen() {
+        _isCockpitOpen.value = false
+    }
+
+    // --- Electrical Wiring Check, Bus Mapping & Open-Source Diagram Collage ---
+    fun openWiringScreen() {
+        _isWiringScreenOpen.value = true
+        if (!wiringBoardLoaded) {
+            wiringBoardLoaded = true
+            viewModelScope.launch {
+                val board = wiringRepository.loadBoard()
+                _wiringUiState.value = _wiringUiState.value.copy(
+                    savedDiagrams = board.savedDiagrams,
+                    dmmValues = board.dmmValues,
+                    continuity = board.continuity,
+                )
+            }
+        }
+    }
+
+    fun closeWiringScreen() {
+        _isWiringScreenOpen.value = false
+    }
+
+    fun searchWiringDiagrams(query: String) {
+        val cleaned = query.trim().ifBlank { "OBD2 pinout diagram" }
+        _wiringUiState.value = _wiringUiState.value.copy(
+            searchQuery = cleaned,
+            isSearching = true,
+            searchError = null,
+        )
+        viewModelScope.launch {
+            wiringRepository.searchOpenSourceDiagrams(cleaned)
+                .onSuccess { results ->
+                    _wiringUiState.value = _wiringUiState.value.copy(
+                        isSearching = false,
+                        searchResults = results,
+                        searchError = null,
+                    )
+                }
+                .onFailure { err ->
+                    _wiringUiState.value = _wiringUiState.value.copy(
+                        isSearching = false,
+                        searchError = err.message ?: "Unable to reach Wikimedia Commons.",
+                    )
+                }
+        }
+    }
+
+    fun saveWiringSearchResult(
+        result: com.example.openobd.domain.wiring.WiringSearchResult,
+        tag: com.example.openobd.domain.wiring.WiringCircuitTag,
+    ) {
+        viewModelScope.launch {
+            val item = com.example.openobd.domain.wiring.WiringDiagramItem(
+                id = java.util.UUID.randomUUID().toString(),
+                title = result.title,
+                uriOrUrl = result.imageUrl,
+                thumbnailUrl = result.thumbnailUrl,
+                sourceName = "Wikimedia Commons",
+                license = result.license,
+                attribution = result.author,
+                circuitTag = tag,
+                note = result.description,
+                isRemote = true,
+            )
+            val updated = wiringRepository.saveDiagram(item)
+            _wiringUiState.value = _wiringUiState.value.copy(savedDiagrams = updated)
+            _uiMessages.tryEmit("Saved \"${result.title}\" to Diagram Collage")
+        }
+    }
+
+    fun importWiringImages(
+        uris: List<Uri>,
+        tag: com.example.openobd.domain.wiring.WiringCircuitTag,
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val updated = wiringRepository.importLocalImages(uris, tag)
+            _wiringUiState.value = _wiringUiState.value.copy(savedDiagrams = updated)
+            _uiMessages.tryEmit("Added ${uris.size} photo(s) to Diagram Collage")
+        }
+    }
+
+    fun removeWiringDiagram(id: String) {
+        viewModelScope.launch {
+            val updated = wiringRepository.removeDiagram(id)
+            _wiringUiState.value = _wiringUiState.value.copy(savedDiagrams = updated)
+        }
+    }
+
+    fun saveWiringDmmValue(stepId: String, value: Double?) {
+        viewModelScope.launch {
+            val updated = wiringRepository.saveDmmValue(stepId, value)
+            _wiringUiState.value = _wiringUiState.value.copy(dmmValues = updated)
+        }
+    }
+
+    fun setContinuityScenario(scenario: com.example.openobd.domain.wiring.ContinuityTestScenario) {
+        val next = _wiringUiState.value.continuity.copy(activeScenarioId = scenario.id)
+        _wiringUiState.value = _wiringUiState.value.copy(continuity = next)
+        viewModelScope.launch { wiringRepository.saveContinuityState(next) }
+    }
+
+    fun saveContinuityStepReading(stepId: String, value: Double?) {
+        val cur = _wiringUiState.value.continuity
+        val updatedReadings = cur.stepReadings.toMutableMap().apply {
+            if (value == null) remove(stepId) else put(stepId, value)
+        }
+        val updatedCompleted = if (value != null) {
+            (cur.completedStepIds + stepId).distinct()
+        } else {
+            cur.completedStepIds.filterNot { it == stepId }
+        }
+        val next = cur.copy(stepReadings = updatedReadings, completedStepIds = updatedCompleted)
+        _wiringUiState.value = _wiringUiState.value.copy(continuity = next)
+        viewModelScope.launch { wiringRepository.saveContinuityState(next) }
+    }
+
+    fun saveContinuityBranchReading(sensorName: String, value: Double?) {
+        val cur = _wiringUiState.value.continuity
+        val updatedBranches = cur.branchReadings.toMutableMap().apply {
+            if (value == null) remove(sensorName) else put(sensorName, value)
+        }
+        val next = cur.copy(branchReadings = updatedBranches)
+        _wiringUiState.value = _wiringUiState.value.copy(continuity = next)
+        viewModelScope.launch { wiringRepository.saveContinuityState(next) }
+    }
+
+    fun resetContinuityScenario(scenario: com.example.openobd.domain.wiring.ContinuityTestScenario) {
+        val cur = _wiringUiState.value.continuity
+        val scenarioStepIds = com.example.openobd.domain.wiring.ContinuityTestEngine
+            .stepsFor(scenario)
+            .map { it.id }
+            .toSet()
+        val next = cur.copy(
+            stepReadings = cur.stepReadings.filterKeys { it !in scenarioStepIds },
+            completedStepIds = cur.completedStepIds.filterNot { it in scenarioStepIds },
+            branchReadings = if (scenario == com.example.openobd.domain.wiring.ContinuityTestScenario.SENSOR_REF_5V) {
+                emptyMap()
+            } else {
+                cur.branchReadings
+            },
+        )
+        _wiringUiState.value = _wiringUiState.value.copy(continuity = next)
+        viewModelScope.launch { wiringRepository.saveContinuityState(next) }
+        _uiMessages.tryEmit("Reset ${scenario.shortLabel} readings")
+    }
+
+    // --- Vehicle Noise & Multi-Microphone Acoustic Diagnostic Analyzer ---
+    fun openAcousticScreen() {
+        _isAcousticOpen.value = true
+        acousticManager.refreshDevices()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            availableMics = acousticManager.devices.value,
+        )
+    }
+
+    fun closeAcousticScreen() {
+        _isAcousticOpen.value = false
+        acousticSimJob?.cancel()
+        acousticSimJob = null
+        acousticManager.stopCapture()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            isCapturing = false,
+            isSimulating = false,
+            parallelActiveCount = 0,
+        )
+    }
+
+    fun onAcousticPermissionGranted() {
+        acousticManager.refreshDevices()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            availableMics = acousticManager.devices.value,
+        )
+    }
+
+    fun refreshAcousticMics() {
+        acousticManager.refreshDevices()
+        val count = acousticManager.devices.value.size
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            availableMics = acousticManager.devices.value,
+            statusMessage = "Detected $count microphone input${if (count == 1) "" else "s"} (built-in, BT, USB, wired).",
+        )
+    }
+
+    fun toggleAcousticMicSelection(deviceId: Int) {
+        acousticManager.toggleDeviceSelection(deviceId)
+    }
+
+    fun assignAcousticMicZone(deviceId: Int, zone: com.example.openobd.domain.acoustics.AcousticZone) {
+        acousticManager.assignDeviceZone(deviceId, zone)
+        _acousticUiState.value = _acousticUiState.value.copy(selectedZone = zone)
+    }
+
+    fun selectAcousticZone(zone: com.example.openobd.domain.acoustics.AcousticZone) {
+        _acousticUiState.value = _acousticUiState.value.copy(selectedZone = zone)
+    }
+
+    fun selectAcousticDriveCondition(condition: com.example.openobd.domain.acoustics.DriveCondition) {
+        _acousticUiState.value = _acousticUiState.value.copy(
+            driveCondition = condition,
+            autoDetectDriveCondition = false,
+        )
+    }
+
+    fun toggleAcousticAutoDriveCondition() {
+        val next = !_acousticUiState.value.autoDetectDriveCondition
+        val inferred = if (next) {
+            acousticEngine.inferDriveCondition(_snapshot.value, _acousticUiState.value.driveCondition)
+        } else {
+            _acousticUiState.value.driveCondition
+        }
+        _acousticUiState.value = _acousticUiState.value.copy(
+            autoDetectDriveCondition = next,
+            driveCondition = inferred,
+        )
+    }
+
+    fun startAcousticCapture() {
+        if (acousticSimJob?.isActive == true) {
+            acousticSimJob?.cancel()
+            acousticSimJob = null
+            _acousticUiState.value = _acousticUiState.value.copy(isSimulating = false)
+        }
+        val started = acousticManager.startParallelCapture {
+            val snap = _snapshot.value
+            val cur = _acousticUiState.value
+            val cond = if (cur.autoDetectDriveCondition) {
+                acousticEngine.inferDriveCondition(snap, cur.driveCondition)
+            } else {
+                cur.driveCondition
+            }
+            Triple(cond, snap?.rpm, snap?.speedKmh)
+        }
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            isCapturing = started,
+            statusMessage = acousticManager.statusMessage.value,
+        )
+    }
+
+    fun stopAcousticCapture() {
+        acousticManager.stopCapture()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            isCapturing = false,
+            parallelActiveCount = 0,
+            statusMessage = "Capture paused. Review map or generate diagnostic report.",
+        )
+    }
+
+    fun toggleAcousticSimulation() {
+        if (acousticSimJob?.isActive == true) {
+            acousticSimJob?.cancel()
+            acousticSimJob = null
+            _acousticUiState.value = _acousticUiState.value.copy(
+                isSimulating = false,
+                statusMessage = "Safety Simulation Mode stopped.",
+            )
+            return
+        }
+        acousticManager.stopCapture()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            isCapturing = false,
+            isSimulating = true,
+            statusMessage = "SAFETY SIMULATION MODE — synthetic multi-zone sweep active.",
+        )
+        acousticSimJob = viewModelScope.launch(Dispatchers.Default) {
+            val scenarios = listOf(
+                Triple(
+                    com.example.openobd.domain.acoustics.AcousticZone.ENGINE_BAY,
+                    com.example.openobd.domain.acoustics.DriveCondition.IDLE_STATIONARY,
+                    2250.0, // Belt squeal signature (1.5-3.2 kHz)
+                ),
+                Triple(
+                    com.example.openobd.domain.acoustics.AcousticZone.FRONT_LEFT_WHEEL,
+                    com.example.openobd.domain.acoustics.DriveCondition.CRUISING,
+                    480.0, // Wheel bearing hum (300-700 Hz)
+                ),
+                Triple(
+                    com.example.openobd.domain.acoustics.AcousticZone.EXHAUST_EXTERIOR,
+                    com.example.openobd.domain.acoustics.DriveCondition.ACCELERATING,
+                    72.0, // Exhaust leak rumble (20-100 Hz)
+                ),
+                Triple(
+                    com.example.openobd.domain.acoustics.AcousticZone.CABIN_FRONT,
+                    com.example.openobd.domain.acoustics.DriveCondition.CRUISING,
+                    180.0, // Normal cabin noise
+                ),
+            )
+            var step = 0
+            val sr = com.example.openobd.domain.acoustics.AcousticDsp.SAMPLE_RATE_HZ
+            val n = com.example.openobd.domain.acoustics.AcousticDsp.FFT_SIZE
+            val pcm = ShortArray(n)
+            while (isActive) {
+                val (zone, cond, freqHz) = scenarios[(step / 5) % scenarios.size]
+                val amp = when (zone) {
+                    com.example.openobd.domain.acoustics.AcousticZone.CABIN_FRONT -> 0.045
+                    com.example.openobd.domain.acoustics.AcousticZone.ENGINE_BAY -> 0.24
+                    else -> 0.20
+                }
+                val rpm = when (cond) {
+                    com.example.openobd.domain.acoustics.DriveCondition.IDLE_STATIONARY -> 820.0
+                    com.example.openobd.domain.acoustics.DriveCondition.ACCELERATING -> 4200.0
+                    else -> 2400.0
+                }
+                val speed = when (cond) {
+                    com.example.openobd.domain.acoustics.DriveCondition.IDLE_STATIONARY -> 0.0
+                    com.example.openobd.domain.acoustics.DriveCondition.ACCELERATING -> 86.0
+                    else -> 72.0
+                }
+                val phaseOffset = step * 0.37
+                for (i in 0 until n) {
+                    val t = i.toDouble() / sr
+                    var sig = amp * kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * t + phaseOffset)
+                    // Add subtle broadband engine harmonic + floor
+                    sig += amp * 0.25 * kotlin.math.sin(2.0 * kotlin.math.PI * (freqHz * 0.5) * t)
+                    if (zone == com.example.openobd.domain.acoustics.AcousticZone.ENGINE_BAY && i % 128 in 0..5) {
+                        sig += 0.32 * kotlin.math.sin(2.0 * kotlin.math.PI * 210.0 * t) // impulsive knock
+                    }
+                    pcm[i] = (sig.coerceIn(-0.98, 0.98) * 32767.0).toInt().toShort()
+                }
+                val frame = com.example.openobd.domain.acoustics.AcousticDsp.analyzePcmFrame(
+                    pcm = pcm,
+                    sampleCount = n,
+                    deviceId = -100 - ((step / 5) % scenarios.size),
+                    deviceName = if (zone == com.example.openobd.domain.acoustics.AcousticZone.ENGINE_BAY) "Sim Wireless BT Mic" else "Sim Phone Mic",
+                    zone = zone,
+                    driveCondition = cond,
+                    rpm = rpm,
+                    speedKmh = speed,
+                    isSimulated = true,
+                )
+                ingestAcousticFrame(frame, overrideSelectedZone = zone, overrideCondition = cond)
+                step++
+                delay(240L)
+            }
+        }
+    }
+
+    private fun ingestAcousticFrame(
+        frame: com.example.openobd.domain.acoustics.AcousticFrame,
+        overrideSelectedZone: com.example.openobd.domain.acoustics.AcousticZone? = null,
+        overrideCondition: com.example.openobd.domain.acoustics.DriveCondition? = null,
+    ) {
+        acousticEngine.ingest(frame)
+        val summaries = acousticEngine.buildZoneSummaries()
+        val findings = acousticEngine.analyzeFaults(summaries)
+        val cur = _acousticUiState.value
+        _acousticUiState.value = cur.copy(
+            selectedZone = overrideSelectedZone ?: cur.selectedZone,
+            driveCondition = overrideCondition ?: com.example.openobd.domain.acoustics.DriveCondition.entries
+                .firstOrNull { it.name == frame.driveCondition } ?: cur.driveCondition,
+            liveFramesByDevice = cur.liveFramesByDevice + (frame.deviceId to frame),
+            latestFrame = frame,
+            zoneSummaries = summaries,
+            findings = findings,
+            totalSamplesLogged = acousticEngine.totalSampleCount(),
+        )
+    }
+
+    fun generateAcousticReport() {
+        val report = acousticEngine.generateReport(vehicleProfile.value.displayTitle())
+        _acousticUiState.value = _acousticUiState.value.copy(
+            report = report,
+            zoneSummaries = report.zoneSummaries,
+            findings = report.findings,
+            statusMessage = "Diagnostic report ready — NVH score ${report.overallScore}/100 (${report.findings.size} finding${if (report.findings.size == 1) "" else "s"}).",
+        )
+    }
+
+    fun resetAcousticData() {
+        acousticEngine.reset()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            liveFramesByDevice = emptyMap(),
+            latestFrame = null,
+            zoneSummaries = emptyList(),
+            findings = emptyList(),
+            report = null,
+            totalSamplesLogged = 0,
+            statusMessage = "Acoustic map cleared. Start capture to map vehicle noise again.",
+        )
+    }
+
+    fun exportAcousticReportCsvUri(
+        report: com.example.openobd.domain.acoustics.AcousticDiagnosticReport,
+    ): Pair<Uri, String>? {
+        return runCatching {
+            val safeVehicle = vehicleProfile.value.displayTitle()
+                .lowercase(java.util.Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "vehicle" }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                .format(java.util.Date(report.generatedAtMs))
+            val fileName = "openobd_acoustics_${safeVehicle}_${stamp}.csv"
+            val app = getApplication<Application>()
+            val dir = File(app.cacheDir, "telemetry_exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(report.buildCsv())
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            uri to fileName
+        }.onFailure {
+            _uiMessages.tryEmit("Acoustic CSV export failed: ${it.localizedMessage ?: "unknown error"}")
+        }.getOrNull()
+    }
+
+    fun setEgtFuelType(fuelType: com.example.openobd.domain.egt.EgtFuelType) {
+        _egtUiState.value = _egtUiState.value.copy(fuelType = fuelType)
+    }
+
+    fun updateEgtTurbineConfig(config: com.example.openobd.domain.egt.TurbineCalculatorConfig) {
+        val norm = config.normalized()
+        _egtUiState.value = _egtUiState.value.copy(turbineConfig = norm)
+        val snap = _snapshot.value
+        if (snap != null && !_egtUiState.value.isSimulating && _egtUiState.value.isObdConnected) {
+            val cur = _egtUiState.value
+            val updated = egtCalculator.calculate(snap, cur.sensorBundle, cur.fuelType, norm, isSimulation = false)
+            _egtUiState.value = cur.copy(
+                latest = updated,
+                history = egtCalculator.historySnapshot(),
+                peaks = egtCalculator.peakSummary(),
+            )
+        }
+    }
+
+    fun resetEgtPeaks() {
+        egtCalculator.reset()
+        _egtUiState.value = _egtUiState.value.copy(
+            latest = null,
+            history = emptyList(),
+            peaks = com.example.openobd.domain.egt.EgtPeakSummary(),
+        )
+    }
+
+    fun toggleEgtSimulation() {
+        if (egtSimJob?.isActive == true) {
+            egtSimJob?.cancel()
+            egtSimJob = null
+            _egtUiState.value = _egtUiState.value.copy(
+                isSimulating = false,
+                statusHint = if (_egtUiState.value.isObdConnected) {
+                    "Connected — streaming OBD-II airflow, AFR & thermal estimates."
+                } else {
+                    "Connect OBD-II adapter or start Safety Sim to monitor EGT & turbine efficiency."
+                },
+            )
+            return
+        }
+        _egtUiState.value = _egtUiState.value.copy(
+            isSimulating = true,
+            statusHint = "Safety Simulation Mode active — synthetic boost pull & thermal sweep.",
+        )
+        egtSimJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                val t = tick * 0.2
+                val pull = ((kotlin.math.sin(t * 0.55 - 1.2) + 1.0) / 2.0).coerceIn(0.0, 1.0)
+                val rpm = 1400.0 + pull * 5100.0
+                val load = 22.0 + pull * 76.0
+                val mapKpa = 45.0 + pull * 195.0 // up to ~20 psi boost
+                val mafGps = 12.0 + pull * 168.0
+                val cur = _egtUiState.value
+                val lambda = when (cur.fuelType) {
+                    com.example.openobd.domain.egt.EgtFuelType.DIESEL -> 2.4 - pull * 1.05
+                    else -> 1.01 - pull * 0.14
+                }
+                val simSnap = VehicleHealthSnapshot(
+                    timestampMs = System.currentTimeMillis(),
+                    rpm = rpm,
+                    speedKmh = 35.0 + pull * 125.0,
+                    coolantTempC = 91.0,
+                    intakeAirTempC = 28.0 + pull * 16.0,
+                    mafGramsPerSec = mafGps,
+                    throttlePercent = 12.0 + pull * 88.0,
+                    engineLoadPercent = load,
+                    mapKpa = mapKpa,
+                )
+                val simBundle = com.example.openobd.domain.egt.EgtObdSensorBundle(
+                    commandedLambda = lambda,
+                    baroKpa = 101.3,
+                    timingAdvanceDeg = 22.0 - pull * 14.0,
+                )
+                val sample = egtCalculator.calculate(
+                    snapshot = simSnap,
+                    bundle = simBundle,
+                    fuelType = cur.fuelType,
+                    config = cur.turbineConfig,
+                    isSimulation = true,
+                )
+                _egtUiState.value = cur.copy(
+                    latest = sample,
+                    history = egtCalculator.historySnapshot(),
+                    peaks = egtCalculator.peakSummary(),
+                    sensorBundle = simBundle,
+                )
+                tick++
+                delay(200L)
+            }
+        }
+    }
+
     fun updateDynoConfig(config: com.example.openobd.domain.dyno.DynoVehicleConfig) {
         val normalized = config.normalized()
         settingsRepository.updateDynoConfig(normalized)
@@ -2227,6 +4211,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         val nextCurb = (totalWeightKg - current.occupantCargoKg).coerceIn(450.0, 4000.0)
         val nextCargo = (totalWeightKg - nextCurb).coerceIn(0.0, 600.0)
         updateDynoConfig(current.copy(curbWeightKg = nextCurb, occupantCargoKg = nextCargo))
+    }
+
+    fun updateEngineDisplacementL(displacementL: Double) {
+        val current = settings.value.dynoConfig
+        updateDynoConfig(current.copy(engineDisplacementL = displacementL.coerceIn(0.6, 8.0)))
     }
 
     fun setLivePowerFuelProfile(profile: com.example.openobd.domain.dyno.PowerFuelProfile) {
@@ -2653,6 +4642,273 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }.getOrNull()
     }
 
+    private fun writeTrackExportFile(
+        dataset: com.example.openobd.domain.export.TrackExportDataset,
+        format: com.example.openobd.domain.export.SessionExportFormat,
+        content: String,
+    ): Pair<Uri, String>? {
+        return runCatching {
+            val nowMs = System.currentTimeMillis()
+            val fileName = com.example.openobd.domain.export.TrackSessionExporter.buildFileName(
+                dataset = dataset,
+                format = format,
+                vehicleTitle = vehicleProfile.value.displayTitle(),
+                timestampMs = nowMs,
+            )
+            val app = getApplication<Application>()
+            val dir = File(app.cacheDir, "telemetry_exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(content)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            uri to fileName
+        }.onFailure {
+            _uiMessages.tryEmit("Export failed: ${it.localizedMessage ?: "unknown error"}")
+        }.getOrNull()
+    }
+
+    fun exportLiveDynoUri(
+        format: com.example.openobd.domain.export.SessionExportFormat,
+    ): Pair<Uri, String>? {
+        val samples = _livePowerSamples.value
+        if (samples.isEmpty()) {
+            _uiMessages.tryEmit("No live dyno samples recorded yet.")
+            return null
+        }
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatLiveDyno(
+            samples = samples,
+            peaks = _livePowerPeak.value,
+            config = settings.value.dynoConfig,
+            fuelProfile = _livePowerFuelProfile.value,
+            mode = _livePowerMode.value,
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            unitSystem = settings.value.unitSystem,
+            format = format,
+        )
+        return writeTrackExportFile(com.example.openobd.domain.export.TrackExportDataset.LIVE_DYNO, format, content)
+    }
+
+    fun exportDragRunJsonUri(run: SavedDragRun): Pair<Uri, String>? {
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatDragRuns(
+            runs = listOf(run),
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            unitSystem = settings.value.unitSystem,
+            format = com.example.openobd.domain.export.SessionExportFormat.JSON,
+        )
+        return writeTrackExportFile(
+            com.example.openobd.domain.export.TrackExportDataset.DRAG_RUNS,
+            com.example.openobd.domain.export.SessionExportFormat.JSON,
+            content,
+        )
+    }
+
+    fun exportAllDragRunsUri(
+        format: com.example.openobd.domain.export.SessionExportFormat,
+    ): Pair<Uri, String>? {
+        val runs = savedDragRuns.value
+        if (runs.isEmpty()) {
+            _uiMessages.tryEmit("No telemetry runs saved yet.")
+            return null
+        }
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatDragRuns(
+            runs = runs,
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            unitSystem = settings.value.unitSystem,
+            format = format,
+        )
+        return writeTrackExportFile(com.example.openobd.domain.export.TrackExportDataset.DRAG_RUNS, format, content)
+    }
+
+    fun exportGForceSessionUri(
+        format: com.example.openobd.domain.export.SessionExportFormat,
+    ): Pair<Uri, String>? {
+        val samples = gForceLogBuffer.snapshot()
+        if (samples.isEmpty()) {
+            _uiMessages.tryEmit("No G-force telemetry samples recorded yet.")
+            return null
+        }
+        val cur = _gForceUiState.value
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatGForce(
+            samples = samples,
+            peaks = cur.peaks,
+            mountMode = cur.mountMode,
+            filterMode = cur.filterMode,
+            calibration = cur.calibration,
+            isSimulated = cur.isSimulating,
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            format = format,
+        )
+        return writeTrackExportFile(com.example.openobd.domain.export.TrackExportDataset.G_FORCE_SESSION, format, content)
+    }
+
+    fun exportEgtSessionUri(
+        format: com.example.openobd.domain.export.SessionExportFormat,
+    ): Pair<Uri, String>? {
+        val cur = _egtUiState.value
+        if (cur.history.isEmpty()) {
+            _uiMessages.tryEmit("No EGT telemetry samples recorded yet.")
+            return null
+        }
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatEgt(
+            samples = cur.history,
+            peaks = cur.peaks,
+            fuelType = cur.fuelType,
+            config = cur.turbineConfig,
+            isSimulated = cur.isSimulating,
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            format = format,
+        )
+        return writeTrackExportFile(com.example.openobd.domain.export.TrackExportDataset.EGT_SESSION, format, content)
+    }
+
+    private fun buildDrumDynoMetadata(
+        modeLabel: String,
+        isSimulated: Boolean,
+        exportedAtMs: Long,
+    ): com.example.openobd.domain.dyno.DrumDynoReportMetadata {
+        val cfg = settings.value.dynoConfig.normalized()
+        return com.example.openobd.domain.dyno.DrumDynoReportMetadata(
+            vehicleTitle = vehicleProfile.value.displayTitle(),
+            engineDisplacementL = cfg.engineDisplacementL,
+            fuelProfileLabel = _livePowerFuelProfile.value.label,
+            drivetrainLabel = cfg.drivetrain.label,
+            drivetrainLossPct = cfg.effectiveLossPct,
+            totalWeightKg = cfg.totalWeightKg,
+            saeCorrectionEnabled = cfg.useSaeCorrection,
+            unitSystem = settings.value.unitSystem,
+            modeLabel = modeLabel,
+            isSimulated = isSimulated,
+            exportedAtMs = exportedAtMs,
+        )
+    }
+
+    fun exportDrumDynoCsvUri(
+        summary: com.example.openobd.domain.dyno.DrumDynoCurveSummary,
+        baseline: com.example.openobd.domain.dyno.DrumDynoCurveSummary?,
+        modeLabel: String,
+    ): Pair<Uri, String>? {
+        if (summary.points.size < 2) {
+            _uiMessages.tryEmit("Record or run a dyno curve before exporting CSV.")
+            return null
+        }
+        return runCatching {
+            val nowMs = System.currentTimeMillis()
+            val isSim = summary.isSimulated || connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+            val meta = buildDrumDynoMetadata(modeLabel, isSim, nowMs)
+            val fileName = com.example.openobd.domain.dyno.SimulatedDynoReportExporter.buildSafeFileName(
+                vehicleTitle = meta.vehicleTitle,
+                extension = "csv",
+                exportedAtMs = nowMs,
+            )
+            val csv = com.example.openobd.domain.dyno.SimulatedDynoReportExporter.formatCsv(summary, meta, baseline)
+            val app = getApplication<Application>()
+            val dir = File(app.cacheDir, "telemetry_exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(csv)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            uri to fileName
+        }.onFailure {
+            _uiMessages.tryEmit("Dyno CSV export failed: ${it.localizedMessage ?: "unknown error"}")
+        }.getOrNull()
+    }
+
+    fun exportDrumDynoPdfUri(
+        summary: com.example.openobd.domain.dyno.DrumDynoCurveSummary,
+        baseline: com.example.openobd.domain.dyno.DrumDynoCurveSummary?,
+        modeLabel: String,
+    ): Pair<Uri, String>? {
+        if (summary.points.size < 2) {
+            _uiMessages.tryEmit("Record or run a dyno curve before exporting PDF.")
+            return null
+        }
+        return runCatching {
+            val nowMs = System.currentTimeMillis()
+            val isSim = summary.isSimulated || connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+            val meta = buildDrumDynoMetadata(modeLabel, isSim, nowMs)
+            val fileName = com.example.openobd.domain.dyno.SimulatedDynoReportExporter.buildSafeFileName(
+                vehicleTitle = meta.vehicleTitle,
+                extension = "pdf",
+                exportedAtMs = nowMs,
+            )
+            val app = getApplication<Application>()
+            val dir = File(app.cacheDir, "telemetry_exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            com.example.openobd.data.export.DrumDynoPdfGenerator.writePdfReport(
+                outputFile = file,
+                summary = summary,
+                metadata = meta,
+                baseline = baseline,
+            )
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            uri to fileName
+        }.onFailure {
+            _uiMessages.tryEmit("Dyno PDF export failed: ${it.localizedMessage ?: "unknown error"}")
+        }.getOrNull()
+    }
+
+    fun exportTrackBundleJsonUri(): Pair<Uri, String>? {
+        val nowMs = System.currentTimeMillis()
+        val title = vehicleProfile.value.displayTitle()
+        val units = settings.value.unitSystem
+        val dyno = _livePowerSamples.value.takeIf { it.isNotEmpty() }?.let {
+            com.example.openobd.domain.export.TrackSessionExporter.buildLiveDynoModel(
+                samples = it,
+                peaks = _livePowerPeak.value,
+                config = settings.value.dynoConfig,
+                fuelProfile = _livePowerFuelProfile.value,
+                mode = _livePowerMode.value,
+                vehicleTitle = title,
+                unitSystem = units,
+                exportedAtMs = nowMs,
+            )
+        }
+        val runs = savedDragRuns.value.takeIf { it.isNotEmpty() }?.let {
+            com.example.openobd.domain.export.TrackSessionExporter.buildDragRunsModel(it, title, units, nowMs)
+        }
+        val curG = _gForceUiState.value
+        val gForce = gForceLogBuffer.snapshot().takeIf { it.isNotEmpty() }?.let {
+            com.example.openobd.domain.export.TrackSessionExporter.buildGForceModel(
+                samples = it,
+                peaks = curG.peaks,
+                mountMode = curG.mountMode,
+                filterMode = curG.filterMode,
+                calibration = curG.calibration,
+                isSimulated = curG.isSimulating,
+                vehicleTitle = title,
+                exportedAtMs = nowMs,
+            )
+        }
+        val curE = _egtUiState.value
+        val egt = curE.history.takeIf { it.isNotEmpty() }?.let {
+            com.example.openobd.domain.export.TrackSessionExporter.buildEgtModel(
+                samples = it,
+                peaks = curE.peaks,
+                fuelType = curE.fuelType,
+                config = curE.turbineConfig,
+                isSimulated = curE.isSimulating,
+                vehicleTitle = title,
+                exportedAtMs = nowMs,
+            )
+        }
+        if (dyno == null && runs == null && gForce == null && egt == null) {
+            _uiMessages.tryEmit("Record dyno, runs, G-force, or EGT telemetry before exporting.")
+            return null
+        }
+        val content = com.example.openobd.domain.export.TrackSessionExporter.formatCombinedBundleJson(
+            vehicleTitle = title,
+            unitSystem = units,
+            dyno = dyno,
+            dragRuns = runs,
+            gForce = gForce,
+            egt = egt,
+            exportedAtMs = nowMs,
+        )
+        return writeTrackExportFile(
+            com.example.openobd.domain.export.TrackExportDataset.TRACK_BUNDLE,
+            com.example.openobd.domain.export.SessionExportFormat.JSON,
+            content,
+        )
+    }
+
     private fun resolveFileName(uri: Uri): String {
         var name = "gemma_model.task"
         getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { c ->
@@ -2667,6 +4923,16 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     override fun onCleared() {
         super.onCleared()
         dragSimJob?.cancel()
+        batteryFeedJob?.cancel()
+        batteryTestJob?.cancel()
+        batteryClient.disconnect()
+        tpmsSimJob?.cancel()
+        tpmsClient.disconnect()
+        gForceSimJob?.cancel()
+        gForceTracker.stop()
+        egtSimJob?.cancel()
+        acousticSimJob?.cancel()
+        acousticManager.release()
         gpsTracker.stopTracking()
         scanner.stopScan()
         disconnectInternal()

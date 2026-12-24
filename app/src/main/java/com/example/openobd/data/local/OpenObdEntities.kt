@@ -122,3 +122,33 @@ data class DragRunEntity(
     val sampleCount: Int,
     val telemetryJson: String,
 )
+
+@Entity(tableName = "battery_tests")
+data class BatteryTestEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long,
+    val vehicleLabel: String,
+    val hardwareName: String,
+    val protocolKind: String,
+    val testType: String,
+    val chemistry: String,
+    val standard: String,
+    val ratedCca: Int,
+    val ambientTempC: Double,
+    val restingVoltageV: Double,
+    val socPct: Double,
+    val sohPct: Double,
+    val measuredCca: Int,
+    val internalResistanceMohm: Double,
+    val crankingMinV: Double?,
+    val crankingDurationMs: Long?,
+    val crankingVerdict: String,
+    val chargingIdleV: Double?,
+    val chargingLoadedV: Double?,
+    val rippleMv: Double?,
+    val chargingVerdict: String,
+    val overallVerdict: String,
+    val notes: String,
+    val isSimulated: Boolean,
+    val waveformJson: String,
+)

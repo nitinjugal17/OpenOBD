@@ -20,6 +20,7 @@ data class GpsTrackerStatus(
     val isTracking: Boolean = false,
     val isProviderEnabled: Boolean = false,
     val latestFix: GpsSpeedFix? = null,
+    val sampleRateHz: Double = 0.0,
     val message: String = "Location permission optional — OBD speed active.",
 )
 
@@ -35,8 +36,18 @@ class AndroidGpsSpeedTracker(context: Context) {
     private val _status = MutableStateFlow(GpsTrackerStatus(hasPermission = hasLocationPermission()))
     val status: StateFlow<GpsTrackerStatus> = _status.asStateFlow()
 
+    private var lastFixTsMs: Long? = null
+    private var smoothedHz: Double = 0.0
+
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            val nowMs = System.currentTimeMillis()
+            val prev = lastFixTsMs
+            lastFixTsMs = nowMs
+            if (prev != null && nowMs > prev) {
+                val instHz = (1000.0 / (nowMs - prev)).coerceIn(0.1, 25.0)
+                smoothedHz = if (smoothedHz <= 0.0) instHz else smoothedHz * 0.65 + instHz * 0.35
+            }
             val speedKmh = if (location.hasSpeed()) (location.speed * 3.6).coerceAtLeast(0.0) else 0.0
             val fix = GpsSpeedFix(
                 speedKmh = speedKmh,
@@ -44,14 +55,16 @@ class AndroidGpsSpeedTracker(context: Context) {
                 altitudeM = if (location.hasAltitude()) location.altitude else null,
                 latitude = location.latitude,
                 longitude = location.longitude,
-                timestampMs = System.currentTimeMillis(),
+                timestampMs = nowMs,
             )
+            val hzSuffix = if (smoothedHz >= 0.5) " · ${String.format(java.util.Locale.US, "%.1f Hz", smoothedHz)}" else ""
             _status.value = _status.value.copy(
                 hasPermission = true,
                 isTracking = true,
                 isProviderEnabled = true,
                 latestFix = fix,
-                message = "GPS lock ±${fix.accuracyM.toInt()}m",
+                sampleRateHz = smoothedHz,
+                message = "GPS lock ±${fix.accuracyM.toInt()}m$hzSuffix",
             )
         }
 
@@ -114,7 +127,7 @@ class AndroidGpsSpeedTracker(context: Context) {
             lm.removeUpdates(listener)
             lm.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                200L,
+                100L, // Up to 10 Hz high-frequency GNSS receivers
                 0f,
                 listener,
                 Looper.getMainLooper(),
@@ -136,8 +149,11 @@ class AndroidGpsSpeedTracker(context: Context) {
 
     fun stopTracking() {
         runCatching { locationManager?.removeUpdates(listener) }
+        lastFixTsMs = null
+        smoothedHz = 0.0
         _status.value = _status.value.copy(
             isTracking = false,
+            sampleRateHz = 0.0,
             message = if (hasLocationPermission()) "GPS paused" else "Location permission optional — OBD speed active.",
         )
     }

@@ -85,6 +85,7 @@ import com.example.openobd.domain.ai.PartIdentificationResult
 import com.example.openobd.domain.manual.ManualCitation
 import com.example.openobd.domain.manual.VehicleProfile
 import com.example.openobd.ui.components.EmptyStateCard
+import com.example.openobd.ui.components.OfficialCitationLinkCard
 import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
@@ -677,6 +678,29 @@ private fun ChatMessageCard(
                         if (part.visibleDamage.isNotBlank()) {
                             Text(part.visibleDamage, style = MaterialTheme.typography.bodySmall, color = SteelSilver)
                         }
+                        if (part.estimatedPartCostUsd.isNotBlank()) {
+                            Text(
+                                text = "Estimated part cost: ${part.estimatedPartCostUsd}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TelemetryEmerald,
+                            )
+                        }
+                        if (part.suggestedReplacements.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Suggested replacement part #:",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = OfficialCyan,
+                                )
+                                part.suggestedReplacements.take(3).forEach { r ->
+                                    Text(
+                                        text = "• [${r.type}] ${r.brand} ${r.partNumber}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PureWhite,
+                                    )
+                                }
+                            }
+                        }
                         OutlinedButton(
                             onClick = { onOpenUrl(part.buildOfficialManualUrl(vehicleProfile)) },
                             border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
@@ -809,37 +833,22 @@ private fun ChatMessageCard(
                 }
             }
 
-            // Verified Official Web Sources (Cyan clickable links)
+            // Verified Official Web Sources (Official OEM/Gov/Standards badges + clickable links)
             if (message.webCitations.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("OFFICIAL WEB CITATIONS", style = MaterialTheme.typography.labelSmall, color = OfficialCyan)
-                    message.webCitations.forEach { web ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenUrl(web.url) },
-                            color = CyanContainer.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f)),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Filled.OpenInNew, null, tint = OfficialCyan, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = web.title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OfficialCyan,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "GROUNDED WEB CITATIONS (${message.webCitations.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OfficialCyan,
+                    )
+                    message.webCitations.forEachIndexed { idx, web ->
+                        OfficialCitationLinkCard(
+                            citation = web,
+                            testTag = "ai_chat_citation_${message.id}_$idx",
+                            onOpenUrl = onOpenUrl,
+                            onCopyUrl = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(web.url)) },
+                        )
                     }
                 }
             }

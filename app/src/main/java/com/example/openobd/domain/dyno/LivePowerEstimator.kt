@@ -19,8 +19,10 @@ enum class PowerFuelProfile(
 }
 
 enum class PowerEstimationMode(val label: String) {
-    MAF_RPM("MAF + RPM"),
+    ACCEL_WEIGHT("OBD Accel"),
     BLENDED("Weight Blend"),
+    MAF_RPM("MAF + RPM"),
+    RPM_LOAD("RPM + Load"),
 }
 
 enum class LivePowerAxisMode(val label: String) {
@@ -50,6 +52,10 @@ data class LivePowerSample(
     val saeFactor: Double,
     val effectiveAfr: Double,
     val isBlendedWithAccel: Boolean,
+    val accelG: Double? = null,
+    val aeroLossHp: Double = 0.0,
+    val rollingLossHp: Double = 0.0,
+    val estimationSource: String = "MAF+RPM",
 )
 
 data class LivePowerPeakSummary(
@@ -119,17 +125,81 @@ object LivePowerEstimator {
     }
 
     /**
-     * Estimates wheel HP from longitudinal speed delta, vehicle weight, aerodynamic drag,
-     * and rolling resistance. Returns null when the vehicle is stationary, coasting, or
-     * timing deltas are outside reliable OBD polling bounds.
+     * Normalized volumetric / torque efficiency (0.45 .. 1.00) vs engine RPM for each fuel profile.
+     * Produces realistic automotive torque plateaus and high-RPM breathing roll-off.
      */
-    fun estimateAccelCrossCheckWhp(
+    fun estimateVolumetricEfficiency(rpm: Double, profile: PowerFuelProfile): Double {
+        val safeRpm = rpm.coerceIn(500.0, 9000.0)
+        val (peakRpm, lowSpread, highSpread, floorVe) = when (profile) {
+            PowerFuelProfile.GASOLINE -> listOf(4200.0, 2600.0, 3400.0, 0.62)
+            PowerFuelProfile.TURBO_PETROL -> listOf(3800.0, 1950.0, 3600.0, 0.56)
+            PowerFuelProfile.DIESEL -> listOf(2300.0, 1400.0, 2400.0, 0.48)
+            PowerFuelProfile.E85 -> listOf(4500.0, 2500.0, 3500.0, 0.64)
+        }
+        val spread = if (safeRpm < peakRpm) lowSpread else highSpread
+        val delta = (safeRpm - peakRpm) / spread
+        val bell = kotlin.math.exp(-0.5 * delta * delta)
+        // Slight broad plateau shaping near peak torque
+        val shaped = (bell * 0.85 + 0.15).coerceIn(0.0, 1.0)
+        return (floorVe + (1.0 - floorVe) * shaped).coerceIn(0.45, 1.0)
+    }
+
+    /**
+     * Estimates crank torque (Nm) directly from live RPM, OBD-II Engine Load (PID 0104),
+     * engine displacement (L), and fuel profile using BMEP 4-stroke thermodynamics:
+     * T_nm = (BMEP_bar * 100 * V_L) / (4 * pi)
+     */
+    fun estimateCrankTorqueNmFromRpmLoad(
+        rpm: Double,
+        engineLoadPercent: Double,
+        displacementL: Double,
+        profile: PowerFuelProfile,
+        saeFactor: Double = 1.0,
+    ): Double {
+        if (rpm < MIN_RPM_FOR_TORQUE) return 0.0
+        val peakBmepBar = when (profile) {
+            PowerFuelProfile.GASOLINE -> 10.8
+            PowerFuelProfile.TURBO_PETROL -> 18.5
+            PowerFuelProfile.DIESEL -> 19.5
+            PowerFuelProfile.E85 -> 12.4
+        }
+        val loadFrac = (engineLoadPercent / 100.0).coerceIn(0.08, 1.05)
+        val ve = estimateVolumetricEfficiency(rpm, profile)
+        val effBmepBar = peakBmepBar * loadFrac * ve
+        val rawNm = (effBmepBar * 100.0 * displacementL.coerceIn(0.6, 8.0)) / (4.0 * kotlin.math.PI)
+        return (rawNm * saeFactor).coerceIn(0.0, 2600.0)
+    }
+
+    fun estimateCrankHpFromRpmLoad(
+        rpm: Double,
+        engineLoadPercent: Double,
+        displacementL: Double,
+        profile: PowerFuelProfile,
+        saeFactor: Double = 1.0,
+    ): Double {
+        val torqueNm = estimateCrankTorqueNmFromRpmLoad(rpm, engineLoadPercent, displacementL, profile, saeFactor)
+        val torqueFtLb = torqueNm / FTLB_TO_NM
+        return ((torqueFtLb * rpm) / HP_TORQUE_CONST).coerceIn(0.0, 2500.0)
+    }
+
+    data class AccelPowerBreakdown(
+        val wheelHp: Double,
+        val accelG: Double,
+        val aeroLossHp: Double,
+        val rollingLossHp: Double,
+    )
+
+    /**
+     * Full longitudinal road-load breakdown from OBD-II speed delta, vehicle weight,
+     * aerodynamic drag, and rolling resistance.
+     */
+    fun estimateAccelPowerBreakdown(
         prevSpeedKmh: Double?,
         prevTimestampMs: Long?,
         currSpeedKmh: Double?,
         currTimestampMs: Long,
         config: DynoVehicleConfig,
-    ): Double? {
+    ): AccelPowerBreakdown? {
         if (prevSpeedKmh == null || prevTimestampMs == null || currSpeedKmh == null) return null
         val dtSec = (currTimestampMs - prevTimestampMs) / 1000.0
         if (dtSec !in 0.15..3.5) return null
@@ -153,8 +223,33 @@ object LivePowerEstimator {
         val fRoll = norm.rollingResistanceCrr * m * GRAVITY_MS2
         val pWatts = (fInertia + fAero + fRoll) * vMid
         val whp = (pWatts / WATTS_PER_HP) * sae
-        return whp.takeIf { it in 2.0..1800.0 }
+        if (whp !in 2.0..1800.0) return null
+        return AccelPowerBreakdown(
+            wheelHp = whp,
+            accelG = accelMs2 / GRAVITY_MS2,
+            aeroLossHp = ((fAero * vMid) / WATTS_PER_HP) * sae,
+            rollingLossHp = ((fRoll * vMid) / WATTS_PER_HP) * sae,
+        )
     }
+
+    /**
+     * Estimates wheel HP from longitudinal speed delta, vehicle weight, aerodynamic drag,
+     * and rolling resistance. Returns null when the vehicle is stationary, coasting, or
+     * timing deltas are outside reliable OBD polling bounds.
+     */
+    fun estimateAccelCrossCheckWhp(
+        prevSpeedKmh: Double?,
+        prevTimestampMs: Long?,
+        currSpeedKmh: Double?,
+        currTimestampMs: Long,
+        config: DynoVehicleConfig,
+    ): Double? = estimateAccelPowerBreakdown(
+        prevSpeedKmh = prevSpeedKmh,
+        prevTimestampMs = prevTimestampMs,
+        currSpeedKmh = currSpeedKmh,
+        currTimestampMs = currTimestampMs,
+        config = config,
+    )?.wheelHp
 
     fun computeSample(
         snapshot: VehicleHealthSnapshot,
@@ -165,7 +260,7 @@ object LivePowerEstimator {
         prevTimestampMs: Long? = null,
     ): LivePowerSample? {
         val rpm = snapshot.rpm?.takeIf { it >= 0.0 } ?: return null
-        val maf = snapshot.mafGramsPerSec?.takeIf { it >= 0.0 } ?: return null
+        val maf = snapshot.mafGramsPerSec?.takeIf { it >= 0.0 }
 
         val norm = config.normalized()
         val weightKg = norm.totalWeightKg
@@ -179,24 +274,66 @@ object LivePowerEstimator {
             enabled = norm.useSaeCorrection,
         )
 
-        val afr = estimateEffectiveAfr(fuelProfile, snapshot.throttlePercent, snapshot.engineLoadPercent)
-        val mafCrankHp = estimateCrankHpFromMaf(maf, fuelProfile, afr, sae)
-        val mafWheelHp = mafCrankHp * driveEfficiency
-
-        val accelWhp = estimateAccelCrossCheckWhp(
+        val accelBreakdown = estimateAccelPowerBreakdown(
             prevSpeedKmh = prevSpeedKmh,
             prevTimestampMs = prevTimestampMs,
             currSpeedKmh = snapshot.speedKmh,
             currTimestampMs = snapshot.timestampMs,
             config = norm,
         )
+        val accelWhp = accelBreakdown?.wheelHp
 
-        val useBlend = mode == PowerEstimationMode.BLENDED && accelWhp != null
-        val wheelHp = if (useBlend) {
-            (mafWheelHp * 0.65) + (accelWhp!! * 0.35)
-        } else {
-            mafWheelHp
-        }.coerceIn(0.0, 2000.0)
+        val afr = estimateEffectiveAfr(fuelProfile, snapshot.throttlePercent, snapshot.engineLoadPercent)
+        val mafWheelHp = maf?.let { estimateCrankHpFromMaf(it, fuelProfile, afr, sae) * driveEfficiency }
+        val rpmLoadPct = snapshot.engineLoadPercent ?: snapshot.throttlePercent
+        val rpmLoadWheelHp = rpmLoadPct?.let {
+            estimateCrankHpFromRpmLoad(rpm, it, norm.engineDisplacementL, fuelProfile, sae) * driveEfficiency
+        }
+
+        // Determine active estimation source: supports MAF+RPM, OBD Accel, Blended, and RPM+Load!
+        val wheelHp: Double
+        val isBlended: Boolean
+        val sourceLabel: String
+        when {
+            mode == PowerEstimationMode.RPM_LOAD -> {
+                if (rpmLoadWheelHp == null) return null
+                wheelHp = rpmLoadWheelHp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "RPM+LOAD"
+            }
+            mode == PowerEstimationMode.ACCEL_WEIGHT -> {
+                if (accelWhp == null) return null
+                wheelHp = accelWhp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "OBD-ACCEL"
+            }
+            mafWheelHp == null -> {
+                // Graceful fallback to OBD acceleration or RPM+Load when MAF (PID 0110) is absent
+                when {
+                    accelWhp != null -> {
+                        wheelHp = accelWhp.coerceIn(0.0, 2000.0)
+                        isBlended = false
+                        sourceLabel = "OBD-ACCEL"
+                    }
+                    rpmLoadWheelHp != null -> {
+                        wheelHp = rpmLoadWheelHp.coerceIn(0.0, 2000.0)
+                        isBlended = false
+                        sourceLabel = "RPM+LOAD"
+                    }
+                    else -> return null
+                }
+            }
+            mode == PowerEstimationMode.BLENDED && accelWhp != null -> {
+                wheelHp = ((mafWheelHp * 0.65) + (accelWhp * 0.35)).coerceIn(0.0, 2000.0)
+                isBlended = true
+                sourceLabel = "BLENDED"
+            }
+            else -> {
+                wheelHp = mafWheelHp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "MAF+RPM"
+            }
+        }
 
         val crankHp = (wheelHp / driveEfficiency).coerceIn(0.0, 2500.0)
         val wheelKw = wheelHp * HP_TO_KW
@@ -213,7 +350,7 @@ object LivePowerEstimator {
         return LivePowerSample(
             timestampMs = snapshot.timestampMs,
             rpm = rpm,
-            mafGramsPerSec = maf,
+            mafGramsPerSec = maf ?: 0.0,
             speedKmh = snapshot.speedKmh,
             throttlePercent = snapshot.throttlePercent,
             engineLoadPercent = snapshot.engineLoadPercent,
@@ -231,7 +368,11 @@ object LivePowerEstimator {
             drivetrainLossPct = lossPct,
             saeFactor = sae,
             effectiveAfr = afr,
-            isBlendedWithAccel = useBlend,
+            isBlendedWithAccel = isBlended,
+            accelG = accelBreakdown?.accelG,
+            aeroLossHp = accelBreakdown?.aeroLossHp ?: 0.0,
+            rollingLossHp = accelBreakdown?.rollingLossHp ?: 0.0,
+            estimationSource = sourceLabel,
         )
     }
 
@@ -257,9 +398,40 @@ object LivePowerEstimator {
         val scaledAccel = sample.accelCrossCheckWhp?.let { prev ->
             if (sample.vehicleWeightKg > 0.0) prev * (weightKg / sample.vehicleWeightKg) else prev
         }
-        val useBlend = mode == PowerEstimationMode.BLENDED && scaledAccel != null
-        val wheelHp = (if (useBlend) mafWheelHp * 0.65 + scaledAccel!! * 0.35 else mafWheelHp)
-            .coerceIn(0.0, 2000.0)
+        val rpmLoadPct = sample.engineLoadPercent ?: sample.throttlePercent
+        val rpmLoadWheelHp = rpmLoadPct?.let {
+            estimateCrankHpFromRpmLoad(sample.rpm, it, norm.engineDisplacementL, fuelProfile, sample.saeFactor) * driveEfficiency
+        }
+        val wheelHp: Double
+        val isBlended: Boolean
+        val sourceLabel: String
+        when {
+            mode == PowerEstimationMode.RPM_LOAD && rpmLoadWheelHp != null -> {
+                wheelHp = rpmLoadWheelHp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "RPM+LOAD"
+            }
+            (mode == PowerEstimationMode.ACCEL_WEIGHT || sample.mafGramsPerSec <= 0.0) && scaledAccel != null -> {
+                wheelHp = scaledAccel.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "OBD-ACCEL"
+            }
+            mode == PowerEstimationMode.BLENDED && scaledAccel != null -> {
+                wheelHp = (mafWheelHp * 0.65 + scaledAccel * 0.35).coerceIn(0.0, 2000.0)
+                isBlended = true
+                sourceLabel = "BLENDED"
+            }
+            sample.mafGramsPerSec <= 0.0 && rpmLoadWheelHp != null -> {
+                wheelHp = rpmLoadWheelHp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "RPM+LOAD"
+            }
+            else -> {
+                wheelHp = mafWheelHp.coerceIn(0.0, 2000.0)
+                isBlended = false
+                sourceLabel = "MAF+RPM"
+            }
+        }
         val crankHp = (wheelHp / driveEfficiency).coerceIn(0.0, 2500.0)
         val safeRpm = sample.rpm.takeIf { it >= MIN_RPM_FOR_TORQUE }
         val wheelTorqueFtLb = if (safeRpm != null) (wheelHp * HP_TORQUE_CONST) / safeRpm else 0.0
@@ -281,7 +453,8 @@ object LivePowerEstimator {
             powerToWeightLbPerWhp = lbPerWhp,
             drivetrainLossPct = lossPct,
             effectiveAfr = afr,
-            isBlendedWithAccel = useBlend,
+            isBlendedWithAccel = isBlended,
+            estimationSource = sourceLabel,
         )
     }
 

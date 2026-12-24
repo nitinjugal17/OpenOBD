@@ -48,6 +48,36 @@ class AiDiagnosticRouter(
         return cloudEngine.identifyPart(image, vehicleLabel, dtcCodes, userNote)
     }
 
+    suspend fun analyzePartStandalone(
+        image: PartImageAttachment,
+        vehicleLabel: String,
+        dtcCodes: List<String>,
+        userNote: String,
+        onStatus: (String) -> Unit = {},
+    ): PartScanUiState {
+        val settings = settingsRepository.settings.value
+        val hasCloudKey = settings.cloudApiKey.isNotBlank()
+        if (settings.forceOfflineMode) {
+            return PartScanUiState.SetupRequired(
+                title = "Offline Mode Enabled",
+                message = "Multimodal broken-part photo identification requires Google Gemini cloud vision. Turn off Force Offline Mode in Settings to scan photos.",
+            )
+        }
+        if (!hasCloudKey) {
+            return PartScanUiState.SetupRequired(
+                title = "Gemini API Key Needed",
+                message = "Add your Google Gemini API key in Settings to analyze engine component photos, identify damage, and get suggested replacement part numbers.",
+            )
+        }
+        if (!isNetworkAvailable()) {
+            return PartScanUiState.SetupRequired(
+                title = "No Internet Connection",
+                message = "Reconnect to the internet to run Gemini multimodal vision analysis on your captured photo.",
+            )
+        }
+        return cloudEngine.analyzePartStandalone(image, vehicleLabel, dtcCodes, userNote, onStatus)
+    }
+
     suspend fun diagnose(
         request: AiDiagnosticRequest,
         onStatus: (String) -> Unit = {},
@@ -70,6 +100,95 @@ class AiDiagnosticRouter(
                 result
             }
         }
+    }
+
+    suspend fun explainDtcForLookup(
+        dtcContext: DtcAiLookupContext,
+        vehicleProfile: com.example.openobd.domain.manual.VehicleProfile,
+        unitSystem: com.example.openobd.domain.anomaly.UnitSystem,
+        onStatus: (String) -> Unit = {},
+    ): DtcAiAdvisorState {
+        val settings = settingsRepository.settings.value
+        val hasCloudKey = settings.cloudApiKey.isNotBlank()
+        val useCloud = !settings.forceOfflineMode && hasCloudKey && isNetworkAvailable()
+
+        if (useCloud) {
+            return cloudEngine.explainDtcForLookup(dtcContext, onStatus)
+        }
+
+        if (settings.localModelPath.isBlank()) {
+            val msg = if (hasCloudKey && !settings.forceOfflineMode && !isNetworkAvailable()) {
+                "You're offline right now and no local Gemma model is imported. Reconnect to use Cloud Gemini or import a local model in Settings."
+            } else {
+                "Add your Google Gemini API key (or import a local Gemma model) in Settings for plain-English repair suggestions and cost estimates."
+            }
+            return DtcAiAdvisorState.SetupRequired(
+                title = "Gemini AI Setup Required",
+                message = msg,
+            )
+        }
+
+        val req = AiDiagnosticRequest(
+            userMessage = DtcAiAdvisorParser.buildPrompt(dtcContext),
+            vehicleProfile = vehicleProfile,
+            unitSystem = unitSystem,
+            latestSnapshot = null,
+            trendSummary = null,
+            dtcs = emptyList(),
+            anomalies = emptyList(),
+            manualCitations = emptyList(),
+            checkOfficialSources = false,
+        )
+        return when (val local = localEngine.diagnose(req, onStatus)) {
+            is AiDiagnosticResult.Success -> {
+                val parsed = DtcAiAdvisorParser.parseAdviceResponse(local.text, dtcContext.code, ActiveAiBackend.LOCAL_MEDIAPIPE)
+                if (parsed != null) DtcAiAdvisorState.Success(parsed)
+                else DtcAiAdvisorState.Error("Local model returned an empty response.")
+            }
+            is AiDiagnosticResult.SetupRequired -> DtcAiAdvisorState.SetupRequired(local.title, local.message)
+            is AiDiagnosticResult.Error -> DtcAiAdvisorState.Error(local.message)
+        }
+    }
+
+    suspend fun verifyWithGoogleSearch(
+        query: String,
+        mode: GroundingVerificationMode,
+        vehicleLabel: String,
+        extraContext: String = "",
+        onStatus: (String) -> Unit = {},
+    ): OfficialVerificationState {
+        val settings = settingsRepository.settings.value
+        if (settings.forceOfflineMode) {
+            return OfficialVerificationState.SetupRequired(
+                title = "Offline Mode Enabled",
+                message = "Live Google Search grounding requires internet access. Turn off Force Offline Mode in Settings to verify against official manufacturer portals.",
+            )
+        }
+        if (settings.cloudProvider != CloudAiProvider.GEMINI) {
+            return OfficialVerificationState.SetupRequired(
+                title = "Google Gemini Required",
+                message = "Switch your cloud provider to Google Gemini in Settings to run live Google Search grounding against official OEM portals.",
+            )
+        }
+        if (settings.cloudApiKey.isBlank()) {
+            return OfficialVerificationState.SetupRequired(
+                title = "Gemini API Key Needed",
+                message = "Add your Google Gemini API key in Settings to verify DTCs and technical specs against official OEM portals with clickable citations.",
+            )
+        }
+        if (!isNetworkAvailable()) {
+            return OfficialVerificationState.SetupRequired(
+                title = "No Internet Connection",
+                message = "Reconnect to the internet to run live Google Search verification against official manufacturer portals.",
+            )
+        }
+        return cloudEngine.verifyWithGoogleSearch(
+            query = query,
+            mode = mode,
+            vehicleLabel = vehicleLabel,
+            extraContext = extraContext,
+            onStatus = onStatus,
+        )
     }
 
     fun isNetworkAvailable(): Boolean {

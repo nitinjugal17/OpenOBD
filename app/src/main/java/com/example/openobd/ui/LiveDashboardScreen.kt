@@ -1,11 +1,13 @@
 package com.example.openobd.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,15 +26,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.TireRepair
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -40,6 +49,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.example.openobd.domain.alerts.TriggeredTelemetryAlert
 import com.example.openobd.domain.anomaly.AnomalyAlert
 import com.example.openobd.ui.alerts.TelemetryAlertHudBanner
+import com.example.openobd.ui.cockpit.CockpitLayoutResolver
 import com.example.openobd.domain.anomaly.RollingTrendPoint
 import com.example.openobd.domain.anomaly.UnitFormatter
 import com.example.openobd.domain.anomaly.UnitSystem
@@ -79,6 +91,7 @@ import com.example.openobd.domain.dashboard.GaugeTileStyle
 import com.example.openobd.domain.dashboard.TelemetryMetric
 import com.example.openobd.domain.fuel.FuelEconomySnapshot
 import com.example.openobd.domain.obd.AllUnitsSensorReport
+import com.example.openobd.domain.obd.DtcDatabase
 import com.example.openobd.domain.obd.DpfHealthLevel
 import com.example.openobd.domain.obd.DpfSnapshot
 import com.example.openobd.domain.obd.DtcCleanupOutcome
@@ -142,6 +155,15 @@ fun LiveDashboardScreen(
     onResetTripEconomy: () -> Unit,
     onOpenDragSuite: () -> Unit,
     onOpenDyno: () -> Unit = {},
+    onOpenGForceScreen: () -> Unit = {},
+    gForcePeakBadge: String? = null,
+    onOpenEgtScreen: () -> Unit = {},
+    egtPeakBadge: String? = null,
+    onOpenTrackExportSheet: () -> Unit = {},
+    onOpenAcousticScreen: () -> Unit = {},
+    acousticBadge: String? = null,
+    onOpenCockpit: () -> Unit = {},
+    onOpenWiringScreen: () -> Unit = {},
     livePowerSamples: List<LivePowerSample> = emptyList(),
     livePowerPeak: LivePowerPeakSummary = LivePowerPeakSummary(),
     dynoConfig: DynoVehicleConfig = DynoVehicleConfig.DEFAULT,
@@ -154,8 +176,12 @@ fun LiveDashboardScreen(
     onOpenFullScan: () -> Unit = {},
     allSensorsReport: AllUnitsSensorReport? = null,
     onOpenAllSensors: () -> Unit = {},
+    onOpenDtcDatabase: (String) -> Unit = {},
     dpfSnapshot: DpfSnapshot? = null,
     onOpenDpfScreen: () -> Unit = {},
+    onOpenBatteryTester: () -> Unit = {},
+    onOpenTpmsScreen: () -> Unit = {},
+    batteryBadgeText: String? = null,
     onOpenProSuite: () -> Unit = {},
     activeCustomAlerts: List<TriggeredTelemetryAlert> = emptyList(),
     alertMasterMute: Boolean = false,
@@ -191,6 +217,7 @@ fun LiveDashboardScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showCustomizerSheet by remember { mutableStateOf(false) }
     var isEditingLayout by remember { mutableStateOf(false) }
+    var forceFullFeed by remember { mutableStateOf(false) }
     var selectedDtcFilter by remember { mutableStateOf<DtcMode?>(null) }
 
     val isConnected = connection.state == ConnectionState.CONNECTED
@@ -228,10 +255,91 @@ fun LiveDashboardScreen(
     val skinPalette = remember(dashboardLayout.skinTheme) { dashboardLayout.skinTheme.toPalette() }
 
     CompositionLocalProvider(LocalGaugeSkin provides skinPalette) {
-    LazyColumn(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(skinPalette.screenBg),
+    ) {
+        val availableWidthDp = maxWidth.value
+        val availableHeightDp = maxHeight.value
+        val tabletMode = TabletDashboardLayoutResolver.resolveMode(availableWidthDp, availableHeightDp)
+        val pidGridColumns = CockpitLayoutResolver.dashboardGridColumns(availableWidthDp)
+        val isWideTablet = tabletMode != TabletDashboardMode.PHONE_FEED
+
+        val pinnedFormatted = remember(
+            dashboardLayout,
+            snapshot,
+            unitSystem,
+            sessionPeaks,
+            usesAtrvFallback,
+            fuelEconomy,
+        ) {
+            dashboardLayout.pinnedMetrics.distinct().map { metric ->
+                metric.formatMetric(
+                    snapshot = snapshot,
+                    unitSystem = unitSystem,
+                    peakRaw = sessionPeaks[metric],
+                    usesAtrvFallback = usesAtrvFallback,
+                    maxRpmOverride = dashboardLayout.maxRpm,
+                    redlineRpmOverride = dashboardLayout.redlineRpm,
+                    fuelEconomy = fuelEconomy,
+                )
+            }
+        }
+
+        if (isWideTablet && !forceFullFeed) {
+            TabletOneScreenDashboard(
+                mode = tabletMode,
+                availableWidthDp = availableWidthDp,
+                connection = connection,
+                snapshot = snapshot,
+                unitSystem = unitSystem,
+                dashboardLayout = dashboardLayout,
+                heroFormatted = heroFormatted,
+                leftFormatted = leftFormatted,
+                rightFormatted = rightFormatted,
+                pinnedFormatted = pinnedFormatted,
+                rollingTrends = rollingTrends,
+                livePowerSamples = livePowerSamples,
+                livePowerPeak = livePowerPeak,
+                fuelEconomy = fuelEconomy,
+                anomalies = anomalies,
+                activeCustomAlerts = activeCustomAlerts,
+                dtcCount = dtcs.size,
+                gForcePeakBadge = gForcePeakBadge,
+                egtPeakBadge = egtPeakBadge,
+                acousticBadge = acousticBadge,
+                palette = skinPalette,
+                onToggleUnits = {
+                    val next = if (unitSystem == UnitSystem.METRIC) UnitSystem.IMPERIAL else UnitSystem.METRIC
+                    onSetUnitSystem(next)
+                },
+                onSwitchToFullFeed = { forceFullFeed = true },
+                onOpenCustomizer = { showCustomizerSheet = true },
+                onOpenCockpit = onOpenCockpit,
+                onOpenAlertsScreen = onOpenAlertsScreen,
+                onOpenPartCamera = onOpenPartCamera,
+                onOpenExport = { showExportDialog = true },
+                onClearRollingTrends = onClearRollingTrends,
+                onResetTripEconomy = onResetTripEconomy,
+                onPromoteHero = onSetHeroMetric,
+                onOpenDyno = onOpenDyno,
+                onOpenDragSuite = onOpenDragSuite,
+                onOpenGForce = onOpenGForceScreen,
+                onOpenEgt = onOpenEgtScreen,
+                onOpenTpms = onOpenTpmsScreen,
+                onOpenAcoustics = onOpenAcousticScreen,
+                onOpenBattery = onOpenBatteryTester,
+                onOpenFullScan = onOpenFullScan,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            if (isWideTablet && forceFullFeed) {
+                BackHandler { forceFullFeed = false }
+            }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -259,6 +367,24 @@ fun LiveDashboardScreen(
                         label = if (isSimulator) "SIM" else if (isConnected) "LIVE" else "IDLE",
                         color = if (isConnected) TelemetryEmerald else GunmetalMuted,
                     )
+                    if (isWideTablet) {
+                        TextButton(
+                            onClick = { forceFullFeed = false },
+                            modifier = Modifier.testTag("tablet_return_one_screen_button"),
+                        ) {
+                            Text("ONE-SCREEN", color = OfficialCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+                        IconButton(
+                            onClick = onOpenCockpit,
+                            modifier = Modifier.testTag("dashboard_cockpit_header_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Dashboard,
+                                contentDescription = "Open fullscreen drive cockpit",
+                                tint = OfficialCyan,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenAlertsScreen,
                         modifier = Modifier.testTag("dashboard_alerts_header_button"),
@@ -644,6 +770,53 @@ fun LiveDashboardScreen(
             }
         }
 
+        // Quick Launch: Adaptive One-Window Drive Cockpit
+        item {
+            Surface(
+                onClick = onOpenCockpit,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.5.dp, OfficialCyan.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_cockpit_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Dashboard,
+                            contentDescription = "Open one-window drive cockpit",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ONE-WINDOW DRIVE COCKPIT",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "All live telemetry in one screen · Portrait, Landscape & HUD",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "AUTO FIT", color = OfficialCyan, dot = true)
+                }
+            }
+        }
+
         // Quick Launch: Virtual Dynamometer (WHP & Torque)
         item {
             Surface(
@@ -687,6 +860,261 @@ fun LiveDashboardScreen(
                         }
                     }
                     StatusPill(label = "DYNO", color = CrimsonRedline, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: G-Force Accelerometer Gauge
+        item {
+            Surface(
+                onClick = onOpenGForceScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_gforce_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TrackChanges,
+                            contentDescription = "Open G-force accelerometer gauge",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "G-FORCE ACCELEROMETER",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Lateral & braking G-G friction circle · Live trace",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = gForcePeakBadge ?: "G-G",
+                        color = OfficialCyan,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
+        // Quick Launch: Wiring Check, Bus Map & Open-Source Diagram Collage
+        item {
+            Surface(
+                onClick = onOpenWiringScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_wiring_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Cable,
+                            contentDescription = "Open wiring check and diagram mapper",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "WIRING CHECK & DIAGRAMS",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "16-pin DLC · Guided 5V Ref Test · Bus Map · Diagrams",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = "DLC",
+                        color = OfficialCyan,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
+        // Quick Launch: EGT Telemetry Monitor & Turbine Efficiency Calculator
+        item {
+            Surface(
+                onClick = onOpenEgtScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_egt_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Whatshot,
+                            contentDescription = "Open EGT and turbine efficiency monitor",
+                            tint = AmberWarning,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "EGT & TURBINE MONITOR",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Exhaust temp · Airflow/AFR · Turbo efficiency calc",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = egtPeakBadge ?: "EGT",
+                        color = AmberWarning,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
+        // Quick Launch: Track Telemetry CSV / JSON Export Hub
+        item {
+            Surface(
+                onClick = onOpenTrackExportSheet,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_track_export_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FileDownload,
+                            contentDescription = "Open track data export hub",
+                            tint = TelemetryEmerald,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "TRACK DATA EXPORT (CSV / JSON)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Dyno, runs, G-force & EGT logs for desktop analysis",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = "EXPORT",
+                        color = TelemetryEmerald,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
+        // Quick Launch: Multi-Mic Vehicle Acoustic & Noise Diagnostic Analyzer
+        item {
+            Surface(
+                onClick = onOpenAcousticScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_acoustics_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = "Open vehicle noise analyzer",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "NOISE & ACOUSTIC MAP",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Multi-mic BT/USB FFT mapping & fault diagnostics",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = acousticBadge ?: "ANALYZE",
+                        color = OfficialCyan,
+                        dot = acousticBadge != null,
+                    )
                 }
             }
         }
@@ -802,6 +1230,64 @@ fun LiveDashboardScreen(
             }
         }
 
+        // Quick Launch: Offline DTC Code Database & Lookup Tool
+        item {
+            val stats = remember { DtcDatabase.stats }
+            val topCode = dtcs.firstOrNull()?.code
+            val accent = if (dtcs.isNotEmpty()) CrimsonRedline else OfficialCyan
+            Surface(
+                onClick = { onOpenDtcDatabase(topCode.orEmpty()) },
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_dtc_database_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "DTC CODE DATABASE",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = if (topCode != null) {
+                                    "Look up active $topCode · ${stats.totalEntries} offline codes"
+                                } else {
+                                    "${stats.totalEntries} SAE & OEM P1xxx codes · Offline search"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = if (topCode != null) topCode else "LOOKUP",
+                        color = accent,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
         // Quick Launch & Live Strip: Diesel DPF & Soot Monitor
         item {
             val dpfSupported = dpfSnapshot?.supported == true
@@ -879,6 +1365,120 @@ fun LiveDashboardScreen(
                                 .clip(RoundedCornerShape(3.dp)),
                         )
                     }
+                }
+            }
+        }
+
+        // Quick Launch: Battery & Alternator Tester (KONNWEI BK/KW, BM2/BM6, Open-HW ESP32/INA226)
+        item {
+            val battV = snapshot?.voltageV
+            val battAccent = when {
+                battV == null -> OfficialCyan
+                battV < 11.8 -> CrimsonRedline
+                battV < 12.2 -> AmberWarning
+                battV > 14.9 -> CrimsonRedline
+                else -> TelemetryEmerald
+            }
+            Surface(
+                onClick = onOpenBatteryTester,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, battAccent.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_battery_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = "Open battery and alternator tester",
+                            tint = battAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "BATTERY & ALTERNATOR TESTER",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = if (battV != null) {
+                                    "${"%.2f".format(battV)} V OBD · KONNWEI / Open-HW BLE"
+                                } else {
+                                    "KONNWEI BK/KW, BM2/BM6 & ESP32/INA226 BLE"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = batteryBadgeText ?: "TEST",
+                        color = battAccent,
+                        dot = false,
+                    )
+                }
+            }
+        }
+
+        // Quick Launch: TPMS & Load-Based Tire Pressure Calculator
+        item {
+            Surface(
+                onClick = onOpenTpmsScreen,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_tpms_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TireRepair,
+                            contentDescription = "Open TPMS and tire pressure calculator",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "TPMS & TIRE PRESSURE CALC",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "BLE/OBD sensors · Weight, fuel & passenger PSI math",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = "CHECK",
+                        color = OfficialCyan,
+                        dot = false,
+                    )
                 }
             }
         }
@@ -1161,19 +1761,19 @@ fun LiveDashboardScreen(
             )
         }
 
-        // Customizable 2-Column Telemetry Grid
-        val rows = dashboardLayout.pinnedMetrics.chunked(2)
+        // Customizable Adaptive Multi-Column Telemetry Grid (2 phone / 3 tablet portrait / 4 tablet landscape)
+        val rows = dashboardLayout.pinnedMetrics.chunked(pidGridColumns)
         items(
             items = rows.indices.toList(),
-            key = { rowIndex -> "pid_row_${rows[rowIndex].joinToString("_") { it.name }}" },
+            key = { rowIndex -> "pid_row_${pidGridColumns}_${rows[rowIndex].joinToString("_") { it.name }}" },
         ) { rowIndex ->
-            val pair = rows[rowIndex]
+            val rowMetrics = rows[rowIndex]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                pair.forEachIndexed { colIndex, metric ->
-                    val globalIndex = rowIndex * 2 + colIndex
+                rowMetrics.forEachIndexed { colIndex, metric ->
+                    val globalIndex = rowIndex * pidGridColumns + colIndex
                     val formatted = metric.formatMetric(
                         snapshot = snapshot,
                         unitSystem = unitSystem,
@@ -1223,7 +1823,8 @@ fun LiveDashboardScreen(
                         )
                     }
                 }
-                if (pair.size == 1) {
+                val emptySlots = pidGridColumns - rowMetrics.size
+                repeat(emptySlots) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
@@ -1461,6 +2062,8 @@ fun LiveDashboardScreen(
             }
         }
     }
+    } // else (full feed)
+    } // BoxWithConstraints
     } // CompositionLocalProvider(LocalGaugeSkin)
 
     if (showCustomizerSheet) {

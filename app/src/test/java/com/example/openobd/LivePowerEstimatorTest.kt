@@ -138,4 +138,36 @@ class LivePowerEstimatorTest {
         assertEquals(4500.0, peaks.peakWheelHpRpm!!, 1.0)
         assertTrue(peaks.peakMafGramsPerSec >= 95.0)
     }
+
+    @Test
+    fun accelWeightMode_computesLiveWhpWithoutMaf() {
+        val snapNoMaf = VehicleHealthSnapshot(
+            timestampMs = 2_000L,
+            rpm = 4200.0,
+            mafGramsPerSec = null,
+            speedKmh = 68.0,
+        )
+        val sample = LivePowerEstimator.computeSample(
+            snapshot = snapNoMaf,
+            config = defaultConfig,
+            mode = PowerEstimationMode.ACCEL_WEIGHT,
+            prevSpeedKmh = 52.0,
+            prevTimestampMs = 1_000L,
+        )
+        assertNotNull(sample)
+        sample!!
+        assertEquals("OBD-ACCEL", sample.estimationSource)
+        assertTrue(sample.wheelHp > 80.0 && sample.wheelHp < 300.0)
+        assertNotNull(sample.accelG)
+        assertTrue(sample.accelG!! > 0.35 && sample.accelG!! < 0.60)
+        assertTrue(sample.aeroLossHp > 0.5)
+        assertTrue(sample.rollingLossHp > 0.5)
+        assertTrue(sample.wheelTorqueNm > 100.0)
+
+        // Switching weight in recalculateSample preserves OBD-ACCEL and scales WHP linearly
+        val heavier = defaultConfig.copy(curbWeightKg = 2900.0, occupantCargoKg = 100.0) // 2x weight
+        val rescaled = LivePowerEstimator.recalculateSample(sample, heavier, PowerFuelProfile.GASOLINE, PowerEstimationMode.ACCEL_WEIGHT)
+        assertEquals("OBD-ACCEL", rescaled.estimationSource)
+        assertEquals(sample.wheelHp * 2.0, rescaled.wheelHp, 0.5)
+    }
 }

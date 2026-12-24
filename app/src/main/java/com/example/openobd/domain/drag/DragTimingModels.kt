@@ -56,6 +56,8 @@ data class DragSplitTimes(
     val eighthMileTrapKmh: Double? = null,
     val quarterMileSec: Double? = null,
     val quarterMileTrapKmh: Double? = null,
+    val hundredTo200KmhSec: Double? = null,
+    val sixtyTo130MphSec: Double? = null,
 )
 
 data class DragRunSnapshot(
@@ -124,12 +126,33 @@ data class SavedDragRun(
             appendLine("60 ft     : ${fmtSec(sixtyFtSec)}")
             appendLine("1/8 mile  : ${fmtSec(eighthMileSec)} @ $trapEighth")
             appendLine("1/4 mile  : ${fmtSec(quarterMileSec)} @ $trapQuarter")
+            computeRollingSplitSec(100.0, 200.0)?.let { appendLine("100-200kph: ${fmtSec(it)}") }
+            computeRollingSplitSec(96.56064, 209.21472)?.let { appendLine("60-130 mph: ${fmtSec(it)}") }
             appendLine("---------------------------------------")
             appendLine("Peak Speed: $peakStr")
             appendLine("Peak Accel: ${String.format(Locale.US, "%.2f G", peakAccelG)}")
             maxRpm?.let { appendLine("Max RPM   : ${it.toInt()} rpm") }
             appendLine("Samples   : $sampleCount")
         }.trimEnd()
+    }
+
+    fun computeRollingSplitSec(fromKmh: Double, toKmh: Double): Double? {
+        if (samples.size < 2 || toKmh <= fromKmh) return null
+        var tStart: Double? = null
+        for (i in 1 until samples.size) {
+            val s0 = samples[i - 1]
+            val s1 = samples[i]
+            if (tStart == null && s0.speedKmh < fromKmh && s1.speedKmh >= fromKmh && s1.speedKmh > s0.speedKmh) {
+                val frac = ((fromKmh - s0.speedKmh) / (s1.speedKmh - s0.speedKmh)).coerceIn(0.0, 1.0)
+                tStart = s0.timeSec + (s1.timeSec - s0.timeSec) * frac
+            }
+            if (tStart != null && s0.speedKmh < toKmh && s1.speedKmh >= toKmh && s1.speedKmh > s0.speedKmh) {
+                val frac = ((toKmh - s0.speedKmh) / (s1.speedKmh - s0.speedKmh)).coerceIn(0.0, 1.0)
+                val tEnd = s0.timeSec + (s1.timeSec - s0.timeSec) * frac
+                return (tEnd - tStart).takeIf { it > 0.05 }
+            }
+        }
+        return null
     }
 
     fun buildCsv(): String {

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Flag
@@ -108,6 +109,7 @@ fun DragTimingScreen(
     onRunSafetySimulation: () -> Unit,
     onShareTimeSlip: (SavedDragRun) -> Unit,
     onExportCsv: (SavedDragRun) -> Unit,
+    onExportJson: (SavedDragRun) -> Unit = {},
     onDeleteRun: (Long) -> Unit,
     onOpenDyno: () -> Unit = {},
     onClose: () -> Unit,
@@ -317,6 +319,8 @@ fun DragTimingScreen(
                         Text(
                             text = when {
                                 !gpsStatus.hasPermission -> "Enable GPS"
+                                gpsStatus.latestFix != null && gpsStatus.sampleRateHz >= 0.5 ->
+                                    "±${gpsStatus.latestFix.accuracyM.toInt()}m · ${String.format(Locale.US, "%.1fHz", gpsStatus.sampleRateHz)}"
                                 gpsStatus.latestFix != null -> "±${gpsStatus.latestFix.accuracyM.toInt()}m"
                                 gpsStatus.isTracking -> "Locking…"
                                 else -> "GPS Off"
@@ -502,6 +506,8 @@ fun DragTimingScreen(
                     peakG = it.peakAccelG,
                     slope = it.slopePercent,
                     peakSpeed = it.peakSpeedKmh,
+                    roll100200 = it.computeRollingSplitSec(100.0, 200.0),
+                    roll60130 = it.computeRollingSplitSec(96.56064, 209.21472),
                 )
             } ?: SplitDisplayData(
                 title = "Live Run Splits",
@@ -516,6 +522,8 @@ fun DragTimingScreen(
                 peakG = dragState.peakAccelG,
                 slope = dragState.slopePercent,
                 peakSpeed = dragState.peakSpeedKmh,
+                roll100200 = dragState.splits.hundredTo200KmhSec,
+                roll60130 = dragState.splits.sixtyTo130MphSec,
             )
 
             Surface(
@@ -563,6 +571,10 @@ fun DragTimingScreen(
                         SplitCell("0–60 km/h", SavedDragRun.fmtSec(activeSplits.z60), modifier = Modifier.weight(1f))
                         SplitCell("0–60 mph", SavedDragRun.fmtSec(activeSplits.z60m), modifier = Modifier.weight(1f))
                         SplitCell("60 ft", SavedDragRun.fmtSec(activeSplits.sixtyFt), modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SplitCell("100–200 km/h", SavedDragRun.fmtSec(activeSplits.roll100200), modifier = Modifier.weight(1f))
+                        SplitCell("60–130 mph", SavedDragRun.fmtSec(activeSplits.roll60130), modifier = Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SplitCell("1/8 Mile", SavedDragRun.fmtSec(activeSplits.eighth), sub = activeSplits.eighthTrap?.let { "@ ${String.format(Locale.US, "%.1f", it * speedFactor)}" }, modifier = Modifier.weight(1f))
@@ -668,6 +680,12 @@ fun DragTimingScreen(
                                     Icon(Icons.Filled.FileDownload, contentDescription = "Export CSV telemetry", tint = OfficialCyan, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(
+                                    onClick = { onExportJson(run) },
+                                    modifier = Modifier.testTag("export_json_${run.id}"),
+                                ) {
+                                    Icon(Icons.Filled.Code, contentDescription = "Export JSON telemetry", tint = TelemetryEmerald, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
                                     onClick = {
                                         if (selected) inspectedRunId = null
                                         onDeleteRun(run.id)
@@ -698,6 +716,8 @@ private data class SplitDisplayData(
     val peakG: Double,
     val slope: Double?,
     val peakSpeed: Double,
+    val roll100200: Double? = null,
+    val roll60130: Double? = null,
 )
 
 @Composable

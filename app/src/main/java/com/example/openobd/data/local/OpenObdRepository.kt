@@ -5,6 +5,12 @@ import com.example.openobd.domain.ai.RepairChecklistStep
 import com.example.openobd.domain.anomaly.AnomalyAlert
 import com.example.openobd.domain.anomaly.TelemetryTrendSummary
 import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.domain.battery.BatteryChemistry
+import com.example.openobd.domain.battery.BatteryOverallVerdict
+import com.example.openobd.domain.battery.BatteryProtocolKind
+import com.example.openobd.domain.battery.BatteryRatingStandard
+import com.example.openobd.domain.battery.BatteryTestType
+import com.example.openobd.domain.battery.SavedBatteryTest
 import com.example.openobd.domain.drag.DragRunSnapshot
 import com.example.openobd.domain.drag.SavedDragRun
 import com.example.openobd.domain.drag.SpeedSourceMode
@@ -66,6 +72,44 @@ class OpenObdRepository(private val dao: OpenObdDao) {
                 slopePercent = r.slopePercent,
                 sampleCount = r.sampleCount,
                 samples = decodeList(r.telemetryJson),
+            )
+        }
+    }
+
+    val batteryTests: Flow<List<SavedBatteryTest>> = dao.observeBatteryTests().map { rows ->
+        rows.map { r ->
+            SavedBatteryTest(
+                id = r.id,
+                timestampMs = r.timestampMs,
+                vehicleLabel = r.vehicleLabel,
+                hardwareName = r.hardwareName,
+                protocolKind = runCatching { BatteryProtocolKind.valueOf(r.protocolKind) }
+                    .getOrDefault(BatteryProtocolKind.OPEN_HW_JSON_CSV),
+                testType = runCatching { BatteryTestType.valueOf(r.testType) }
+                    .getOrDefault(BatteryTestType.FULL_SUITE),
+                chemistry = runCatching { BatteryChemistry.valueOf(r.chemistry) }
+                    .getOrDefault(BatteryChemistry.AGM_FLAT),
+                standard = runCatching { BatteryRatingStandard.valueOf(r.standard) }
+                    .getOrDefault(BatteryRatingStandard.CCA),
+                ratedCca = r.ratedCca,
+                ambientTempC = r.ambientTempC,
+                restingVoltageV = r.restingVoltageV,
+                socPct = r.socPct,
+                sohPct = r.sohPct,
+                measuredCca = r.measuredCca,
+                internalResistanceMohm = r.internalResistanceMohm,
+                crankingMinV = r.crankingMinV,
+                crankingDurationMs = r.crankingDurationMs,
+                crankingVerdict = r.crankingVerdict,
+                chargingIdleV = r.chargingIdleV,
+                chargingLoadedV = r.chargingLoadedV,
+                rippleMv = r.rippleMv,
+                chargingVerdict = r.chargingVerdict,
+                overallVerdict = runCatching { BatteryOverallVerdict.valueOf(r.overallVerdict) }
+                    .getOrDefault(BatteryOverallVerdict.PENDING),
+                notes = r.notes,
+                isSimulated = r.isSimulated,
+                waveform = decodeList(r.waveformJson),
             )
         }
     }
@@ -281,6 +325,41 @@ class OpenObdRepository(private val dao: OpenObdDao) {
 
     suspend fun deleteDragRun(runId: Long) = dao.deleteDragRun(runId)
     suspend fun clearDragRuns() = dao.clearDragRuns()
+
+    suspend fun saveBatteryTest(test: SavedBatteryTest): Long {
+        return dao.insertBatteryTest(
+            BatteryTestEntity(
+                timestampMs = test.timestampMs,
+                vehicleLabel = test.vehicleLabel,
+                hardwareName = test.hardwareName,
+                protocolKind = test.protocolKind.name,
+                testType = test.testType.name,
+                chemistry = test.chemistry.name,
+                standard = test.standard.name,
+                ratedCca = test.ratedCca,
+                ambientTempC = test.ambientTempC,
+                restingVoltageV = test.restingVoltageV,
+                socPct = test.socPct,
+                sohPct = test.sohPct,
+                measuredCca = test.measuredCca,
+                internalResistanceMohm = test.internalResistanceMohm,
+                crankingMinV = test.crankingMinV,
+                crankingDurationMs = test.crankingDurationMs,
+                crankingVerdict = test.crankingVerdict,
+                chargingIdleV = test.chargingIdleV,
+                chargingLoadedV = test.chargingLoadedV,
+                rippleMv = test.rippleMv,
+                chargingVerdict = test.chargingVerdict,
+                overallVerdict = test.overallVerdict.name,
+                notes = test.notes,
+                isSimulated = test.isSimulated,
+                waveformJson = json.encodeToString(test.waveform),
+            )
+        )
+    }
+
+    suspend fun deleteBatteryTest(testId: Long) = dao.deleteBatteryTest(testId)
+    suspend fun clearBatteryTests() = dao.clearBatteryTests()
 
     fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
 

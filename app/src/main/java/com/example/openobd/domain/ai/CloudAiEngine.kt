@@ -118,6 +118,289 @@ class CloudAiEngine(
         }.getOrNull()
     }
 
+    /**
+     * Standalone multimodal part identification used directly inside PartCameraScreen.
+     * Returns structured damage analysis plus suggested OEM/aftermarket replacement part numbers.
+     */
+    suspend fun analyzePartStandalone(
+        image: PartImageAttachment,
+        vehicleLabel: String,
+        dtcCodes: List<String>,
+        userNote: String,
+        onStatus: (String) -> Unit = {},
+    ): PartScanUiState = withContext(Dispatchers.IO) {
+        val cfg = configProvider()
+        val key = cfg.apiKey.trim()
+        if (key.isEmpty()) {
+            return@withContext PartScanUiState.SetupRequired(
+                title = "Gemini API Key Required",
+                message = "Add your ${cfg.provider.displayName} API key in Settings to identify damaged engine components and suggest replacement part numbers from photos.",
+            )
+        }
+
+        val prompt = buildString {
+            appendLine("Vehicle: $vehicleLabel")
+            if (dtcCodes.isNotEmpty()) appendLine("Active DTCs: ${dtcCodes.joinToString(", ")}")
+            if (userNote.isNotBlank()) appendLine("User note / symptom: $userNote")
+            appendLine("Identify the damaged automotive component in this photo, list observed damage, estimate part replacement cost, and suggest compatible OEM and aftermarket replacement part numbers.")
+        }
+
+        onStatus("Scanning component & damage with ${cfg.provider.displayName}…")
+        try {
+            val raw = when (cfg.provider) {
+                CloudAiProvider.GEMINI -> callGeminiPartId(cfg, key, prompt, image, throwOnError = true)
+                CloudAiProvider.OPENAI_COMPATIBLE -> callOpenAiPartId(cfg, key, prompt, image, throwOnError = true)
+            }
+            val parsed = raw?.let(PartAnalysisParser::parsePass1Json)
+            if (parsed != null) {
+                PartScanUiState.Success(
+                    result = parsed,
+                    backend = backend,
+                    photoUriString = image.localPath,
+                    userNote = userNote,
+                )
+            } else {
+                PartScanUiState.Error("Gemini could not identify a clear component in this photo. Try closer lighting or add a short note.")
+            }
+        } catch (t: Throwable) {
+            PartScanUiState.Error("Photo analysis failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Fast structured lookup helper for the offline DTC Database tool:
+     * asks Gemini (JSON mode) or an OpenAI-Compatible endpoint for plain-English
+     * repair suggestions and estimated USD DIY vs shop repair cost ranges.
+     */
+    suspend fun explainDtcForLookup(
+        context: DtcAiLookupContext,
+        onStatus: (String) -> Unit = {},
+    ): DtcAiAdvisorState = withContext(Dispatchers.IO) {
+        val cfg = configProvider()
+        val key = cfg.apiKey.trim()
+        if (key.isEmpty()) {
+            return@withContext DtcAiAdvisorState.SetupRequired(
+                title = "Gemini API Key Needed",
+                message = "Add your ${cfg.provider.displayName} API key in Settings to unlock plain-English repair guides and cost estimates inside the DTC lookup tool.",
+            )
+        }
+
+        onStatus("Asking ${cfg.provider.displayName} for ${context.code} fixes & costs…")
+        try {
+            val prompt = DtcAiAdvisorParser.buildPrompt(context)
+            val raw = when (cfg.provider) {
+                CloudAiProvider.GEMINI -> callGeminiDtcJson(cfg, key, prompt)
+                CloudAiProvider.OPENAI_COMPATIBLE -> callOpenAiDtcJson(cfg, key, prompt)
+            }
+            val parsed = raw?.let { DtcAiAdvisorParser.parseAdviceResponse(it, context.code, backend) }
+            if (parsed != null) {
+                DtcAiAdvisorState.Success(parsed)
+            } else {
+                DtcAiAdvisorState.Error("Could not parse AI repair advice for ${context.code}. Try again.")
+            }
+        } catch (t: Throwable) {
+            DtcAiAdvisorState.Error("AI lookup failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Runs live Gemini Google Search grounding against official manufacturer portals,
+     * NHTSA/EPA databases, and SAE/ISO standards to verify a DTC code or technical spec.
+     * Note: Gemini REST forbids `responseMimeType = application/json` alongside `google_search`.
+     */
+    suspend fun verifyWithGoogleSearch(
+        query: String,
+        mode: GroundingVerificationMode,
+        vehicleLabel: String,
+        extraContext: String = "",
+        onStatus: (String) -> Unit = {},
+    ): OfficialVerificationState = withContext(Dispatchers.IO) {
+        val cfg = configProvider()
+        val key = cfg.apiKey.trim()
+        if (cfg.provider != CloudAiProvider.GEMINI) {
+            return@withContext OfficialVerificationState.SetupRequired(
+                title = "Google Gemini Provider Required",
+                message = "Live Google Search grounding against official manufacturer portals is only available with Google Gemini. Switch your cloud provider to Google Gemini in Settings.",
+            )
+        }
+        if (key.isEmpty()) {
+            return@withContext OfficialVerificationState.SetupRequired(
+                title = "Gemini API Key Needed",
+                message = "Add your Google Gemini API key in Settings to verify DTCs and technical specs against official OEM portals with clickable citations.",
+            )
+        }
+
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            return@withContext OfficialVerificationState.Error("Enter a DTC code or technical specification to verify.")
+        }
+
+        onStatus("Searching official portals via Gemini Grounding…")
+        try {
+            val base = cfg.baseUrl.trimEnd('/').ifEmpty { CloudAiProvider.GEMINI.defaultBaseUrl }
+            val model = cfg.modelName.trim().ifEmpty { CloudAiProvider.GEMINI.defaultModel }
+            val url = "$base/models/$model:generateContent"
+
+            val payload = buildJsonObject {
+                put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", GeminiGroundingParser.buildVerificationSystemInstruction(mode)) })
+                    })
+                })
+                put("contents", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("parts", buildJsonArray {
+                            add(buildJsonObject {
+                                put("text", GeminiGroundingParser.buildVerificationPrompt(cleanQuery, mode, vehicleLabel, extraContext))
+                            })
+                        })
+                    })
+                })
+                put("tools", buildJsonArray {
+                    add(buildJsonObject {
+                        put("google_search", buildJsonObject {})
+                    })
+                })
+                put("generationConfig", buildJsonObject {
+                    put("temperature", 0.15)
+                    put("maxOutputTokens", 1200)
+                })
+            }
+
+            val httpReq = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", key)
+                .post(payload.toString().toRequestBody(mediaTypeJson))
+                .build()
+
+            httpClient.newCall(httpReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext OfficialVerificationState.Error(
+                        "Gemini Grounding error (${resp.code}): ${extractErrorMessage(body)}"
+                    )
+                }
+                val root = json.parseToJsonElement(body).jsonObject
+                val firstCandidate = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                val responseText = firstCandidate
+                    ?.get("content")?.jsonObject
+                    ?.get("parts")?.jsonArray
+                    ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                    ?.joinToString("\n")
+                    ?.trim()
+                    .orEmpty()
+
+                if (responseText.isEmpty()) {
+                    return@withContext OfficialVerificationState.Error("Gemini returned an empty verification response.")
+                }
+
+                val citations = GeminiGroundingParser.parseCitations(firstCandidate)
+                val queries = GeminiGroundingParser.parseWebSearchQueries(firstCandidate)
+                val report = GeminiGroundingParser.parseReport(
+                    responseText = responseText,
+                    query = cleanQuery,
+                    mode = mode,
+                    citations = citations,
+                    searchQueriesUsed = queries,
+                )
+                OfficialVerificationState.Success(report)
+            }
+        } catch (t: Throwable) {
+            OfficialVerificationState.Error("Verification failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun callGeminiDtcJson(cfg: CloudAiConfig, apiKey: String, prompt: String): String? {
+        val base = cfg.baseUrl.trimEnd('/').ifEmpty { CloudAiProvider.GEMINI.defaultBaseUrl }
+        val model = cfg.modelName.trim().ifEmpty { CloudAiProvider.GEMINI.defaultModel }
+        val url = "$base/models/$model:generateContent"
+
+        val payload = buildJsonObject {
+            put("systemInstruction", buildJsonObject {
+                put("parts", buildJsonArray {
+                    add(buildJsonObject { put("text", DtcAiAdvisorParser.SYSTEM_INSTRUCTION) })
+                })
+            })
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", prompt) })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("temperature", 0.2)
+                put("maxOutputTokens", 1024)
+                put("responseMimeType", "application/json")
+            })
+        }
+
+        val httpReq = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", apiKey)
+            .post(payload.toString().toRequestBody(mediaTypeJson))
+            .build()
+
+        httpClient.newCall(httpReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Gemini API error (${resp.code}): ${extractErrorMessage(body)}")
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            return root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("content")?.jsonObject
+                ?.get("parts")?.jsonArray
+                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                ?.joinToString("\n")
+                ?.trim()
+        }
+    }
+
+    private fun callOpenAiDtcJson(cfg: CloudAiConfig, apiKey: String, prompt: String): String? {
+        val base = cfg.baseUrl.trimEnd('/').ifEmpty { CloudAiProvider.OPENAI_COMPATIBLE.defaultBaseUrl }
+        val model = cfg.modelName.trim().ifEmpty { CloudAiProvider.OPENAI_COMPATIBLE.defaultModel }
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+
+        val payload = buildJsonObject {
+            put("model", model)
+            put("temperature", 0.2)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", DtcAiAdvisorParser.SYSTEM_INSTRUCTION)
+                })
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", prompt)
+                })
+            })
+        }
+
+        val httpReq = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .post(payload.toString().toRequestBody(mediaTypeJson))
+            .build()
+
+        httpClient.newCall(httpReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Cloud API error (${resp.code}): ${extractErrorMessage(body)}")
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val contentEl = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("message")?.jsonObject
+                ?.get("content")
+            return when (contentEl) {
+                is JsonPrimitive -> contentEl.contentOrNull?.trim()
+                is JsonArray -> contentEl.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }.joinToString("\n").trim()
+                else -> null
+            }
+        }
+    }
+
     suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
         val cfg = configProvider()
         val key = cfg.apiKey.trim()
@@ -239,6 +522,7 @@ class CloudAiEngine(
         apiKey: String,
         prompt: String,
         image: PartImageAttachment,
+        throwOnError: Boolean = false,
     ): String? {
         val base = cfg.baseUrl.trimEnd('/').ifEmpty { CloudAiProvider.GEMINI.defaultBaseUrl }
         val model = cfg.modelName.trim().ifEmpty { CloudAiProvider.GEMINI.defaultModel }
@@ -263,9 +547,9 @@ class CloudAiEngine(
                 })
             })
             put("generationConfig", buildJsonObject {
-                put("temperature", 0.1)
+                put("temperature", 0.15)
                 put("responseMimeType", "application/json")
-                put("maxOutputTokens", 512)
+                put("maxOutputTokens", 1024)
             })
         }
         val httpReq = Request.Builder()
@@ -274,8 +558,11 @@ class CloudAiEngine(
             .post(payload.toString().toRequestBody(mediaTypeJson))
             .build()
         httpClient.newCall(httpReq).execute().use { resp ->
-            if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (throwOnError) throw IllegalStateException("Gemini Vision error (${resp.code}): ${extractErrorMessage(body)}")
+                return null
+            }
             val root = json.parseToJsonElement(body).jsonObject
             return root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
                 ?.get("content")?.jsonObject
@@ -290,13 +577,14 @@ class CloudAiEngine(
         apiKey: String,
         prompt: String,
         image: PartImageAttachment,
+        throwOnError: Boolean = false,
     ): String? {
         val base = cfg.baseUrl.trimEnd('/').ifEmpty { CloudAiProvider.OPENAI_COMPATIBLE.defaultBaseUrl }
         val model = cfg.modelName.trim().ifEmpty { CloudAiProvider.OPENAI_COMPATIBLE.defaultModel }
         val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
         val payload = buildJsonObject {
             put("model", model)
-            put("temperature", 0.1)
+            put("temperature", 0.15)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
@@ -325,8 +613,11 @@ class CloudAiEngine(
             .post(payload.toString().toRequestBody(mediaTypeJson))
             .build()
         httpClient.newCall(httpReq).execute().use { resp ->
-            if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (throwOnError) throw IllegalStateException("Vision API error (${resp.code}): ${extractErrorMessage(body)}")
+                return null
+            }
             val root = json.parseToJsonElement(body).jsonObject
             return root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
                 ?.get("message")?.jsonObject
@@ -335,17 +626,7 @@ class CloudAiEngine(
     }
 
     private fun parseGeminiGroundingCitations(candidate: JsonObject?): List<OfficialWebCitation> {
-        val groundingChunks = candidate
-            ?.get("groundingMetadata")?.jsonObject
-            ?.get("groundingChunks")?.jsonArray
-            ?: return emptyList()
-
-        return groundingChunks.mapNotNull { element ->
-            val web = element.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
-            val uri = web["uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
-            val title = web["title"]?.jsonPrimitive?.contentOrNull?.ifBlank { uri } ?: uri
-            OfficialWebCitation(title = title, url = uri)
-        }.distinctBy { it.url }.take(8)
+        return GeminiGroundingParser.parseCitations(candidate, maxCitations = 10)
     }
 
     private fun callOpenAiCompatible(

@@ -70,6 +70,7 @@ import com.example.openobd.ui.components.DynoCurveChart
 import com.example.openobd.ui.components.DynoVehicleConfigCard
 import com.example.openobd.ui.components.LivePowerTorqueChartCard
 import com.example.openobd.ui.components.SectionHeader
+import com.example.openobd.ui.components.SimulatedDrumDynoCard
 import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
@@ -111,7 +112,19 @@ fun VirtualDynoScreen(
     onSelectLivePowerFuelProfile: (PowerFuelProfile) -> Unit = {},
     onSelectLivePowerMode: (PowerEstimationMode) -> Unit = {},
     onUpdateVehicleWeightKg: (Double) -> Unit = {},
+    onUpdateEngineDisplacementL: (Double) -> Unit = {},
     onResetLivePowerChart: () -> Unit = {},
+    onExportLiveDyno: (com.example.openobd.domain.export.SessionExportFormat) -> Unit = {},
+    onExportDrumDynoCsv: (
+        com.example.openobd.domain.dyno.DrumDynoCurveSummary,
+        com.example.openobd.domain.dyno.DrumDynoCurveSummary?,
+        String,
+    ) -> Unit = { _, _, _ -> },
+    onExportDrumDynoPdf: (
+        com.example.openobd.domain.dyno.DrumDynoCurveSummary,
+        com.example.openobd.domain.dyno.DrumDynoCurveSummary?,
+        String,
+    ) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onClose() }
@@ -250,6 +263,46 @@ fun VirtualDynoScreen(
             }
         }
 
+        if (livePowerSamples.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onExportLiveDyno(com.example.openobd.domain.export.SessionExportFormat.CSV) },
+                        border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dyno_export_csv_button"),
+                    ) {
+                        Text(
+                            text = "Export Dyno CSV (${livePowerSamples.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OfficialCyan,
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onExportLiveDyno(com.example.openobd.domain.export.SessionExportFormat.JSON) },
+                        border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dyno_export_json_button"),
+                    ) {
+                        Text(
+                            text = "Export JSON",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PureWhite,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
         // Hero Peak HP / Torque Summary Card
         item {
             DynoHeroSummaryCard(
@@ -277,6 +330,23 @@ fun VirtualDynoScreen(
                 onSelectEstimationMode = onSelectLivePowerMode,
                 onUpdateTotalWeightKg = onUpdateVehicleWeightKg,
                 onResetChart = onResetLivePowerChart,
+            )
+        }
+
+        // Simulated Virtual Drum Dyno (RPM + Engine Load BMEP Curves)
+        item {
+            SimulatedDrumDynoCard(
+                dynoConfig = dynoConfig,
+                fuelProfile = livePowerFuelProfile,
+                unitSystem = unitSystem,
+                livePowerSamples = livePowerSamples,
+                latestSnapshot = latestSnapshot,
+                isObdConnected = isObdConnected,
+                isSimulatedConnection = isSimulatedConnection,
+                onSelectFuelProfile = onSelectLivePowerFuelProfile,
+                onUpdateDisplacementL = onUpdateEngineDisplacementL,
+                onExportCsv = onExportDrumDynoCsv,
+                onExportPdf = onExportDrumDynoPdf,
             )
         }
 
@@ -316,6 +386,32 @@ fun VirtualDynoScreen(
                                 text = String.format(Locale.US, "%.0f %s", liveDragState.currentSpeedKmh * speedFactor, speedUnit),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = OfficialCyan,
+                            )
+                        }
+                    }
+
+                    // Real-time WHP / Wheel Torque / Accel G / Drag Loss strip during OBD-II driving or pull
+                    livePowerSamples.lastOrNull()?.let { latest ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ElevatedPanel, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("dyno_live_telemetry_strip"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SecondaryMetric("Live WHP", "${latest.wheelHp.toInt()} whp", CrimsonRedline)
+                            val tq = if (unitSystem == UnitSystem.METRIC) latest.wheelTorqueNm else latest.wheelTorqueFtLb
+                            SecondaryMetric("Torque", "${tq.toInt()} $torqueUnit", OfficialCyan)
+                            SecondaryMetric(
+                                "Accel",
+                                latest.accelG?.let { String.format(Locale.US, "%+.2fG", it) } ?: "--",
+                                TelemetryEmerald,
+                            )
+                            SecondaryMetric(
+                                "RPM",
+                                "${latest.rpm.toInt()}",
+                                AmberWarning,
                             )
                         }
                     }

@@ -22,6 +22,9 @@
     <!-- Camera permission for live in-app broken-part CameraX viewfinder -->
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- Microphone permission for vehicle noise & acoustic diagnostic analyzer -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Android 12+ (API 31+) Bluetooth permissions -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -40,6 +43,9 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <application

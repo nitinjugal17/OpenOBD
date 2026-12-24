@@ -52,6 +52,10 @@ data class ManualCitation(
 data class OfficialWebCitation(
     val title: String,
     val url: String,
+    val domain: String = "",
+    val isOfficialPortal: Boolean = false,
+    val portalType: String = "",
+    val snippet: String = "",
 )
 
 data class OfficialPortalLink(

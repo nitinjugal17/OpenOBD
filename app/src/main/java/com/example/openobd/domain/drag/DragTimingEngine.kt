@@ -38,6 +38,8 @@ class DragTimingEngine {
     private var maxRpm: Double? = null
     private var maxThrottlePct: Double? = null
     private var rolloutCrossed: Boolean = false
+    private var tAt130MphSec: Double? = null
+    private var tAt200KmhSec: Double? = null
     private var splits: DragSplitTimes = DragSplitTimes()
     private val samples = ArrayList<TelemetryLogSample>(256)
 
@@ -322,15 +324,26 @@ class DragTimingEngine {
         d0: Double,
         d1: Double,
     ) {
+        val z100 = splits.zeroTo100KmhSec ?: interpolateCrossing(t0, t1, v0, v1, 100.0)
+        val z60m = splits.zeroTo60MphSec ?: interpolateCrossing(t0, t1, v0, v1, SPEED_60_MPH_KMH)
+        if (tAt200KmhSec == null) tAt200KmhSec = interpolateCrossing(t0, t1, v0, v1, 200.0)
+        if (tAt130MphSec == null) tAt130MphSec = interpolateCrossing(t0, t1, v0, v1, SPEED_130_MPH_KMH)
+        val roll100to200 = splits.hundredTo200KmhSec
+            ?: if (z100 != null && tAt200KmhSec != null && tAt200KmhSec!! > z100) tAt200KmhSec!! - z100 else null
+        val roll60to130 = splits.sixtyTo130MphSec
+            ?: if (z60m != null && tAt130MphSec != null && tAt130MphSec!! > z60m) tAt130MphSec!! - z60m else null
+
         splits = splits.copy(
             zeroTo60KmhSec = splits.zeroTo60KmhSec ?: interpolateCrossing(t0, t1, v0, v1, 60.0),
-            zeroTo60MphSec = splits.zeroTo60MphSec ?: interpolateCrossing(t0, t1, v0, v1, SPEED_60_MPH_KMH),
-            zeroTo100KmhSec = splits.zeroTo100KmhSec ?: interpolateCrossing(t0, t1, v0, v1, 100.0),
+            zeroTo60MphSec = z60m,
+            zeroTo100KmhSec = z100,
             sixtyFtSec = splits.sixtyFtSec ?: interpolateCrossing(t0, t1, d0, d1, DIST_60_FT_M),
             eighthMileSec = splits.eighthMileSec ?: interpolateCrossing(t0, t1, d0, d1, DIST_EIGHTH_MILE_M),
             eighthMileTrapKmh = splits.eighthMileTrapKmh ?: interpolateTrapSpeed(d0, d1, v0, v1, DIST_EIGHTH_MILE_M),
             quarterMileSec = splits.quarterMileSec ?: interpolateCrossing(t0, t1, d0, d1, DIST_QUARTER_MILE_M),
             quarterMileTrapKmh = splits.quarterMileTrapKmh ?: interpolateTrapSpeed(d0, d1, v0, v1, DIST_QUARTER_MILE_M),
+            hundredTo200KmhSec = roll100to200,
+            sixtyTo130MphSec = roll60to130,
         )
     }
 
@@ -401,6 +414,8 @@ class DragTimingEngine {
         maxRpm = null
         maxThrottlePct = null
         rolloutCrossed = false
+        tAt130MphSec = null
+        tAt200KmhSec = null
         splits = DragSplitTimes()
         samples.clear()
     }
@@ -442,6 +457,7 @@ class DragTimingEngine {
         const val STOP_THRESHOLD_KMH = 1.5
         const val LAUNCH_THRESHOLD_KMH = 2.0
         const val SPEED_60_MPH_KMH = 96.56064
+        const val SPEED_130_MPH_KMH = 209.21472
         const val ROLLOUT_DISTANCE_M = 0.3048
         const val DIST_60_FT_M = 18.288
         const val DIST_EIGHTH_MILE_M = 201.168

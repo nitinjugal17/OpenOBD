@@ -166,7 +166,8 @@ fun LivePowerTorqueChartCard(
 
     val liveRpm = focusedSample?.rpm ?: latestSnapshot?.rpm
     val liveMaf = focusedSample?.mafGramsPerSec ?: latestSnapshot?.mafGramsPerSec
-    val mafMissingWarning = (latestSnapshot?.rpm ?: 0.0) >= 500.0 &&
+    val mafMissingWarning = estimationMode == PowerEstimationMode.MAF_RPM &&
+        (latestSnapshot?.rpm ?: 0.0) >= 500.0 &&
         (latestSnapshot?.mafGramsPerSec == null || latestSnapshot.mafGramsPerSec < 0.1)
 
     Surface(
@@ -223,7 +224,7 @@ fun LivePowerTorqueChartCard(
                             )
                         }
                         Text(
-                            text = "Real-time RPM · MAF · Weight estimator",
+                            text = "Real-time WHP · Weight · RPM · OBD Accel / MAF",
                             style = MaterialTheme.typography.bodySmall,
                             color = skin.textMuted,
                         )
@@ -522,7 +523,7 @@ fun LivePowerTorqueChartCard(
                     }
                 }
 
-                // Missing MAF warning
+                // Missing MAF actionable banner (offers instant switch to pure OBD Accel + Weight mode)
                 AnimatedVisibility(visible = mafMissingWarning) {
                     Surface(
                         color = AmberWarning.copy(alpha = 0.14f),
@@ -530,12 +531,56 @@ fun LivePowerTorqueChartCard(
                         border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "MAF (PID 0110) is unavailable or reading 0 g/s while engine is running — horsepower estimation requires a valid mass air flow signal.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberWarning,
-                            modifier = Modifier.padding(10.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "MAF (0110) unavailable — use OBD Accel mode for live WHP from speed Δv/dt & weight.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberWarning,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onSelectEstimationMode(PowerEstimationMode.ACCEL_WEIGHT) },
+                                label = { Text("OBD Accel", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("live_power_switch_accel_chip"),
+                            )
+                        }
+                    }
+                }
+
+                // Live OBD Acceleration / Drag Loss telemetry pill row
+                focusedSample?.let { pt ->
+                    if (pt.accelG != null || pt.aeroLossHp > 0.0 || pt.rollingLossHp > 0.0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(skin.recessedSurface, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "SRC: ${pt.estimationSource}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TelemetryEmerald,
+                            )
+                            pt.accelG?.let { g ->
+                                Text(
+                                    text = String.format(Locale.US, "ACCEL: %+.2f G", g),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = OfficialCyan,
+                                )
+                            }
+                            Text(
+                                text = String.format(Locale.US, "DRAG: %.1f hp", pt.aeroLossHp + pt.rollingLossHp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = skin.textMuted,
+                            )
+                        }
                     }
                 }
 

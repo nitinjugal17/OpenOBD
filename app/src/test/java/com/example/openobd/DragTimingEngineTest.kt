@@ -106,6 +106,71 @@ class DragTimingEngineTest {
         assertTrue(slip.contains("mph"))
     }
 
+    @Test
+    fun rollingSprintSplitsInterpolateAccuratelyAndAppearInTimeSlip() {
+        val engine = DragTimingEngine()
+        engine.setSourceMode(SpeedSourceMode.OBD_ONLY)
+        engine.setUseRollout(false)
+        engine.arm(simulated = false, currentSpeedKmh = 0.0)
+
+        // Constant acceleration of 5.0 m/s^2 (18 km/h per second)
+        // 100->200 km/h: deltaV = 27.7778 m/s => expected 5.556s
+        // 60->130 mph (96.5606->209.2147 km/h): deltaV = 31.2928 m/s => expected 6.259s
+        var tMs = 5_000L
+        for (i in 1..150) {
+            tMs += 100L
+            val speedKmh = 5.0 * (i * 0.1) * 3.6
+            val snap = VehicleHealthSnapshot(
+                timestampMs = tMs,
+                speedKmh = speedKmh,
+                rpm = 3000.0 + (i * 25.0),
+                throttlePercent = 100.0,
+            )
+            val state = engine.ingest(tMs, snap, null)
+            if (state.state == DragRunState.FINISHED) break
+        }
+
+        val done = engine.current()
+        assertNotNull(done.splits.hundredTo200KmhSec)
+        assertNotNull(done.splits.sixtyTo130MphSec)
+        assertEquals(5.56, done.splits.hundredTo200KmhSec!!, 0.25)
+        assertEquals(6.26, done.splits.sixtyTo130MphSec!!, 0.25)
+
+        val saved = SavedDragRun(
+            id = 99L,
+            timestampMs = 1_700_000_000_000L,
+            vehicleLabel = "Test Runner",
+            sourceMode = SpeedSourceMode.OBD_ONLY,
+            usedRollout = false,
+            isSimulated = false,
+            zeroTo60KmhSec = done.splits.zeroTo60KmhSec,
+            zeroTo100KmhSec = done.splits.zeroTo100KmhSec,
+            zeroTo60MphSec = done.splits.zeroTo60MphSec,
+            sixtyFtSec = done.splits.sixtyFtSec,
+            eighthMileSec = done.splits.eighthMileSec,
+            eighthMileTrapKmh = done.splits.eighthMileTrapKmh,
+            quarterMileSec = done.splits.quarterMileSec,
+            quarterMileTrapKmh = done.splits.quarterMileTrapKmh,
+            peakSpeedKmh = done.peakSpeedKmh,
+            peakAccelG = done.peakAccelG,
+            maxRpm = done.maxRpm,
+            slopePercent = done.slopePercent,
+            sampleCount = done.samples.size,
+            samples = done.samples,
+        )
+
+        val saved100200 = saved.computeRollingSplitSec(100.0, 200.0)
+        val saved60130 = saved.computeRollingSplitSec(96.56064, 209.21472)
+        assertNotNull(saved100200)
+        assertNotNull(saved60130)
+        assertEquals(done.splits.hundredTo200KmhSec, saved100200!!, 0.05)
+        assertEquals(done.splits.sixtyTo130MphSec, saved60130!!, 0.05)
+
+        val slip = saved.buildTimeSlipText(UnitSystem.METRIC)
+        assertTrue(slip.contains("100-200kph"))
+        assertTrue(slip.contains("60-130 mph"))
+    }
+
     private fun runSyntheticProfile(useRollout: Boolean) = DragTimingEngine().run {
         setSourceMode(SpeedSourceMode.FUSED)
         setUseRollout(useRollout)

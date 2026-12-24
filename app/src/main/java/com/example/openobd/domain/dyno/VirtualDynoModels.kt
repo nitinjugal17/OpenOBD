@@ -35,6 +35,7 @@ data class DynoVehicleConfig(
     val includeRotationalInertia: Boolean = true,
     val useSaeCorrection: Boolean = true,
     val smoothingWindow: Int = 3,
+    val engineDisplacementL: Double = 2.0,
 ) {
     val totalWeightKg: Double get() = (curbWeightKg + occupantCargoKg).coerceAtLeast(350.0)
     val totalWeightLb: Double get() = totalWeightKg * 2.20462262
@@ -52,6 +53,7 @@ data class DynoVehicleConfig(
         ambientTempC = ambientTempC.coerceIn(-25.0, 55.0),
         elevationM = elevationM.coerceIn(-100.0, 4500.0),
         smoothingWindow = smoothingWindow.coerceIn(1, 7),
+        engineDisplacementL = engineDisplacementL.coerceIn(0.6, 8.0),
     )
 
     companion object {
@@ -66,7 +68,7 @@ enum class DynoVehiclePreset(
 ) {
     COMPACT_TURBO(
         title = "Hot Hatch",
-        subtitle = "1320 kg · FWD · Cd 0.30",
+        subtitle = "1320 kg · FWD · 1.6L",
         config = DynoVehicleConfig(
             curbWeightKg = 1320.0,
             occupantCargoKg = 80.0,
@@ -74,11 +76,12 @@ enum class DynoVehiclePreset(
             dragCoefficientCd = 0.30,
             frontalAreaM2 = 2.15,
             rollingResistanceCrr = 0.014,
+            engineDisplacementL = 1.6,
         ),
     ),
     INDIAN_HATCH(
         title = "Turbo Hatch (IN)",
-        subtitle = "1080 kg · FWD · Cd 0.31",
+        subtitle = "1080 kg · FWD · 1.2L",
         config = DynoVehicleConfig(
             curbWeightKg = 1080.0,
             occupantCargoKg = 75.0,
@@ -86,11 +89,12 @@ enum class DynoVehiclePreset(
             dragCoefficientCd = 0.31,
             frontalAreaM2 = 2.08,
             rollingResistanceCrr = 0.015,
+            engineDisplacementL = 1.2,
         ),
     ),
     SPORTS_COUPE(
         title = "Sports Coupe",
-        subtitle = "1520 kg · RWD · Cd 0.28",
+        subtitle = "1520 kg · RWD · 3.0L",
         config = DynoVehicleConfig(
             curbWeightKg = 1520.0,
             occupantCargoKg = 85.0,
@@ -98,11 +102,12 @@ enum class DynoVehiclePreset(
             dragCoefficientCd = 0.28,
             frontalAreaM2 = 2.12,
             rollingResistanceCrr = 0.013,
+            engineDisplacementL = 3.0,
         ),
     ),
     AWD_SEDAN(
         title = "AWD Sedan",
-        subtitle = "1680 kg · AWD · Cd 0.27",
+        subtitle = "1680 kg · AWD · 2.0L",
         config = DynoVehicleConfig(
             curbWeightKg = 1680.0,
             occupantCargoKg = 85.0,
@@ -110,11 +115,12 @@ enum class DynoVehiclePreset(
             dragCoefficientCd = 0.27,
             frontalAreaM2 = 2.28,
             rollingResistanceCrr = 0.014,
+            engineDisplacementL = 2.0,
         ),
     ),
     SUV_4X4(
         title = "SUV / 4x4",
-        subtitle = "1980 kg · AWD · Cd 0.36",
+        subtitle = "1980 kg · AWD · 2.5L",
         config = DynoVehicleConfig(
             curbWeightKg = 1980.0,
             occupantCargoKg = 95.0,
@@ -122,6 +128,7 @@ enum class DynoVehiclePreset(
             dragCoefficientCd = 0.36,
             frontalAreaM2 = 2.85,
             rollingResistanceCrr = 0.018,
+            engineDisplacementL = 2.5,
         ),
     ),
 }

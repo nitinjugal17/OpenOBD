@@ -81,4 +81,17 @@ interface OpenObdDao {
 
     @Query("DELETE FROM drag_runs")
     suspend fun clearDragRuns()
+
+    // --- Battery Tester History ---
+    @Query("SELECT * FROM battery_tests ORDER BY timestampMs DESC LIMIT 200")
+    fun observeBatteryTests(): Flow<List<BatteryTestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBatteryTest(test: BatteryTestEntity): Long
+
+    @Query("DELETE FROM battery_tests WHERE id = :testId")
+    suspend fun deleteBatteryTest(testId: Long)
+
+    @Query("DELETE FROM battery_tests")
+    suspend fun clearBatteryTests()
 }

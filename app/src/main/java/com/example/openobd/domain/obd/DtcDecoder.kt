@@ -114,7 +114,15 @@ object DtcDecoder {
 
     fun lookup(code: String): Pair<String, String> {
         val normalized = code.uppercase()
+        DtcDatabase.lookupBest(normalized)?.let { entry ->
+            val tag = if (entry.scope == DtcScope.MANUFACTURER) " [${entry.manufacturer.shortLabel}]" else ""
+            return entry.system to "${entry.title}$tag — ${entry.description}"
+        }
         dtcDictionary[normalized]?.let { return it }
+        DtcDatabase.decodeStructure(normalized)?.let { structure ->
+            val scopeNote = if (structure.scope == DtcScope.MANUFACTURER) "OEM-specific" else "SAE generic"
+            return structure.subsystemLabel to "$scopeNote ${structure.categoryLabel.substringBefore(" ")} code $normalized — verify exact OEM definition in manual"
+        }
         val system = when {
             normalized.startsWith("P01") || normalized.startsWith("P02") -> "Fuel & Air Metering"
             normalized.startsWith("P03") -> "Ignition / Misfire"

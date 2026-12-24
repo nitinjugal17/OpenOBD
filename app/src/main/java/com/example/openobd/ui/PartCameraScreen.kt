@@ -30,26 +30,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,16 +69,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.example.openobd.domain.ai.ActiveAiBackend
+import com.example.openobd.domain.ai.PartIdentificationResult
+import com.example.openobd.domain.ai.PartScanUiState
+import com.example.openobd.domain.ai.ReplacementPartSuggestion
 import com.example.openobd.ui.components.EmptyStateCard
+import com.example.openobd.ui.components.PartScanResultCard
 import com.example.openobd.ui.components.StatusPill
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CrimsonRedline
 import com.example.ui.theme.ElevatedPanel
@@ -90,21 +102,28 @@ import java.io.File
 /**
  * Full-screen in-app CameraX broken-part capture scanner with inspection reticle,
  * torch/flash toggle for dark engine bays, zoom controls, zero-permission Photo Picker fallback,
- * and post-capture review card that triggers two-pass Multimodal Part ID + Official Manual Matching.
+ * and inline Gemini multimodal analysis showing damaged component details & replacement part numbers.
  */
 @Composable
 fun PartCameraScreen(
     manualCount: Int,
     vehicleTitle: String,
+    activeAiBackend: ActiveAiBackend = ActiveAiBackend.UNAVAILABLE,
+    partScanState: PartScanUiState = PartScanUiState.Idle,
     createTempCameraUri: () -> Uri,
-    onAnalyzeCapturedPart: (Uri, String) -> Unit,
+    onScanPartWithGemini: (Uri, String) -> Unit = { _, _ -> },
+    onResetPartScan: () -> Unit = {},
+    onContinueToManualGuide: (Uri, String, PartIdentificationResult?) -> Unit,
+    onSearchReplacementPart: (ReplacementPartSuggestion, PartIdentificationResult) -> Unit = { _, _ -> },
+    onSharePartReport: (PartIdentificationResult) -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
+    onCopiedFeedback: (String) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onClose)
-
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val clipboard = LocalClipboardManager.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -123,6 +142,15 @@ fun PartCameraScreen(
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
+    BackHandler {
+        if (capturedUri != null) {
+            capturedUri = null
+            onResetPartScan()
+        } else {
+            onClose()
+        }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -132,7 +160,10 @@ fun PartCameraScreen(
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) capturedUri = uri
+        if (uri != null) {
+            onResetPartScan()
+            capturedUri = uri
+        }
     }
 
     var systemCameraTempUri by remember { mutableStateOf<Uri?>(null) }
@@ -140,7 +171,10 @@ fun PartCameraScreen(
         ActivityResultContracts.TakePicture()
     ) { ok ->
         val uri = systemCameraTempUri
-        if (ok && uri != null) capturedUri = uri
+        if (ok && uri != null) {
+            onResetPartScan()
+            capturedUri = uri
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -206,7 +240,6 @@ fun PartCameraScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // Motorsport inspection reticle overlay
                 InspectionReticleOverlay(modifier = Modifier.fillMaxSize())
             } else {
                 // Graceful fallback when permission denied or running on an emulator without camera
@@ -230,7 +263,9 @@ fun PartCameraScreen(
                             onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
                             colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
                         ) {
                             Text("Grant Camera Permission", fontWeight = FontWeight.Bold)
                         }
@@ -244,7 +279,10 @@ fun PartCameraScreen(
                         },
                         border = BorderStroke(1.dp, TelemetryEmerald),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("camera_fallback_gallery_button"),
                     ) {
                         Icon(Icons.Filled.Image, null, tint = TelemetryEmerald, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -260,7 +298,9 @@ fun PartCameraScreen(
                         },
                         border = BorderStroke(1.dp, OfficialCyan),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                     ) {
                         Icon(Icons.Filled.CameraAlt, null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -318,8 +358,8 @@ fun PartCameraScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         StatusPill(
-                            label = if (manualCount > 0) "$manualCount Manual(s) Ready" else "Official Web Fallback",
-                            color = if (manualCount > 0) TelemetryEmerald else OfficialCyan,
+                            label = if (activeAiBackend == ActiveAiBackend.UNAVAILABLE) "Setup Gemini Key" else activeAiBackend.badgeLabel,
+                            color = if (activeAiBackend == ActiveAiBackend.UNAVAILABLE) AmberWarning else OfficialCyan,
                             dot = true,
                         )
                         ZoomChip(label = "1x", selected = zoomRatio < 1.5f) { zoomRatio = 1f }
@@ -348,7 +388,6 @@ fun PartCameraScreen(
                             Icon(Icons.Filled.Image, "Pick from gallery", tint = TelemetryEmerald, modifier = Modifier.size(28.dp))
                         }
 
-                        // Motorsport shutter trigger
                         Box(
                             modifier = Modifier
                                 .size(74.dp)
@@ -369,6 +408,7 @@ fun PartCameraScreen(
                                         object : ImageCapture.OnImageSavedCallback {
                                             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                                                 isCapturing = false
+                                                onResetPartScan()
                                                 capturedUri = Uri.fromFile(photoFile)
                                             }
 
@@ -395,12 +435,16 @@ fun PartCameraScreen(
                 }
             }
         } else {
-            // Post-capture review & Analyze with Manual Match
+            // Post-capture review & inline Gemini Multimodal Analysis
             val previewUri = capturedUri!!
+            val isAnalyzing = partScanState is PartScanUiState.Analyzing
+            val hasResult = partScanState is PartScanUiState.Success
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(ObsidianBlack)
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -409,17 +453,27 @@ fun PartCameraScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { capturedUri = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retake", tint = PureWhite)
+                    IconButton(
+                        onClick = {
+                            capturedUri = null
+                            onResetPartScan()
+                        },
+                        modifier = Modifier.testTag("camera_retake_back_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retake photo", tint = PureWhite)
                     }
-                    Text("REVIEW CAPTURED PART", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Text(
+                        text = if (hasResult) "PART IDENTIFICATION" else "REVIEW CAPTURED PART",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = PureWhite,
+                    )
                     Spacer(Modifier.width(48.dp))
                 }
 
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .height(if (hasResult) 220.dp else 300.dp),
                     color = CarbonSurface,
                     shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(1.dp, HairlineDivider),
@@ -432,52 +486,203 @@ fun PartCameraScreen(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(label = "2-Pass Vision ID", color = OfficialCyan)
-                    StatusPill(
-                        label = if (manualCount > 0) "Match $manualCount Manual(s)" else "Official Web Check",
-                        color = TelemetryEmerald,
+                when (partScanState) {
+                    is PartScanUiState.Analyzing -> {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("part_scan_loading_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = partScanState.statusText,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = PureWhite,
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = OfficialCyan,
+                                    trackColor = ElevatedPanel,
+                                )
+                                Text(
+                                    text = "Identifying component, reading stamped markings, assessing damage, and suggesting OEM / aftermarket replacement numbers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SteelSilver,
+                                )
+                            }
+                        }
+                    }
+
+                    is PartScanUiState.Success -> {
+                        PartScanResultCard(
+                            result = partScanState.result,
+                            backend = partScanState.backend,
+                            manualCount = manualCount,
+                            onCopyText = { text, toast ->
+                                clipboard.setText(AnnotatedString(text))
+                                onCopiedFeedback(toast)
+                            },
+                            onOpenSearchUrl = { suggestion ->
+                                onSearchReplacementPart(suggestion, partScanState.result)
+                            },
+                            onOpenFullManualGuide = {
+                                onContinueToManualGuide(previewUri, partNote.trim(), partScanState.result)
+                            },
+                            onShareReport = { onSharePartReport(partScanState.result) },
+                        )
+                    }
+
+                    is PartScanUiState.SetupRequired -> {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("part_scan_setup_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = partScanState.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = AmberWarning,
+                                )
+                                Text(
+                                    text = partScanState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SteelSilver,
+                                )
+                                Button(
+                                    onClick = onOpenAiSettings,
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberWarning, contentColor = ObsidianBlack),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("part_scan_open_settings_button"),
+                                ) {
+                                    Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open AI Settings", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    is PartScanUiState.Error -> {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("part_scan_error_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("Analysis Error", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = CrimsonRedline)
+                                Text(partScanState.message, style = MaterialTheme.typography.bodySmall, color = SteelSilver)
+                            }
+                        }
+                    }
+
+                    PartScanUiState.Idle -> Unit
+                }
+
+                if (!hasResult) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill(label = "Gemini Vision ID", color = OfficialCyan)
+                        StatusPill(label = "Part # Suggestions", color = TelemetryEmerald)
+                    }
+
+                    OutlinedTextField(
+                        value = partNote,
+                        onValueChange = { partNote = it },
+                        label = { Text("Location / symptom note (optional)") },
+                        placeholder = { Text("e.g., cracked hose near throttle body, oil leak") },
+                        colors = openObdTextFieldColors(),
+                        maxLines = 2,
+                        enabled = !isAnalyzing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("camera_part_note_input"),
                     )
                 }
 
-                OutlinedTextField(
-                    value = partNote,
-                    onValueChange = { partNote = it },
-                    label = { Text("Location / symptom note (optional)") },
-                    placeholder = { Text("e.g., cracked hose near throttle body, oil leak") },
-                    colors = openObdTextFieldColors(),
-                    maxLines = 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("camera_part_note_input"),
-                )
-
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = { capturedUri = null },
+                        onClick = {
+                            capturedUri = null
+                            onResetPartScan()
+                        },
                         border = BorderStroke(1.dp, HairlineDivider),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(0.9f),
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(48.dp)
+                            .testTag("camera_retake_button"),
                     ) {
                         Icon(Icons.Filled.Refresh, null, tint = SteelSilver, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Retake", color = SteelSilver)
+                        Text(if (hasResult) "Scan Another" else "Retake", color = SteelSilver, maxLines = 1)
                     }
-                    Button(
-                        onClick = {
-                            onAnalyzeCapturedPart(previewUri, partNote.trim())
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline, contentColor = PureWhite),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .testTag("camera_analyze_part_button"),
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Identify & Match", fontWeight = FontWeight.Bold)
+                    if (!hasResult) {
+                        Button(
+                            onClick = { onScanPartWithGemini(previewUri, partNote.trim()) },
+                            enabled = !isAnalyzing,
+                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline, contentColor = PureWhite),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .height(48.dp)
+                                .testTag("camera_analyze_part_button"),
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isAnalyzing) "Analyzing…" else "Identify w/ Gemini",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onScanPartWithGemini(previewUri, partNote.trim()) },
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(48.dp)
+                                .testTag("camera_rescan_button"),
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = OfficialCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-Scan", color = OfficialCyan, maxLines = 1)
+                        }
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -495,20 +700,15 @@ private fun InspectionReticleOverlay(modifier: Modifier = Modifier) {
         val stroke = 3.dp.toPx()
 
         val color = CrimsonRedline
-        // Top-left
         drawLine(color, Offset(left, top), Offset(left + cornerLen, top), stroke, StrokeCap.Round)
         drawLine(color, Offset(left, top), Offset(left, top + cornerLen), stroke, StrokeCap.Round)
-        // Top-right
         drawLine(color, Offset(right, top), Offset(right - cornerLen, top), stroke, StrokeCap.Round)
         drawLine(color, Offset(right, top), Offset(right, top + cornerLen), stroke, StrokeCap.Round)
-        // Bottom-left
         drawLine(color, Offset(left, bottom), Offset(left + cornerLen, bottom), stroke, StrokeCap.Round)
         drawLine(color, Offset(left, bottom), Offset(left, bottom - cornerLen), stroke, StrokeCap.Round)
-        // Bottom-right
         drawLine(color, Offset(right, bottom), Offset(right - cornerLen, bottom), stroke, StrokeCap.Round)
         drawLine(color, Offset(right, bottom), Offset(right, bottom - cornerLen), stroke, StrokeCap.Round)
 
-        // Subtle center crosshair
         val cx = (left + right) / 2f
         val cy = (top + bottom) / 2f
         val cross = 10.dp.toPx()
@@ -525,6 +725,7 @@ private fun ZoomChip(
 ) {
     Surface(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick),
         color = if (selected) CrimsonRedline else ElevatedPanel.copy(alpha = 0.8f),
