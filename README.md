@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%20–%2017%20(API%2024–37)-10D88A?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-00D1FF?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit%20Tests-176%20passing-10D88A?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit%20Tests-192%20passing-10D88A?style=flat-square)
 ![Lint](https://img.shields.io/badge/Android%20Lint-0%20errors-10D88A?style=flat-square)
 
 [Features](#-feature-suite) · [Screenshots](#-screenshots) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Specs](#-documentation) · [GitHub CI & Releases](#-github-ci--releases)
@@ -42,7 +42,11 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
         <li><strong>Virtual ELM327 v1.5 Simulator</strong> — genuine hex frames for Lean Leak, Overheat, Thermostat Open, Weak Alternator, Idle Misfire, MAF Fault & Diesel DPF Soot scenarios.</li>
         <li><strong>Full-Vehicle Multi-ECU Scan</strong> — sweeps ECM, TCM, ABS/ESP, SRS, EPS, HVAC, BMS, BCM & IPC via Modes <code>03/07/0A</code> and UDS <code>0x19 02 09</code> with health scoring.</li>
         <li><strong>All-Units Sensor Decoder</strong> — queries Mode 01 pages <code>0100–01C0</code> + read-only UDS <code>0x22</code> DIDs, surfacing raw undecoded hex candidates.</li>
-        <li><strong>Offline DTC Database</strong> — 180 searchable SAE J2012 & OEM P1xxx codes across 12 makes with code-anatomy decoder & bookmarks.</li>
+        <li><strong>Offline DTC Database</strong> — 180 searchable SAE J2012 & OEM P1xxx codes across 12 makes with code-anatomy decoder & bookmarks, plus one-tap jump to the 36,000-code Honda HDS suite.</li>
+        <li><strong>Honda / Acura HDS Suite (100% Offline)</strong> — bundled <code>hondascan.db</code> (<code>HDS 3.105.12</code>, 4.40 MB gzipped): 36,000 DTCs, 35,397 help texts, 182 systems, 118 CAN rules, 25,833 signals, 3,607 converters, 16,031 ECU patterns & 1,984 DIAG-H bit mappings (<code>GPL-3.0-or-later</code>).</li>
+        <li><strong>OBDb Signal Catalog (Offline + Live GitHub Sync)</strong> — bundled 940-vehicle catalog (<code>17 KB</code> gz) & 17-vehicle starter pack (<code>8,243</code> signals, <code>223 KB</code> gz) with ETag delta sync, year-override discovery, JSON validation & local import (<code>CC BY-SA 4.0</code>).</li>
+        <li><strong>commaai/opendbc CAN DBC Library (Offline + Live Sniffer)</strong> — all 92 vehicle DBCs (<code>5,612</code> messages, <code>43,414</code> signals, <code>783 KB</code> gz) decoding raw <code>CanFrame</code> traffic live inside the CAN Sniffer with cross-links to Honda HDS, OBDb & Caruspex (<code>MIT</code>).</li>
+        <li><strong>Caruspex Intelligence Hub (Offline, 1.20 MB)</strong> — <code>572</code> brands, <code>8,751</code> vehicle generations, <code>16,121</code> severity-rated DTCs + 3-bucket triage, <code>12,949</code> RDW/NHTSA safety recalls, <code>35</code> brand ECU maps, <code>35</code> EV/brand Torque PID packs (<code>454</code> equations), ISO 3779 VIN & JDM frame decoder, <code>253</code> OBD socket locations & <code>198</code> English service reset guides (<code>MIT</code> + upstream data licenses).</li>
         <li><strong>Diesel DPF & Regen Suite</strong> — soot load, oil ash vs. 70 g limit, ΔP, inlet/outlet EGT, AdBlue %, safety-locked stationary regen & adaptation reset.</li>
       </ul>
     </td>
@@ -134,6 +138,86 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
   </tr>
 </table>
 
+### Offline Honda / Acura HDS Diagnostic Suite (100% Offline)
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/14_honda_dtcs.png" alt="Honda HDS DTC Search" /><br />
+      <sub><b>Honda HDS DTCs</b><br />36,000 codes &amp; help text</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/15_honda_systems.png" alt="Honda Systems & Identity Decoder" /><br />
+      <sub><b>Systems &amp; Identity</b><br />182 systems &amp; JDM F190</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/16_honda_signals.png" alt="Honda Signal Decoder" /><br />
+      <sub><b>Live Signal Decoder</b><br />25,833 signals &amp; converters</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/17_honda_diagh.png" alt="Honda DIAG-H & Safety Allowlist" /><br />
+      <sub><b>DIAG-H &amp; Safety</b><br />Bit-mapped DTCs &amp; UDS gate</sub>
+    </td>
+  </tr>
+</table>
+
+### Offline OBDb Signal Catalog & Dynamic GitHub Sync (`CC BY-SA 4.0`)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/18_obdb_vehicles.png" alt="OBDb 940-Vehicle Catalog" /><br />
+      <sub><b>940-Vehicle Catalog</b><br />Offline starter + live GitHub delta sync</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/19_obdb_signals.png" alt="OBDb v3 Signal Decoder" /><br />
+      <sub><b>v3 Signal Decoder</b><br />ECUs, 29-bit headers &amp; live read</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/20_obdb_sync.png" alt="OBDb Dynamic GitHub Sync" /><br />
+      <sub><b>Dynamic Sync &amp; Import</b><br />ETag caching, quota &amp; local JSON</sub>
+    </td>
+  </tr>
+</table>
+
+### Offline commaai/opendbc CAN DBC Library & Unified Bridge (`MIT`)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/21_opendbc_list.png" alt="opendbc 92-Vehicle DBC Library" /><br />
+      <sub><b>92 Vehicle DBCs</b><br />5,612 msgs · 43,414 signals</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/22_opendbc_messages.png" alt="opendbc Message & Hex Decoder" /><br />
+      <sub><b>Message &amp; Hex Decoder</b><br />Intel/Motorola · Mux · VAL_ enums</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/23_opendbc_bridge.png" alt="Unified Offline Library Bridge" /><br />
+      <sub><b>Unified Bridge &amp; Import</b><br />HDS + OBDb + opendbc + Caruspex</sub>
+    </td>
+  </tr>
+</table>
+
+### Offline Caruspex Intelligence Hub (`MIT` + upstream data licenses)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/24_caruspex_vehicles.png" alt="Caruspex Vehicles and VIN Decoder" /><br />
+      <sub><b>8,751 Vehicles &amp; VIN/JDM</b><br />572 brands · 253 DLC sockets</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/25_caruspex_dtc_safety.png" alt="Caruspex DTC Safety and Triage" /><br />
+      <sub><b>16,121 DTCs &amp; Safety Triage</b><br />Keep driving? · Cost class · Causes</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/26_caruspex_recalls.png" alt="Caruspex RDW and NHTSA Recalls" /><br />
+      <sub><b>12,949 Official Recalls</b><br />RDW (CC0) &amp; NHTSA (Public Domain)</sub>
+    </td>
+  </tr>
+</table>
+
 ### AI Mechanic, Manuals & Encrypted Settings
 
 <table>
@@ -174,7 +258,7 @@ flowchart LR
 | Layer | Highlights |
 | --- | --- |
 | **UI** | Material 3 Compose, adaptive `NavigationBar` / `NavigationRail`, `WindowInsets.safeDrawing`, custom Canvas gauges & charts |
-| **Domain** | Pure-Kotlin engines covered by 176 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
+| **Domain** | Pure-Kotlin engines covered by 192 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
 | **Data** | Room v4 (`openobd_ai.db`), `EncryptedSharedPreferences` with per-provider isolated API keys, SAF/Photo Picker (no broad storage permissions) |
 | **Hardware** | BLE GATT (with `GATT_SUCCESS`, stale-callback & indication handling), Classic BT SPP, Wi-Fi TCP, `LocationManager` GPS, `AudioRecord` FFT |
 
@@ -231,7 +315,7 @@ Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Si
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 176 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
+| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 192 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
 | [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | Git tag `v*.*.*` | Decodes signing secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), tests, builds signed `.apk` & `.aab`, publishes GitHub Release |
 
 See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete setup guide for GitHub Secrets, branching, PR checks, and cutting releases.
@@ -243,6 +327,7 @@ See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete setup guide 
 - **[Product & Engineering Specification](docs/SPEC.md)** — full module specs, protocols, permissions, and audit changelog
 - **[Architecture Overview](docs/ARCHITECTURE.md)** — layered Mermaid diagram, concurrency/safety model, and technical debt notes
 - **[GitHub Workflow & Release How-To](docs/GITHUB_HOWTO.md)** — local setup (Windows/macOS/Linux), CI/CD secrets, and release checklist
+- **[Third-Party Notices (GPL-3.0-or-later, CC BY-SA 4.0, CC BY 4.0, Apache-2.0, CC0 & MIT)](THIRD_PARTY_NOTICES.md)** — attribution, provenance disclaimers, and maintainer notices for [`HondaDiagnosticSuite`](https://github.com/huhwhatbruh/HondaDiagnosticSuite), [`OBDb`](https://github.com/OBDb), [`commaai/opendbc`](https://github.com/commaai/opendbc), and [`Caruspex`](https://github.com/SenseiIssei/Caruspex)
 
 ---
 

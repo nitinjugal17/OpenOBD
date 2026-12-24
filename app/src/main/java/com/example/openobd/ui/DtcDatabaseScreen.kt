@@ -117,6 +117,8 @@ fun DtcDatabaseScreen(
     onOpenUrl: (String) -> Unit = {},
     onShareVerificationReport: (OfficialVerificationReport) -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
+    onOpenHondaSuite: (String) -> Unit = {},
+    onOpenCaruspexDtc: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit,
     onShareEntry: (DtcEntry, DtcAiRepairAdvice?) -> Unit,
     onAskAi: (String, String) -> Unit,
@@ -304,6 +306,50 @@ fun DtcDatabaseScreen(
                                 .fillMaxWidth()
                                 .testTag("dtc_db_search_input"),
                         )
+
+                        OutlinedButton(
+                            onClick = { onOpenHondaSuite(query) },
+                            border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dtc_db_open_honda_suite"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = CrimsonRedline,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Search 36,000 Honda / Acura HDS Codes (Offline)",
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onOpenCaruspexDtc(query) },
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dtc_db_open_caruspex"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = OfficialCyan,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Caruspex Safety & Triage: 16,121 DTCs (Offline)",
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
 
                         if (activeCodesDistinct.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

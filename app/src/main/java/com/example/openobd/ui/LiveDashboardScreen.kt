@@ -184,6 +184,10 @@ fun LiveDashboardScreen(
     onOpenTpmsScreen: () -> Unit = {},
     batteryBadgeText: String? = null,
     onOpenProSuite: () -> Unit = {},
+    onOpenHondaSuite: (String) -> Unit = {},
+    onOpenObdbBrowser: () -> Unit = {},
+    onOpenOpendbc: () -> Unit = {},
+    onOpenCaruspex: () -> Unit = {},
     activeCustomAlerts: List<TriggeredTelemetryAlert> = emptyList(),
     alertMasterMute: Boolean = false,
     alertVisualPulse: Boolean = true,
@@ -332,6 +336,10 @@ fun LiveDashboardScreen(
                 onOpenAcoustics = onOpenAcousticScreen,
                 onOpenBattery = onOpenBatteryTester,
                 onOpenFullScan = onOpenFullScan,
+                onOpenHondaSuite = { onOpenHondaSuite(dtcs.firstOrNull()?.code.orEmpty()) },
+                onOpenObdbBrowser = onOpenObdbBrowser,
+                onOpenOpendbc = onOpenOpendbc,
+                onOpenCaruspex = onOpenCaruspex,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -1502,6 +1510,194 @@ fun LiveDashboardScreen(
                         color = OfficialCyan,
                         dot = false,
                     )
+                }
+            }
+        }
+
+        // Quick Launch: Offline Honda / Acura HDS Diagnostic Suite (HondaDiagnosticSuite, GPL-3.0)
+        item {
+            Surface(
+                onClick = { onOpenHondaSuite(dtcs.firstOrNull()?.code.orEmpty()) },
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_honda_suite_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsCar,
+                            contentDescription = "Open Honda / Acura HDS Suite",
+                            tint = CrimsonRedline,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "HONDA / ACURA HDS SUITE",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "36K DTCs · 182 Systems · 25.8K Signals · DIAG-H · Offline",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "HDS", color = CrimsonRedline, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Offline OBDb Open Signal Catalog + Dynamic GitHub Sync
+        item {
+            Surface(
+                onClick = onOpenObdbBrowser,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_obdb_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Dashboard,
+                            contentDescription = "Open OBDb Signal Catalog",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "OBDb OPEN SIGNAL CATALOG",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "940 Vehicles · 17 Offline Starter · Live GitHub Sync",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "SYNC", color = OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Offline commaai/opendbc CAN DBC Library
+        item {
+            Surface(
+                onClick = onOpenOpendbc,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_opendbc_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Cable,
+                            contentDescription = "Open opendbc CAN DBC Library",
+                            tint = AmberWarning,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "opendbc CAN DBC LIBRARY",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "92 DBCs · 5.6K Msgs · 43.4K Signals · Live Sniffer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "DBC", color = AmberWarning, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Offline SenseiIssei/Caruspex Intelligence Hub
+        item {
+            Surface(
+                onClick = onOpenCaruspex,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_caruspex_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsCar,
+                            contentDescription = "Open Caruspex Intelligence Hub",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "CARUSPEX INTELLIGENCE HUB",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "8.7K Cars · 16.1K DTCs · 12.9K Recalls · 35 EV Packs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "CPX", color = OfficialCyan, dot = false)
                 }
             }
         }

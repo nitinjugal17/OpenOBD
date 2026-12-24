@@ -1483,4 +1483,179 @@ class Elm327ProtocolEngine(
         }
         return sb.toString().trim().takeIf { it.length >= 2 }
     }
+
+    /**
+     * Read-only Honda/Acura 29-bit VCAN probe (ATSP7 = ISO 15765-4 CAN 29-bit 500 kbps).
+     * Strictly uses HondaUdsAllowlist commands (`3E 00`, `22 F1 90`, `19 02 FF`) and always restores
+     * standard OBD-II ELM327 settings (`ATSP0`, `ATSH7DF`, `ATH0`, `ATS0`, `ATCRA`) in `finally`.
+     */
+    suspend fun probeHondaVcanReadOnly(
+        addresses: List<Int> = com.example.openobd.domain.honda.HondaVcan.COMMON_PROBE_ADDRESSES,
+    ): com.example.openobd.domain.honda.HondaLiveProbeReport {
+        val results = mutableListOf<com.example.openobd.domain.honda.HondaLiveEcuResult>()
+        var usedFunctional = false
+        val protocol = "ISO 15765-4 CAN 29-bit (ATSP7)"
+
+        return try {
+            sendCommand("ATSP7", timeoutMs = 1_500L, retries = 0)
+            sendCommand("ATH1", timeoutMs = 1_000L, retries = 0)
+            sendCommand("ATS0", timeoutMs = 1_000L, retries = 0)
+
+            for (addr in addresses) {
+                val txHeader = com.example.openobd.domain.honda.HondaVcan.txHeaderHex(addr)
+                val rxFilter = com.example.openobd.domain.honda.HondaVcan.rxHeaderHex(addr)
+                sendCommand("ATSH$txHeader", timeoutMs = 1_000L, retries = 0)
+                sendCommand("ATCRA$rxFilter", timeoutMs = 1_000L, retries = 0)
+
+                val tp = sendCommand("3E00", timeoutMs = 500L, retries = 0)
+                if (!com.example.openobd.domain.honda.HondaVcan.isTesterPresentResponse(tp)) continue
+
+                results.add(readSingleHondaEcuReadOnly(addr, answeredPhysical = true))
+            }
+
+            if (results.isEmpty()) {
+                // GD101-style fallback: functional OBD broadcast (0x18DB33F1)
+                usedFunctional = true
+                val fnHeader = String.format(java.util.Locale.US, "%08X", com.example.openobd.domain.honda.HondaVcan.OBD_FUNCTIONAL_ID)
+                sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0)
+                sendCommand("ATSH$fnHeader", timeoutMs = 1_000L, retries = 0)
+                val tpFn = sendCommand("3E00", timeoutMs = 700L, retries = 0)
+                if (com.example.openobd.domain.honda.HondaVcan.isTesterPresentResponse(tpFn)) {
+                    val replyAddrs = com.example.openobd.domain.honda.HondaVcan.extractRespondingAddresses(tpFn)
+                    val targetAddr = replyAddrs.firstOrNull() ?: 0x0E
+                    results.add(readSingleHondaEcuReadOnly(targetAddr, answeredPhysical = false))
+                }
+            }
+
+            val summary = if (results.isEmpty()) {
+                "No 29-bit Honda VCAN ECU answered 3E 00. Check ignition ON and ELM327 CAN-29 support, or use the offline decoders below."
+            } else {
+                "Read-only probe found ${results.size} responding Honda VCAN target(s)" +
+                    if (usedFunctional) " via functional fallback (0x18DB33F1)." else "."
+            }
+            com.example.openobd.domain.honda.HondaLiveProbeReport(
+                usedFunctionalFallback = usedFunctional,
+                protocolUsed = protocol,
+                ecus = results,
+                summary = summary,
+            )
+        } catch (e: Exception) {
+            com.example.openobd.domain.honda.HondaLiveProbeReport(
+                usedFunctionalFallback = usedFunctional,
+                protocolUsed = protocol,
+                ecus = results,
+                summary = "Honda VCAN probe failed: ${e.message ?: "unknown error"}",
+                error = e.message,
+            )
+        } finally {
+            runCatching { sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATS0", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATSP0", timeoutMs = 1_500L, retries = 0) }
+        }
+    }
+
+    private suspend fun readSingleHondaEcuReadOnly(
+        addr: Int,
+        answeredPhysical: Boolean,
+    ): com.example.openobd.domain.honda.HondaLiveEcuResult {
+        val notes = mutableListOf<String>()
+        val sourceFilter = if (answeredPhysical) addr else null
+        val f190Raw = sendCommand("22F190", timeoutMs = 1_200L, retries = 0)
+        val f190Payload = com.example.openobd.domain.honda.HondaVcan.extractIsoTp29BitPayload(f190Raw, "62F190", sourceFilter)
+        val vin = f190Payload?.let { com.example.openobd.domain.honda.HondaIdentityDecoder.vinOf(it) }
+        val chassis = if (vin == null) {
+            f190Payload?.let { com.example.openobd.domain.honda.HondaIdentityDecoder.chassisOf(it) }
+        } else {
+            null
+        }
+        if (f190Payload != null) notes.add("22 F1 90 returned ${f190Payload.size} byte(s)")
+
+        val dtcRaw = sendCommand("1902FF", timeoutMs = 1_200L, retries = 0)
+        val dtcPayload = com.example.openobd.domain.honda.HondaVcan.extractIsoTp29BitPayload(dtcRaw, "5902", sourceFilter)
+        val dtcs = if (dtcPayload != null && dtcPayload.size >= 5) {
+            com.example.openobd.domain.honda.HondaUdsAllowlist.parseDtcRecords(
+                dtcPayload.copyOfRange(1, dtcPayload.size),
+            )
+        } else {
+            emptyList()
+        }
+        if (dtcPayload != null) notes.add("19 02 FF parsed ${dtcs.size} DTC record(s)")
+
+        return com.example.openobd.domain.honda.HondaLiveEcuResult(
+            address = addr,
+            answeredPhysical = answeredPhysical,
+            vin = vin,
+            jdmChassis = chassis,
+            dtcs = dtcs,
+            matchedSystemTypes = emptyList(),
+            rawNotes = notes,
+        )
+    }
+
+    /**
+     * Executes a single read-only OBDb v3 command (`01`, `21`, or `22`) on the connected ELM327,
+     * switches 11-bit (`ATSP6`) or 29-bit (`ATSP7`) headers as required, decodes every signal in
+     * the command, and always restores `ATSP0`/`ATSH7DF`/`ATH0`/`ATS0`/`ATCRA` in `finally`.
+     */
+    suspend fun executeObdbCommandReadOnly(
+        command: com.example.openobd.domain.obdb.ObdbCommandDef,
+    ): com.example.openobd.domain.obdb.ObdbLiveReadResult {
+        if (!com.example.openobd.domain.obdb.ObdbSignalDecoder.isAllowedReadService(command.service)) {
+            return com.example.openobd.domain.obdb.ObdbLiveReadResult(
+                command = command,
+                rawResponse = "",
+                payloadHex = null,
+                readings = emptyList(),
+                error = "Blocked: service 0x${command.service} is not in the read-only OBDb allowlist (01/21/22).",
+            )
+        }
+        val (txHeader, rxHeader) = com.example.openobd.domain.obdb.ObdbSignalDecoder.resolveCanHeaders(command)
+        return try {
+            sendCommand(if (command.is29Bit) "ATSP7" else "ATSP6", timeoutMs = 1_500L, retries = 0)
+            sendCommand(if (command.is29Bit) "ATH1" else "ATH0", timeoutMs = 1_000L, retries = 0)
+            sendCommand("ATS0", timeoutMs = 1_000L, retries = 0)
+            sendCommand("ATSH$txHeader", timeoutMs = 1_000L, retries = 0)
+            if (rxHeader != null) {
+                sendCommand("ATCRA$rxHeader", timeoutMs = 1_000L, retries = 0)
+            }
+            val raw = sendCommand(command.requestHex, timeoutMs = 1_500L, retries = 0)
+            val payload = com.example.openobd.domain.obdb.ObdbSignalDecoder.extractObdbPayload(raw, command)
+            if (payload == null) {
+                com.example.openobd.domain.obdb.ObdbLiveReadResult(
+                    command = command,
+                    rawResponse = raw,
+                    payloadHex = null,
+                    readings = emptyList(),
+                    error = "No positive reply for ${command.requestHex} (raw: ${raw.take(80)})",
+                )
+            } else {
+                val payloadHex = payload.joinToString(" ") { String.format(java.util.Locale.US, "%02X", it.toInt() and 0xFF) }
+                val readings = command.signals.map { sig ->
+                    com.example.openobd.domain.obdb.ObdbSignalDecoder.decodeSignal(sig, payload)
+                }
+                com.example.openobd.domain.obdb.ObdbLiveReadResult(
+                    command = command,
+                    rawResponse = raw,
+                    payloadHex = payloadHex,
+                    readings = readings,
+                )
+            }
+        } catch (e: Exception) {
+            com.example.openobd.domain.obdb.ObdbLiveReadResult(
+                command = command,
+                rawResponse = "",
+                payloadHex = null,
+                readings = emptyList(),
+                error = e.message ?: "OBDb read failed",
+            )
+        } finally {
+            runCatching { sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATS0", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            runCatching { sendCommand("ATSP0", timeoutMs = 1_500L, retries = 0) }
+        }
+    }
 }

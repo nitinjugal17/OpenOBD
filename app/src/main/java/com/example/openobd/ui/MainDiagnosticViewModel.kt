@@ -392,6 +392,50 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private val _isProSuiteOpen = MutableStateFlow(false)
     val isProSuiteOpen: StateFlow<Boolean> = _isProSuiteOpen.asStateFlow()
 
+    // --- Offline Honda / Acura Diagnostic Suite (HondaDiagnosticSuite, GPL-3.0-or-later) ---
+    val hondaDatabaseStore = com.example.openobd.data.honda.HondaDatabaseStore(application)
+    private val _isHondaSuiteOpen = MutableStateFlow(false)
+    val isHondaSuiteOpen: StateFlow<Boolean> = _isHondaSuiteOpen.asStateFlow()
+    private val _hondaSuiteInitialQuery = MutableStateFlow("")
+    val hondaSuiteInitialQuery: StateFlow<String> = _hondaSuiteInitialQuery.asStateFlow()
+    private val _isProbingHonda = MutableStateFlow(false)
+    val isProbingHonda: StateFlow<Boolean> = _isProbingHonda.asStateFlow()
+    private val _hondaLiveProbeReport = MutableStateFlow<com.example.openobd.domain.honda.HondaLiveProbeReport?>(null)
+    val hondaLiveProbeReport: StateFlow<com.example.openobd.domain.honda.HondaLiveProbeReport?> = _hondaLiveProbeReport.asStateFlow()
+
+    // --- Offline-First OBDb Catalog & Dynamic GitHub Sync (https://github.com/OBDb, CC BY-SA 4.0) ---
+    val obdbRepository = com.example.openobd.data.obdb.ObdbRepository(application)
+    private val _isObdbOpen = MutableStateFlow(false)
+    val isObdbOpen: StateFlow<Boolean> = _isObdbOpen.asStateFlow()
+    private val _isReadingObdbLive = MutableStateFlow(false)
+    val isReadingObdbLive: StateFlow<Boolean> = _isReadingObdbLive.asStateFlow()
+    private val _obdbLiveReadResult = MutableStateFlow<com.example.openobd.domain.obdb.ObdbLiveReadResult?>(null)
+    val obdbLiveReadResult: StateFlow<com.example.openobd.domain.obdb.ObdbLiveReadResult?> = _obdbLiveReadResult.asStateFlow()
+
+    // --- Offline commaai/opendbc CAN DBC Library & Live Sniffer Decoder (MIT License) ---
+    val opendbcRepository = com.example.openobd.data.opendbc.OpendbcRepository(application)
+    private val _isOpendbcOpen = MutableStateFlow(false)
+    val isOpendbcOpen: StateFlow<Boolean> = _isOpendbcOpen.asStateFlow()
+    private val _opendbcInitialName = MutableStateFlow("")
+    val opendbcInitialName: StateFlow<String> = _opendbcInitialName.asStateFlow()
+    private val _opendbcInitialMake = MutableStateFlow("")
+    val opendbcInitialMake: StateFlow<String> = _opendbcInitialMake.asStateFlow()
+    private val _opendbcEntries = MutableStateFlow<List<com.example.openobd.domain.opendbc.DbcIndexEntry>>(emptyList())
+    val opendbcEntries: StateFlow<List<com.example.openobd.domain.opendbc.DbcIndexEntry>> = _opendbcEntries.asStateFlow()
+    private val _activeSnifferDbc = MutableStateFlow<com.example.openobd.domain.opendbc.DbcFile?>(null)
+    val activeSnifferDbc: StateFlow<com.example.openobd.domain.opendbc.DbcFile?> = _activeSnifferDbc.asStateFlow()
+
+    // --- Offline SenseiIssei/Caruspex Intelligence Hub (MIT + CC BY-SA/CC BY/Apache-2.0/CC0 data) ---
+    val caruspexRepository = com.example.openobd.data.caruspex.CaruspexRepository.create(application)
+    private val _isCaruspexOpen = MutableStateFlow(false)
+    val isCaruspexOpen: StateFlow<Boolean> = _isCaruspexOpen.asStateFlow()
+    private val _caruspexInitialTab = MutableStateFlow(com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES)
+    val caruspexInitialTab: StateFlow<com.example.openobd.ui.caruspex.CaruspexTab> = _caruspexInitialTab.asStateFlow()
+    private val _caruspexInitialQuery = MutableStateFlow("")
+    val caruspexInitialQuery: StateFlow<String> = _caruspexInitialQuery.asStateFlow()
+    private val _caruspexInitialBrand = MutableStateFlow("")
+    val caruspexInitialBrand: StateFlow<String> = _caruspexInitialBrand.asStateFlow()
+
     private val _customScreens = MutableStateFlow<List<CustomParameterScreen>>(
         CustomScreenCodec.decodeScreens(settingsRepository.settings.value.customScreensJson)
     )
@@ -1047,6 +1091,149 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     fun closeProSuite() {
         _isProSuiteOpen.value = false
+    }
+
+    // --- Offline Honda / Acura HDS Suite Controls ---
+    fun openHondaSuite(initialQuery: String = "") {
+        _hondaSuiteInitialQuery.value = initialQuery.trim().uppercase()
+        _isDtcDatabaseOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = false
+        _isHondaSuiteOpen.value = true
+    }
+
+    fun closeHondaSuite() {
+        _isHondaSuiteOpen.value = false
+    }
+
+    // --- Offline OBDb Signal Catalog Controls ---
+    fun openObdbBrowser() {
+        _isHondaSuiteOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = false
+        _isObdbOpen.value = true
+        viewModelScope.launch {
+            if (_opendbcEntries.value.isEmpty()) {
+                _opendbcEntries.value = opendbcRepository.loadIndex().entries
+            }
+        }
+    }
+
+    fun closeObdbBrowser() {
+        _isObdbOpen.value = false
+    }
+
+    // --- Offline commaai/opendbc Library & Cross-Lib Bridge Controls ---
+    fun openOpendbc(dbcName: String = "", makeFilter: String = "") {
+        _opendbcInitialName.value = dbcName.trim()
+        _opendbcInitialMake.value = makeFilter.trim()
+        _isHondaSuiteOpen.value = false
+        _isObdbOpen.value = false
+        _isCaruspexOpen.value = false
+        _isOpendbcOpen.value = true
+        viewModelScope.launch {
+            if (_opendbcEntries.value.isEmpty()) {
+                _opendbcEntries.value = opendbcRepository.loadIndex().entries
+            }
+            if (_activeSnifferDbc.value == null) {
+                val persisted = opendbcRepository.loadMetadata().activeSnifferDbc
+                if (!persisted.isNullOrBlank()) {
+                    _activeSnifferDbc.value = opendbcRepository.loadDbc(persisted)
+                }
+            }
+        }
+    }
+
+    fun closeOpendbc() {
+        _isOpendbcOpen.value = false
+    }
+
+    // --- Offline SenseiIssei/Caruspex Hub Controls ---
+    fun openCaruspex(
+        tab: com.example.openobd.ui.caruspex.CaruspexTab = com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES,
+        query: String = "",
+        brand: String = "",
+    ) {
+        _caruspexInitialTab.value = tab
+        _caruspexInitialQuery.value = query.trim()
+        _caruspexInitialBrand.value = brand.trim()
+        _isHondaSuiteOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = true
+    }
+
+    fun closeCaruspex() {
+        _isCaruspexOpen.value = false
+    }
+
+    fun attachSnifferDbc(name: String) {
+        viewModelScope.launch {
+            val loaded = opendbcRepository.loadDbc(name)
+            if (loaded != null) {
+                _activeSnifferDbc.value = loaded
+                opendbcRepository.setActiveSnifferDbc(loaded.name)
+            } else {
+                _uiMessages.tryEmit("Unable to load DBC '$name' for CAN sniffer.")
+            }
+        }
+    }
+
+    fun findMatchingDbcForObdb(obdbRepo: String): String? {
+        val entries = _opendbcEntries.value
+        if (entries.isEmpty()) return null
+        val hint = obdbRepo.replace('-', ' ')
+        val tokens = hint.lowercase(java.util.Locale.US).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        if (tokens.isEmpty()) return null
+        return entries.mapNotNull { e ->
+            val hay = "${e.make} ${e.title} ${e.name}".lowercase(java.util.Locale.US)
+            val hits = tokens.count { hay.contains(it) }
+            if (hits == 0) null else e to hits
+        }.maxWithOrNull(compareBy<Pair<com.example.openobd.domain.opendbc.DbcIndexEntry, Int>> { it.second }.thenBy { it.first.sigCount })
+            ?.first?.name
+    }
+
+    fun runObdbLiveRead(command: com.example.openobd.domain.obdb.ObdbCommandDef) {
+        if (_isReadingObdbLive.value) return
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an ELM327 adapter to read ${command.requestHex} live.")
+            return
+        }
+        viewModelScope.launch {
+            _isReadingObdbLive.value = true
+            val prevPaused = _isPollingPausedForTerminal.value
+            _isPollingPausedForTerminal.value = true
+            try {
+                val res = protocolEngine.executeObdbCommandReadOnly(command)
+                _obdbLiveReadResult.value = res
+                _uiMessages.tryEmit(res.error ?: "Decoded ${res.readings.size} signal(s) from ${command.requestHex}")
+            } finally {
+                _isPollingPausedForTerminal.value = prevPaused
+                _isReadingObdbLive.value = false
+            }
+        }
+    }
+
+    fun runHondaVcanProbe() {
+        if (_isProbingHonda.value) return
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an ELM327 adapter to run a live 29-bit Honda VCAN probe.")
+            return
+        }
+        viewModelScope.launch {
+            _isProbingHonda.value = true
+            val prevPaused = _isPollingPausedForTerminal.value
+            _isPollingPausedForTerminal.value = true
+            try {
+                val report = protocolEngine.probeHondaVcanReadOnly()
+                _hondaLiveProbeReport.value = report
+                _uiMessages.tryEmit(report.summary)
+            } finally {
+                _isPollingPausedForTerminal.value = prevPaused
+                _isProbingHonda.value = false
+            }
+        }
     }
 
     fun saveCustomScreens(screens: List<CustomParameterScreen>) {
@@ -4939,6 +5126,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         scanner.stopScan()
         disconnectInternal()
         protocolEngine.release()
+        hondaDatabaseStore.close()
         aiRouter.release()
     }
 }

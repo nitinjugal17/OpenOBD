@@ -3,6 +3,7 @@ package com.example.openobd.ui.pro
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +63,9 @@ fun ProNetworksTab(
     isSniffingCan: Boolean,
     canFrames: List<CanFrame>,
     canStats: CanCaptureStats,
+    activeSnifferDbc: com.example.openobd.domain.opendbc.DbcFile? = null,
+    onOpenOpendbcBrowser: () -> Unit = {},
+    onOpenCaruspexEcus: () -> Unit = {},
     doipStatusText: String,
     kwpStatusText: String,
     onToggleCanSniffer: (filterId: String) -> Unit,
@@ -132,6 +136,23 @@ fun ProNetworksTab(
                         Text("CSV")
                     }
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = activeSnifferDbc?.let { "DBC Active: ${it.name} (${it.messageCount} msgs)" }
+                            ?: "No opendbc DBC attached — raw hex mode",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = if (activeSnifferDbc != null) TelemetryEmerald else GunmetalMuted,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = onOpenOpendbcBrowser, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(if (activeSnifferDbc != null) "Change DBC" else "Attach DBC", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onOpenCaruspexEcus, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text("ECUs", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
                 val visibleFrames = remember(canFrames, filterId) {
                     val f = filterId.trim().uppercase()
                     canFrames.filter { f.isEmpty() || it.arbId.contains(f) }.takeLast(12).reversed()
@@ -144,20 +165,32 @@ fun ProNetworksTab(
                     )
                 } else {
                     visibleFrames.forEach { frame ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = frame.arbId,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
-                                color = OfficialCyan,
-                            )
-                            Text(
-                                text = "[${frame.dlc}] ${frame.dataHex}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (frame.deltaBytes.isNotEmpty()) AmberWarning else SteelSilver,
-                            )
+                        val dbcDecoded = remember(activeSnifferDbc, frame.arbId, frame.dataHex) {
+                            activeSnifferDbc?.let { com.example.openobd.domain.opendbc.OpendbcParser.decodeFrame(it, frame.arbId, frame.dataHex) }
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (dbcDecoded != null) "${frame.arbId} · ${dbcDecoded.messageName}" else frame.arbId,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                                    color = if (dbcDecoded != null) TelemetryEmerald else OfficialCyan,
+                                )
+                                Text(
+                                    text = "[${frame.dlc}] ${frame.dataHex}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (frame.deltaBytes.isNotEmpty()) AmberWarning else SteelSilver,
+                                )
+                            }
+                            if (dbcDecoded != null && dbcDecoded.signals.isNotEmpty()) {
+                                Text(
+                                    text = dbcDecoded.compactSummary(maxSignals = 3),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = OfficialCyan,
+                                )
+                            }
                         }
                     }
                 }

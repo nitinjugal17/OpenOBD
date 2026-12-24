@@ -167,6 +167,10 @@ internal fun TabletOneScreenDashboard(
     onOpenAcoustics: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenFullScan: () -> Unit,
+    onOpenHondaSuite: () -> Unit = {},
+    onOpenObdbBrowser: () -> Unit = {},
+    onOpenOpendbc: () -> Unit = {},
+    onOpenCaruspex: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isConnected = connection.state == ConnectionState.CONNECTED
@@ -203,6 +207,10 @@ internal fun TabletOneScreenDashboard(
             onOpenAlerts = onOpenAlertsScreen,
             onOpenCamera = onOpenPartCamera,
             onOpenExport = onOpenExport,
+            onOpenHondaSuite = onOpenHondaSuite,
+            onOpenObdbBrowser = onOpenObdbBrowser,
+            onOpenOpendbc = onOpenOpendbc,
+            onOpenCaruspex = onOpenCaruspex,
         )
 
         // Optional Motorsport Shift Light Strip
@@ -583,6 +591,10 @@ private fun TabletDashboardHeader(
     onOpenAlerts: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenExport: () -> Unit,
+    onOpenHondaSuite: () -> Unit,
+    onOpenObdbBrowser: () -> Unit,
+    onOpenOpendbc: () -> Unit,
+    onOpenCaruspex: () -> Unit,
 ) {
     val compactActions = availableWidthDp < 740f
     val titleText = when {
@@ -651,6 +663,34 @@ private fun TabletDashboardHeader(
                     borderColor = OfficialCyan.copy(alpha = 0.5f),
                     onClick = onSwitchToFullFeed,
                     testTag = "tablet_switch_full_feed_button",
+                )
+                HeaderPillButton(
+                    label = "HDS",
+                    accent = CrimsonRedline,
+                    borderColor = CrimsonRedline.copy(alpha = 0.6f),
+                    onClick = onOpenHondaSuite,
+                    testTag = "tablet_honda_suite_button",
+                )
+                HeaderPillButton(
+                    label = "OBDb",
+                    accent = TelemetryEmerald,
+                    borderColor = TelemetryEmerald.copy(alpha = 0.55f),
+                    onClick = onOpenObdbBrowser,
+                    testTag = "tablet_obdb_button",
+                )
+                HeaderPillButton(
+                    label = "DBC",
+                    accent = AmberWarning,
+                    borderColor = AmberWarning.copy(alpha = 0.55f),
+                    onClick = onOpenOpendbc,
+                    testTag = "tablet_opendbc_button",
+                )
+                HeaderPillButton(
+                    label = "CPX",
+                    accent = OfficialCyan,
+                    borderColor = OfficialCyan.copy(alpha = 0.55f),
+                    onClick = onOpenCaruspex,
+                    testTag = "tablet_caruspex_button",
                 )
                 IconButton(
                     onClick = onOpenAlerts,

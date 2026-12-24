@@ -173,6 +173,22 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val dpfCleanupSteps by vm.dpfCleanupSteps.collectAsStateWithLifecycle()
     val isBusyDpf by vm.isBusyDpf.collectAsStateWithLifecycle()
     val isProSuiteOpen by vm.isProSuiteOpen.collectAsStateWithLifecycle()
+    val isHondaSuiteOpen by vm.isHondaSuiteOpen.collectAsStateWithLifecycle()
+    val hondaSuiteInitialQuery by vm.hondaSuiteInitialQuery.collectAsStateWithLifecycle()
+    val isProbingHonda by vm.isProbingHonda.collectAsStateWithLifecycle()
+    val hondaLiveProbeReport by vm.hondaLiveProbeReport.collectAsStateWithLifecycle()
+    val isObdbOpen by vm.isObdbOpen.collectAsStateWithLifecycle()
+    val isReadingObdbLive by vm.isReadingObdbLive.collectAsStateWithLifecycle()
+    val obdbLiveReadResult by vm.obdbLiveReadResult.collectAsStateWithLifecycle()
+    val isOpendbcOpen by vm.isOpendbcOpen.collectAsStateWithLifecycle()
+    val opendbcInitialName by vm.opendbcInitialName.collectAsStateWithLifecycle()
+    val opendbcInitialMake by vm.opendbcInitialMake.collectAsStateWithLifecycle()
+    val opendbcEntries by vm.opendbcEntries.collectAsStateWithLifecycle()
+    val activeSnifferDbc by vm.activeSnifferDbc.collectAsStateWithLifecycle()
+    val isCaruspexOpen by vm.isCaruspexOpen.collectAsStateWithLifecycle()
+    val caruspexInitialTab by vm.caruspexInitialTab.collectAsStateWithLifecycle()
+    val caruspexInitialQuery by vm.caruspexInitialQuery.collectAsStateWithLifecycle()
+    val caruspexInitialBrand by vm.caruspexInitialBrand.collectAsStateWithLifecycle()
     val customScreens by vm.customScreens.collectAsStateWithLifecycle()
     val isRecordingScreen by vm.isRecordingScreen.collectAsStateWithLifecycle()
     val recordedFramesCount by vm.recordedFramesCount.collectAsStateWithLifecycle()
@@ -584,6 +600,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onOpenTpmsScreen = vm::openTpmsScreen,
                             batteryBadgeText = savedBatteryTests.firstOrNull()?.let { "${it.sohPct.toInt()}% SOH" },
                             onOpenProSuite = vm::openProSuite,
+                            onOpenHondaSuite = vm::openHondaSuite,
+                            onOpenObdbBrowser = vm::openObdbBrowser,
+                            onOpenOpendbc = { vm.openOpendbc() },
+                            onOpenCaruspex = { vm.openCaruspex(brand = vehicleProfile.make, query = vehicleProfile.model) },
                             activeCustomAlerts = activeCustomAlerts,
                             alertMasterMute = settings.alertConfig.masterMute,
                             alertVisualPulse = settings.alertConfig.visualPulseEnabled,
@@ -962,6 +982,15 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onOpenUrl = openExternalUrl,
                 onShareVerificationReport = shareVerificationReport,
                 onOpenAiSettings = vm::openAiSettingsFromDtcDatabase,
+                onOpenHondaSuite = vm::openHondaSuite,
+                onOpenCaruspexDtc = { q ->
+                    vm.closeDtcDatabase()
+                    vm.openCaruspex(
+                        tab = com.example.openobd.ui.caruspex.CaruspexTab.DTC_SAFETY,
+                        query = q,
+                        brand = vehicleProfile.make,
+                    )
+                },
                 onToggleBookmark = vm::toggleDtcBookmark,
                 onShareEntry = shareDtcEntry,
                 onAskAi = vm::askAiFromWorkbench,
@@ -1000,6 +1029,137 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             )
         }
 
+        if (isHondaSuiteOpen) {
+            com.example.openobd.ui.honda.HondaSuiteScreen(
+                store = vm.hondaDatabaseStore,
+                initialQuery = hondaSuiteInitialQuery,
+                activeDtcs = dtcs,
+                isObdConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                isProbingLive = isProbingHonda,
+                liveProbeReport = hondaLiveProbeReport,
+                onRunLiveProbe = vm::runHondaVcanProbe,
+                onOpenHondaDbcs = { vm.openOpendbc(makeFilter = "Honda") },
+                onOpenCaruspex = {
+                    vm.closeHondaSuite()
+                    vm.openCaruspex(brand = "Honda")
+                },
+                onShareText = { subject, body ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, subject)) }
+                },
+                onAskAi = { prompt, topic ->
+                    vm.closeHondaSuite()
+                    vm.askAiFromWorkbench(prompt, topic)
+                },
+                onFeedback = vm::showUiMessage,
+                onClose = vm::closeHondaSuite,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isObdbOpen) {
+            com.example.openobd.ui.obdb.ObdbBrowserScreen(
+                repository = vm.obdbRepository,
+                vehicleHint = "${vehicleProfile.make} ${vehicleProfile.model}".trim(),
+                isObdConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                isReadingLive = isReadingObdbLive,
+                liveReadResult = obdbLiveReadResult,
+                matchingDbcName = { obdbRepo -> vm.findMatchingDbcForObdb(obdbRepo) },
+                onOpenMatchingDbc = { dbcName -> vm.openOpendbc(dbcName = dbcName) },
+                onOpenCaruspex = { repo ->
+                    val parts = repo.split('-')
+                    vm.closeObdbBrowser()
+                    vm.openCaruspex(
+                        tab = com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES,
+                        brand = parts.firstOrNull().orEmpty(),
+                        query = parts.drop(1).joinToString(" "),
+                    )
+                },
+                onReadCommandLive = vm::runObdbLiveRead,
+                onFeedback = vm::showUiMessage,
+                onClose = vm::closeObdbBrowser,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isOpendbcOpen) {
+            com.example.openobd.ui.opendbc.OpendbcScreen(
+                repository = vm.opendbcRepository,
+                initialDbcName = opendbcInitialName,
+                initialMakeFilter = opendbcInitialMake,
+                activeSnifferDbcName = activeSnifferDbc?.name,
+                onAttachToSniffer = vm::attachSnifferDbc,
+                onOpenCanSniffer = {
+                    vm.closeOpendbc()
+                    vm.openProSuite()
+                },
+                onOpenHondaSuite = {
+                    vm.closeOpendbc()
+                    vm.openHondaSuite()
+                },
+                onOpenObdbBrowser = {
+                    vm.closeOpendbc()
+                    vm.openObdbBrowser()
+                },
+                onOpenCaruspex = {
+                    vm.closeOpendbc()
+                    vm.openCaruspex(brand = vehicleProfile.make, query = vehicleProfile.model)
+                },
+                onAskAi = { prompt, topic ->
+                    vm.closeOpendbc()
+                    vm.askAiFromWorkbench(prompt, topic)
+                },
+                onFeedback = vm::showUiMessage,
+                onClose = vm::closeOpendbc,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isCaruspexOpen) {
+            com.example.openobd.ui.caruspex.CaruspexHubScreen(
+                repository = vm.caruspexRepository,
+                initialTab = caruspexInitialTab,
+                initialQuery = caruspexInitialQuery,
+                initialBrand = caruspexInitialBrand,
+                activeDtcs = dtcs,
+                onOpenHondaSuite = { q ->
+                    vm.closeCaruspex()
+                    vm.openHondaSuite(q)
+                },
+                onOpenObdbBrowser = {
+                    vm.closeCaruspex()
+                    vm.openObdbBrowser()
+                },
+                onOpenOpendbc = { make ->
+                    vm.closeCaruspex()
+                    vm.openOpendbc(makeFilter = make)
+                },
+                onOpenCanSniffer = {
+                    vm.closeCaruspex()
+                    vm.openProSuite()
+                },
+                onOpenUrl = openExternalUrl,
+                onAskAi = { prompt, topic ->
+                    vm.closeCaruspex()
+                    vm.askAiFromWorkbench(prompt, topic)
+                },
+                onClose = vm::closeCaruspex,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
         if (isProSuiteOpen) {
             val activeCat = i18nCatalogs.firstOrNull { it.code.equals(activeLanguageCode, ignoreCase = true) }
                 ?: I18nCatalogEngine.byCode(activeLanguageCode)
@@ -1016,6 +1176,18 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 isSniffingCan = isSniffingCan,
                 canFrames = canFrames,
                 canStats = canStats,
+                activeSnifferDbc = activeSnifferDbc,
+                onOpenOpendbcBrowser = {
+                    vm.closeProSuite()
+                    vm.openOpendbc()
+                },
+                onOpenCaruspexEcus = {
+                    vm.closeProSuite()
+                    vm.openCaruspex(
+                        tab = com.example.openobd.ui.caruspex.CaruspexTab.EV_ECUS,
+                        brand = vehicleProfile.make,
+                    )
+                },
                 doipStatusText = doipStatusText,
                 kwpStatusText = kwpStatusText,
                 dbDocuments = dbDocuments,

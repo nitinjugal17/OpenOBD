@@ -1,0 +1,96 @@
+# Third-Party Notices
+
+OpenOBD AI integrates code patterns, protocol facts, and offline diagnostic database assets derived from the following third-party open-source project.
+
+## HondaDiagnosticSuite
+
+- **Upstream Repository:** <https://github.com/huhwhatbruh/HondaDiagnosticSuite>
+- **Upstream Commit:** `501d4ba`
+- **Source License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+- **Integrated Components:**
+  - `app/src/main/assets/honda/hondascan.db.bin` — Gzip-compressed offline SQLite database bundled verbatim from `hondascan/data/hondascan.db` (metadata: `HDS 3.105.12 decoded tables (hds-xref)`). Stored with `.bin` extension so Android AAPT2 does not strip the gzip wrapper at packaging time. Contains Honda/Acura systems, CAN discovery rules, packet/signal definitions, converters, DTC descriptions, repair-help texts, ECU ID patterns, DIAG-H bit-mapped DTC tables, and signal help notes.
+  - `app/src/main/java/com/example/openobd/domain/honda/` — Kotlin ports of `HondaDiagnosticSuite` VCAN 29-bit addressing, HDS discovery rule evaluator (`honda.rs`), live-data converter equations and bit-field signal decoder (`livedata.rs`, `big.rs`), identity helpers (`ident.rs`: JDM chassis `F190`, Honda 5-3-3 part-number formatting, wildcard ECU matcher), DIAG-H DTC bit-map decoder (`diagh_dtc.rs`), and read-only UDS safety allowlist (`uds.rs`).
+  - `app/src/main/java/com/example/openobd/data/honda/HondaDatabaseStore.kt` — Read-only SQLite query layer ported from `db.rs` and `livedata.rs`.
+
+### Upstream Data Provenance Disclaimer
+
+Per the upstream `HondaDiagnosticSuite` README:
+
+> `hondascan.db` is derived from Honda HDS 3.105.12 diagnostic tables and is included for interoperability; the GPL covers the project's code, not Honda's rights in the original diagnostic data.
+
+### License & Copyleft Notice (GPL-3.0-or-later)
+
+Because the ported Honda diagnostic decoder logic in `domain/honda/` and `data/honda/` derives from `GPL-3.0-or-later` source code, any redistribution of binaries incorporating those files must comply with the terms of the GNU General Public License v3.0 or later (including providing corresponding source code and license notices). The full text of GPL-3.0 is available at <https://www.gnu.org/licenses/gpl-3.0.html>.
+
+Honda and Acura are trademarks of Honda Motor Co., Ltd. OpenOBD AI is an independent diagnostic tool and is not affiliated with, sponsored by, or endorsed by Honda Motor Co., Ltd.
+
+### Safety Note
+
+OpenOBD AI's Honda Diagnostic Suite integration is intentionally **read-only** by default: programming sessions (`0x10 0x02`), write-data (`0x2E`), security access (`0x27`), routine execution (`0x31`), IO control (`0x2F`), and download/upload (`0x34`/`0x36`/`0x37`) are blocked in `HondaUdsAllowlist`. Clearing DTCs (`0x14 0xFF 0xFF 0xFF`) requires explicit user opt-in and is blocked on functional broadcast addresses (`0x18DB33F1` / `0x18DBEFF1`).
+
+---
+
+## OBDb (Open OBD Database)
+
+- **Upstream Organization:** <https://github.com/OBDb>
+- **Schema Reference:** <https://github.com/OBDb/.schemas> (`signals.json`, `python/can/signals.py`, `python/signalsets/loader.py`, `python/signalsets/year_range.py`)
+- **License:** Creative Commons Attribution-ShareAlike 4.0 International (`CC BY-SA 4.0`, <https://creativecommons.org/licenses/by-sa/4.0/>)
+- **Required Attribution:**
+
+> Vehicle signal definitions adapted from the OBDb (<https://github.com/OBDb>),
+> by OBDb contributors, licensed under CC BY-SA 4.0
+> (<https://creativecommons.org/licenses/by-sa/4.0/>).
+
+- **Integrated Components:**
+  - `app/src/main/assets/obdb/catalog.bin` — Gzip-compressed offline snapshot index of 940 public OBDb vehicle repositories (stripped of non-vehicle utility repos). Stored with `.bin` (`noCompress`) so Android AAPT2 preserves the gzip archive.
+  - `app/src/main/assets/obdb/starter_signalsets.bin` — Gzip-compressed starter pack of 17 popular OBDb `signalsets/v3/default.json` files (`3,873` commands, `8,243` signals; `dbgfilter` stripped for compactness while preserving functional fields and `notice`). Any redistributed modified signal definitions remain under `CC BY-SA 4.0`.
+  - `app/src/main/java/com/example/openobd/domain/obdb/` — Pure-Kotlin models, tolerant `v3` parser, bitfield/LSB/two's-complement/scaling/enum decoder, year-range selector, and 11-bit/29-bit `rax` resolver.
+  - `app/src/main/java/com/example/openobd/data/obdb/ObdbRepository.kt` — Offline-first cache and dynamic GitHub sync client using `If-None-Match` ETags, rate-limit-aware delta catalog refresh, atomic temp-file writes, and JSON validation before overwriting cached data.
+
+### Maintainer Outreach Notice
+
+Per the upstream OBDb README & signalset `notice`: if you ship a commercial/public product built with OBDb data, get in touch with Clutch Engineering before launch at `obdb@clutch.engineering` and join the Pelican Discord (<https://discord.gg/AdJNJqF5vC>) so maintainers can notify you about vehicle signal fixes and confirm accuracy.
+
+---
+
+## commaai/opendbc
+
+- **Upstream Repository:** <https://github.com/commaai/opendbc>
+- **Upstream Commit:** `dfc2b59`
+- **License:** MIT License (`Copyright (c) 2020, Comma.ai, Inc.`)
+- **Integrated Components:**
+  - `app/src/main/assets/opendbc/index.bin` — Gzip-compressed offline catalog index of **92** vehicle DBC files (`5,612` CAN messages, `43,414` signals).
+  - `app/src/main/assets/opendbc/dbcs.bin` — Gzip-compressed bundle (`783.3 KB`) containing all **58** standalone `opendbc/dbc/*.dbc` files plus **34** generated DBCs compiled by expanding `CM_ "IMPORT ...";` directives from `opendbc/dbc/generator/`.
+  - `app/src/main/java/com/example/openobd/domain/opendbc/` — Pure-Kotlin read-only DBC parser & signal decoder ported from `opendbc/can/dbc.py` (Intel `@1`, Motorola `@0`, signed/unsigned, multiplexing, `VAL_` enums, extended 29-bit IDs).
+  - `app/src/main/java/com/example/openobd/data/opendbc/OpendbcRepository.kt` — Offline-first store, GitHub raw sync with `If-None-Match` ETags & validation, and custom `.dbc` importer.
+
+### MIT License Notice
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+
+---
+
+## Caruspex
+
+- **Upstream Repository:** <https://github.com/SenseiIssei/Caruspex>
+- **Upstream Commit:** `ef87c27`
+- **Source Code License:** MIT License (`Copyright (c) 2026 SenseiIssei`)
+- **Integrated Offline Assets (`app/src/main/assets/caruspex/`, `1.20 MB` total):**
+  - `catalog.bin` (`207.2 KB` gz) — **572** brands, **8,751** model generations, **1,279** WMIs, **79** VIN country ranges, **1,752** vehicle dimensions (RDW CC0 / Wikidata CC0), **253** OBD socket locations (`data/obd_sockets.csv`, MIT / NHTSA TSB public domain), **48** engine-code maps (`data/engines/engines.csv`, CC BY-SA 4.0 Wikipedia), and **86** OBDb repo aliases (`data/obdb_aliases.csv`, MIT).
+  - `dtc.bin` (`159.1 KB` gz) — **9,364** generic DTCs (`1,379` direct + `7,985` composed) + **6,757** brand-specific DTCs across **36** families (**16,121** total) with severity traffic light (`0..4`), drive advice, `81` plain-English detail cards, causes, self-checks, and cost classes (MIT; facts checked against OBDex CC0, NHTSA & GM public domain).
+  - `recalls.bin` (`760.8 KB`, `RCL1\n` block-zlib verbatim from `data/recalls/recalls.z`) — **85** brands, **12,949** official recalls, **1,869** mapped generations (snapshot `2026-12-23`; **RDW** Dutch Vehicle Authority CC0 1.0 + **NHTSA** US road safety authority public domain).
+  - `ecus.bin` (`9.8 KB` gz) — **35** brand UDS ECU address maps (**625** rows; MIT, facts from opendbc/OVMS/evDash MIT & OBDb CC BY-SA 4.0).
+  - `pids.bin` (`11.0 KB` gz) — **35** curated EV & manufacturer Torque-equation PID packs (**454** PIDs; demo pack excluded; exact per-pack license preserved from `data/pids/ATTRIBUTION.md`):
+    - **CC BY-SA 4.0:** `hyundai-ioniq-28`, `hyundai-kona-niro-ev`, `nissan-leaf-ze0-aze0`, `renault-zoe-ph1`, `subaru-solterra` (adapted from OBDb).
+    - **Apache-2.0:** `honda-eny1`, `mazda-6e` (`Iternio-Planning-AB/ev-obd-pids`).
+    - **CC BY 4.0:** `audi-e-tron-gt` (`anohman77-hub/etron-gt-obd-reference`), `hyundai-elantra-cn7` (`gdincu/HyundaiElantraCN7-OBD2-PIDs`), `stellantis-ecmp` (`EsaHub/EscoEvObdScanner`), `subaru-solterra-more` (`kezarjg/etnga-obd`).
+    - **Mixed MIT / Apache-2.0 & MIT / CC BY 4.0:** `mercedes-sprinter-w906` (`sprinter-obd-gauge` MIT / `nomad-dash` Apache-2.0), `subaru-solterra-cells` (`OVMS` MIT / `etnga-obd` CC BY 4.0).
+    - **MIT:** remaining EV/body/diesel/petrol packs derived from `OVMS` (`openvehicles/Open-Vehicle-Monitoring-System-3`), `evDash` (`nickn17/evDash`), `model3dbc` (`joshwardell/model3dbc`), `GiuliaAndStelvioDPFMonitor` (`dixtone`), `subaru-obd2-gauge` (`netanelork1-cmd`), and `obd-things` (`JakeIwen`).
+  - `vin_extra.bin` (`75.2 KB` gz) — **5,086** VIN model-position rules (public domain / CC0 / CC BY 4.0 open vehicle registers) + **759** JDM chassis frame rules (NZTA CC BY 4.0 & Japan MLIT Public Data License 1.0).
+  - `service_guides.bin` (`8.5 KB` gz) — **198** owner's-manual / NHTSA-TSB button-sequence service & oil reset guides + **21** workshop-only notices (MIT, facts only, English wording via `app/src/i18n/new-texts/service.json`).
+- **Integrated Code:**
+  - `app/src/main/java/com/example/openobd/domain/caruspex/` — Pure-Kotlin models, Torque expression evaluator, ISO 3779 VIN & JDM frame decoder.
+  - `app/src/main/java/com/example/openobd/data/caruspex/CaruspexRepository.kt` — Zero-network lazy offline loader with per-brand recall inflation and 3-bucket active DTC triage.
+  - `app/src/main/java/com/example/openobd/ui/caruspex/` — 5-tab `CaruspexHubScreen` (`Vehicles`, `DTC Safety`, `Recalls`, `EV & ECUs`, `Service`).
+
+> Adapted datasets under `CC BY-SA 4.0` (OBDb-derived PID packs, engine codes, world vehicle catalogs, WMI subsets) remain licensed under `CC BY-SA 4.0` (<https://creativecommons.org/licenses/by-sa/4.0/>), not the MIT license of the Caruspex code. No GPL-3.0 or CC BY-NC PID packs are included in `pids.bin`.

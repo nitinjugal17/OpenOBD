@@ -70,6 +70,9 @@ android {
       excludes += "META-INF/DEPENDENCIES"
     }
   }
+  androidResources {
+    noCompress += listOf("bin")
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
