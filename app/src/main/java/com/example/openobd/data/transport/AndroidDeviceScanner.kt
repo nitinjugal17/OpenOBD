@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.example.openobd.domain.transport.DeviceScanner
 import com.example.openobd.domain.transport.ObdDevice
 import com.example.openobd.domain.transport.ObdSignatures
@@ -42,6 +44,14 @@ class AndroidDeviceScanner(
     override val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private var classicReceiverRegistered = false
+    private var bleScanActive = false
+    private var classicDiscoveryActive = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bleTimeoutRunnable = Runnable {
+        if (bleScanActive) {
+            stopScan()
+        }
+    }
 
     private val leCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -63,6 +73,8 @@ class AndroidDeviceScanner(
         }
 
         override fun onScanFailed(errorCode: Int) {
+            bleScanActive = false
+            _isScanning.value = classicDiscoveryActive
             _statusMessage.value = "BLE scan error ($errorCode). You can still use Classic BT, Wi-Fi, or Simulator."
         }
     }
@@ -95,7 +107,10 @@ class AndroidDeviceScanner(
                     )
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
-                    _isScanning.value = false
+                    classicDiscoveryActive = false
+                    if (!bleScanActive) {
+                        _isScanning.value = false
+                    }
                 }
             }
         }
@@ -153,30 +168,44 @@ class AndroidDeviceScanner(
                 classicReceiverRegistered = true
             }
             if (adapter.isDiscovering) adapter.cancelDiscovery()
-            adapter.startDiscovery()
+            classicDiscoveryActive = adapter.startDiscovery()
         }
 
-        // 3. Start BLE scan simultaneously
+        // 3. Start BLE scan simultaneously (with 15s battery-safe timeout)
         runCatching {
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
-            adapter.bluetoothLeScanner?.startScan(null, settings, leCallback)
+            val leScanner = adapter.bluetoothLeScanner
+            if (leScanner != null) {
+                leScanner.startScan(null, settings, leCallback)
+                bleScanActive = true
+                mainHandler.removeCallbacks(bleTimeoutRunnable)
+                mainHandler.postDelayed(bleTimeoutRunnable, BLE_SCAN_TIMEOUT_MS)
+            }
         }.onFailure {
+            bleScanActive = false
             _statusMessage.value = "BLE scanner unavailable; scanning Classic BT / Wi-Fi only."
         }
     }
 
     @SuppressLint("MissingPermission")
     override fun stopScan() {
+        mainHandler.removeCallbacks(bleTimeoutRunnable)
         _isScanning.value = false
-        val adapter = bluetoothAdapter ?: return
-        runCatching { adapter.bluetoothLeScanner?.stopScan(leCallback) }
-        runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+        bleScanActive = false
+        classicDiscoveryActive = false
         if (classicReceiverRegistered) {
             runCatching { context.unregisterReceiver(classicReceiver) }
             classicReceiverRegistered = false
         }
+        val adapter = bluetoothAdapter ?: return
+        runCatching { adapter.bluetoothLeScanner?.stopScan(leCallback) }
+        runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+    }
+
+    companion object {
+        private const val BLE_SCAN_TIMEOUT_MS = 15_000L
     }
 
     override fun addWifiEndpoint(host: String, port: Int): ObdDevice {

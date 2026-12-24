@@ -1,5 +1,6 @@
 package com.example.openobd.domain.battery
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -126,7 +127,7 @@ object BatteryTestAnalyzer {
             }
             soh < 50.0 -> {
                 verdict = BatteryOverallVerdict.REPLACE
-                recommendation = "High internal resistance (${"%.1f".format(measuredR)} mΩ) and low CCA capacity. Replace soon."
+                recommendation = "High internal resistance (${"%.1f".format(Locale.US, measuredR)} mΩ) and low CCA capacity. Replace soon."
             }
             soh in 50.0..69.9 && soc < 65.0 -> {
                 verdict = BatteryOverallVerdict.CHARGE_RETEST

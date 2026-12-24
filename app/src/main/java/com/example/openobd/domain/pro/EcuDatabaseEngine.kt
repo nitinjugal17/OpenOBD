@@ -42,7 +42,7 @@ data class EcuDbDocument(
     val requests: List<EcuDbRequest> = emptyList(),
     val fields: List<EcuDbDataField> = emptyList(),
 ) {
-    fun toJson(): String = Json { prettyPrint = true; encodeDefaults = true }.encodeToString(this)
+    fun toJson(): String = EcuDatabaseEngine.prettyJson.encodeToString(this)
 }
 
 @Serializable
@@ -70,10 +70,28 @@ data class EcuDatabaseImportResult(
  */
 object EcuDatabaseEngine {
 
-    private val jsonCodec = Json {
+    internal val prettyJson = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
         encodeDefaults = true
+    }
+
+    private const val MAX_ZIP_ENTRIES = 256
+    private const val MAX_ENTRY_BYTES = 16L * 1024L * 1024L // 16 MB per entry
+    private const val MAX_TOTAL_BYTES = 64L * 1024L * 1024L // 64 MB total extracted
+
+    private fun readEntryBounded(input: InputStream, maxBytes: Long): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     fun dbRootDir(context: Context): File = File(context.filesDir, "ecu_db").apply { mkdirs() }
@@ -195,11 +213,26 @@ object EcuDatabaseEngine {
         } else {
             ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
                 var entry = zis.nextEntry
+                var entryCount = 0
+                var cumulativeBytes = 0L
                 while (entry != null) {
+                    if (++entryCount > MAX_ZIP_ENTRIES) {
+                        warnings.add("Archive entry limit ($MAX_ZIP_ENTRIES) reached; remaining entries skipped.")
+                        break
+                    }
                     val safeName = entry.name.replace("\\", "/")
                     if (!entry.isDirectory && !safeName.contains("..") && !safeName.startsWith("/")) {
                         val lower = safeName.lowercase()
-                        val entryBytes = zis.readBytes()
+                        val remainingBudget = (MAX_TOTAL_BYTES - cumulativeBytes).coerceAtLeast(0L)
+                        val entryLimit = minOf(MAX_ENTRY_BYTES, remainingBudget)
+                        val entryBytes = readEntryBounded(zis, entryLimit)
+                        if (entryBytes == null) {
+                            warnings.add("Skipped oversized archive entry: $safeName")
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                            continue
+                        }
+                        cumulativeBytes += entryBytes.size
                         when {
                             lower.endsWith(".xml") -> {
                                 runCatching {
@@ -215,7 +248,7 @@ object EcuDatabaseEngine {
                             lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") -> {
                                 val outName = sanitizeFileName(safeName.substringAfterLast("/"))
                                 val outFile = File(gDir, outName)
-                                if (outFile.canonicalPath.startsWith(gCanonical)) {
+                                if (outFile.canonicalPath.startsWith(gCanonical + File.separator)) {
                                     outFile.writeBytes(entryBytes)
                                     graphics.add(ExtractedGraphicAsset(outName, outFile.absolutePath, outFile.length()))
                                 } else {
@@ -224,7 +257,7 @@ object EcuDatabaseEngine {
                             }
                             lower.endsWith(".json") -> {
                                 runCatching {
-                                    val doc = jsonCodec.decodeFromString<EcuDbDocument>(entryBytes.toString(Charsets.UTF_8))
+                                    val doc = prettyJson.decodeFromString<EcuDbDocument>(entryBytes.toString(Charsets.UTF_8))
                                     docs.add(doc)
                                     val outFile = File(jDir, sanitizeFileName(doc.ecuName) + ".json")
                                     outFile.writeText(doc.toJson(), Charsets.UTF_8)
@@ -257,7 +290,7 @@ object EcuDatabaseEngine {
         val docs = jsonDir(context).listFiles()
             ?.filter { it.extension.equals("json", ignoreCase = true) }
             ?.mapNotNull { file ->
-                runCatching { jsonCodec.decodeFromString<EcuDbDocument>(file.readText(Charsets.UTF_8)) }.getOrNull()
+                runCatching { prettyJson.decodeFromString<EcuDbDocument>(file.readText(Charsets.UTF_8)) }.getOrNull()
             }
             ?.sortedBy { it.ecuName }
             .orEmpty()

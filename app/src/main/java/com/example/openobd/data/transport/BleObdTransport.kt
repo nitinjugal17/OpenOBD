@@ -72,8 +72,15 @@ class BleObdTransport(
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (this@BleObdTransport.gatt !== null && this@BleObdTransport.gatt !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        connectDeferred?.completeExceptionally(
+                            IOException("BLE connection failed (status=$status)")
+                        )
+                        return
+                    }
                     val discovered = gatt.discoverServices()
                     if (!discovered) {
                         connectDeferred?.completeExceptionally(IOException("GATT service discovery failed"))
@@ -92,6 +99,7 @@ class BleObdTransport(
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (this@BleObdTransport.gatt !== null && this@BleObdTransport.gatt !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 connectDeferred?.completeExceptionally(IOException("GATT discoverServices error: $status"))
                 return
@@ -112,16 +120,21 @@ class BleObdTransport(
             gatt.setCharacteristicNotification(nChar, true)
             val cccd = nChar.getDescriptor(CCCD_UUID)
             if (cccd != null) {
+                val enableValue = if ((nChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                } else {
+                    BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                }
                 val pending = CompletableDeferred<Unit>()
                 descriptorDeferred = pending
                 val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     gatt.writeDescriptor(
                         cccd,
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        enableValue,
                     ) == BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
-                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    cccd.value = enableValue
                     @Suppress("DEPRECATION")
                     gatt.writeDescriptor(cccd)
                 }
@@ -141,13 +154,16 @@ class BleObdTransport(
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
+            if (this@BleObdTransport.gatt !== null && this@BleObdTransport.gatt !== gatt) return
+            val pending = descriptorDeferred
+            descriptorDeferred = null
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                descriptorDeferred?.complete(Unit)
+                pending?.complete(Unit)
                 _connectionState.value = ConnectionState.CONNECTED
                 connectDeferred?.complete(Unit)
             } else {
                 val ex = IOException("CCCD write failed with status=$status")
-                descriptorDeferred?.completeExceptionally(ex)
+                pending?.completeExceptionally(ex)
                 connectDeferred?.completeExceptionally(ex)
             }
         }
@@ -157,10 +173,12 @@ class BleObdTransport(
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
+            if (this@BleObdTransport.gatt !== null && this@BleObdTransport.gatt !== gatt) return
+            val pending = writeDeferred
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                writeDeferred?.complete(Unit)
+                pending?.complete(Unit)
             } else {
-                writeDeferred?.completeExceptionally(IOException("BLE write error status=$status"))
+                pending?.completeExceptionally(IOException("BLE write error status=$status"))
             }
         }
 
@@ -232,23 +250,27 @@ class BleObdTransport(
             val pending = CompletableDeferred<Unit>()
             writeDeferred = pending
 
-            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                activeGatt.writeCharacteristic(target, chunk, writeType) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                target.writeType = writeType
-                @Suppress("DEPRECATION")
-                target.value = chunk
-                @Suppress("DEPRECATION")
-                activeGatt.writeCharacteristic(target)
-            }
+            try {
+                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activeGatt.writeCharacteristic(target, chunk, writeType) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    target.writeType = writeType
+                    @Suppress("DEPRECATION")
+                    target.value = chunk
+                    @Suppress("DEPRECATION")
+                    activeGatt.writeCharacteristic(target)
+                }
 
-            if (!started) {
-                throw IOException("Failed to enqueue BLE write for $rawCommand")
-            }
+                if (!started) {
+                    throw IOException("Failed to enqueue BLE write for $rawCommand")
+                }
 
-            withTimeout(2_500L) {
-                pending.await()
+                withTimeout(2_500L) {
+                    pending.await()
+                }
+            } finally {
+                if (writeDeferred === pending) writeDeferred = null
             }
             offset = end
         }

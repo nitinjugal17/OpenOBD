@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +62,7 @@ class AndroidAcousticCaptureManager(context: Context) {
     private val _statusMessage = MutableStateFlow("Tap Scan Mics to detect built-in, wireless BT & USB microphones.")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
+    @Volatile
     private var captureJobs: Map<Int, Job> = emptyMap()
     private val activeAudioDevices = mutableMapOf<Int, AudioDeviceInfo>()
     private var scoActivated = false
@@ -230,7 +233,7 @@ class AndroidAcousticCaptureManager(context: Context) {
             recomputeActiveCount()
 
             val pcm = ShortArray(AcousticDsp.FFT_SIZE)
-            while (scope.isActive && captureJobs[mic.id]?.isActive == true) {
+            while (currentCoroutineContext().isActive && captureJobs[mic.id]?.isActive == true) {
                 val read = record.read(pcm, 0, pcm.size)
                 if (read > 0) {
                     val currentZone = _devices.value.firstOrNull { it.id == mic.id }?.assignedZone ?: mic.assignedZone
@@ -246,8 +249,10 @@ class AndroidAcousticCaptureManager(context: Context) {
                         speedKmh = speed,
                         isSimulated = false,
                     )
-                    updateMicSpl(mic.id, frame.estimatedSplDb)
-                    _frames.tryEmit(frame)
+                    if (currentCoroutineContext().isActive && captureJobs[mic.id]?.isActive == true) {
+                        updateMicSpl(mic.id, frame.estimatedSplDb)
+                        _frames.tryEmit(frame)
+                    }
                 } else if (read < 0) {
                     updateMicStatus(mic.id, active = false, note = "Read error ($read)")
                     break
@@ -327,6 +332,7 @@ class AndroidAcousticCaptureManager(context: Context) {
             runCatching { audioManager?.unregisterAudioDeviceCallback(deviceCallback) }
             callbackRegistered = false
         }
+        scope.cancel()
     }
 
     private fun updateMicStatus(id: Int, active: Boolean, note: String) {

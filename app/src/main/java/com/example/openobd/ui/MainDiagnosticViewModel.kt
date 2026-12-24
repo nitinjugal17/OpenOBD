@@ -1960,10 +1960,10 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 protocolEngine.executeTerminalCommand("ATSH 7DF")
 
                 val summary = buildString {
-                    append(if (pin16V != null) "ATRV ${"%.2f".format(pin16V)}V" else "ATRV N/A")
+                    append(if (pin16V != null) "ATRV ${"%.2f".format(java.util.Locale.US, pin16V)}V" else "ATRV N/A")
                     append(" · ")
-                    append(if (ecuV != null) "0142 ${"%.2f".format(ecuV)}V" else "0142 N/A")
-                    if (dropV != null) append(" · ΔV ${"%.2f".format(dropV)}V")
+                    append(if (ecuV != null) "0142 ${"%.2f".format(java.util.Locale.US, ecuV)}V" else "0142 N/A")
+                    if (dropV != null) append(" · ΔV ${"%.2f".format(java.util.Locale.US, dropV)}V")
                     if (ambC != null) append(" · Amb ${ambC.toInt()}°C")
                     append(if (bmsFound) " · BMS DID responded!" else " · No OEM BMS UDS DID (using ATRV+0142)")
                 }
@@ -2032,7 +2032,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                         temperatureC = cfg.ambientTempC,
                         resistanceMohm = com.example.openobd.domain.battery.BatteryTestAnalyzer.baselineHealthyResistanceMohm(cfg) * 1.08,
                         protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
-                        rawFrame = """{"v":${"%.2f".format(v)},"i":-0.18,"t":${cfg.ambientTempC}}""",
+                        rawFrame = """{"v":${"%.2f".format(java.util.Locale.US, v)},"i":-0.18,"t":${cfg.ambientTempC}}""",
                     )
                 )
                 tick++
@@ -2074,7 +2074,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun evaluateBatteryCableDrop(dropV: Double, loadAmps: Double?) {
         val res = com.example.openobd.domain.battery.BatteryTestAnalyzer.evaluateCableVoltageDrop(dropV, loadAmps)
         _batteryUiState.value = _batteryUiState.value.copy(cableDropResult = res)
-        _uiMessages.tryEmit("Cable drop: ${res.verdictLabel} (${"%.2f".format(res.dropVoltageV)} V)")
+        _uiMessages.tryEmit("Cable drop: ${res.verdictLabel} (${"%.2f".format(java.util.Locale.US, res.dropVoltageV)} V)")
     }
 
     fun toggleBmsChecklistItem(id: String) {
@@ -2138,7 +2138,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                                 com.example.openobd.domain.battery.LiveBatteryReading(
                                     voltageV = v,
                                     protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
-                                    rawFrame = "ATRV:${"%.2f".format(v)}V",
+                                    rawFrame = "ATRV:${"%.2f".format(java.util.Locale.US, v)}V",
                                 )
                             )
                         }
@@ -2196,7 +2196,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     voltageV = v,
                     currentA = if (i in 2..6) 185.0 else 0.0,
                     protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.SIMULATION,
-                    rawFrame = """{"v":${"%.2f".format(v)},"i":${if (i in 2..6) 185 else 0}}""",
+                    rawFrame = """{"v":${"%.2f".format(java.util.Locale.US, v)},"i":${if (i in 2..6) 185 else 0}}""",
                 )
                 appendBatteryReading(r)
                 capture.add(com.example.openobd.domain.battery.BatteryWaveformSample(i * 220L, v, r.currentA))
@@ -2218,7 +2218,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                                 com.example.openobd.domain.battery.LiveBatteryReading(
                                     voltageV = v,
                                     protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
-                                    rawFrame = "CRANK-ATRV:${"%.2f".format(v)}V",
+                                    rawFrame = "CRANK-ATRV:${"%.2f".format(java.util.Locale.US, v)}V",
                                 )
                             )
                         }
@@ -2249,7 +2249,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             activeTestProgress = null,
             crankingResult = result,
         )
-        _uiMessages.tryEmit("Cranking test: ${result.verdictLabel} (${"%.2f".format(result.minVoltageV)} V min)")
+        _uiMessages.tryEmit("Cranking test: ${result.verdictLabel} (${"%.2f".format(java.util.Locale.US, result.minVoltageV)} V min)")
     }
 
     fun runBatteryChargingTest() {
@@ -2312,7 +2312,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                                 com.example.openobd.domain.battery.LiveBatteryReading(
                                     voltageV = v,
                                     protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
-                                    rawFrame = "CHG-IDLE:${"%.2f".format(v)}V",
+                                    rawFrame = "CHG-IDLE:${"%.2f".format(java.util.Locale.US, v)}V",
                                 )
                             )
                         }
@@ -2329,7 +2329,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                                 com.example.openobd.domain.battery.LiveBatteryReading(
                                     voltageV = v,
                                     protocolKind = com.example.openobd.domain.battery.BatteryProtocolKind.OBD_ADAPTER_FEED,
-                                    rawFrame = "CHG-LOAD:${"%.2f".format(v)}V",
+                                    rawFrame = "CHG-LOAD:${"%.2f".format(java.util.Locale.US, v)}V",
                                 )
                             )
                         }
@@ -2627,6 +2627,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    private val prettyExportJson = kotlinx.serialization.json.Json { prettyPrint = true }
+
     fun exportBatteryTestsUri(asJson: Boolean): Pair<Uri, String>? {
         val list = savedBatteryTests.value
         if (list.isEmpty()) {
@@ -2635,7 +2637,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
         val ext = if (asJson) "json" else "csv"
         val content = if (asJson) {
-            kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(
+            prettyExportJson.encodeToString(
                 kotlinx.serialization.builtins.ListSerializer(com.example.openobd.domain.battery.SavedBatteryTest.serializer()),
                 list,
             )

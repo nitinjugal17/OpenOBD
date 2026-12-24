@@ -86,6 +86,8 @@ class SettingsRepository(context: Context) {
         val providerName = prefs.getString(KEY_PROVIDER, CloudAiProvider.GEMINI.name)
         val provider = runCatching { CloudAiProvider.valueOf(providerName ?: "") }
             .getOrDefault(CloudAiProvider.GEMINI)
+        val legacyKey = prefs.getString(KEY_API_KEY, "").orEmpty()
+        val activeApiKey = readKeyForProvider(provider, legacyKey, migrateLegacy = true)
         val unitName = prefs.getString(KEY_UNIT_SYSTEM, UnitSystem.METRIC.name)
         val unit = runCatching { UnitSystem.valueOf(unitName ?: "") }
             .getOrDefault(UnitSystem.METRIC)
@@ -96,7 +98,7 @@ class SettingsRepository(context: Context) {
         val localMaxTokens = prefs.getInt(KEY_LOCAL_MODEL_MAX_TOKENS, 1024).coerceIn(512, 2048)
         return UserSettings(
             cloudProvider = provider,
-            cloudApiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
+            cloudApiKey = activeApiKey,
             cloudBaseUrl = prefs.getString(KEY_BASE_URL, provider.defaultBaseUrl).orEmpty()
                 .ifBlank { provider.defaultBaseUrl },
             cloudModelName = prefs.getString(KEY_MODEL_NAME, provider.defaultModel).orEmpty()
@@ -124,30 +126,36 @@ class SettingsRepository(context: Context) {
 
     fun updateProvider(provider: CloudAiProvider) {
         val current = _settings.value
+        if (current.cloudProvider == provider) return
         val newBase = provider.defaultBaseUrl
         val newModel = provider.defaultModel
+        val providerKey = readKeyForProvider(provider, legacyKey = "", migrateLegacy = false)
         prefs.edit {
             putString(KEY_PROVIDER, provider.name)
             putString(KEY_BASE_URL, newBase)
             putString(KEY_MODEL_NAME, newModel)
+            putString(KEY_API_KEY, providerKey)
         }
         _settings.value = current.copy(
             cloudProvider = provider,
+            cloudApiKey = providerKey,
             cloudBaseUrl = newBase,
             cloudModelName = newModel,
         )
     }
 
     fun updateCloudCredentials(apiKey: String, baseUrl: String, modelName: String) {
-        val cleanBase = baseUrl.trim().ifBlank { _settings.value.cloudProvider.defaultBaseUrl }
-        val cleanModel = modelName.trim().ifBlank { _settings.value.cloudProvider.defaultModel }
+        val current = _settings.value
+        val cleanBase = baseUrl.trim().ifBlank { current.cloudProvider.defaultBaseUrl }
+        val cleanModel = modelName.trim().ifBlank { current.cloudProvider.defaultModel }
         val cleanKey = apiKey.trim()
         prefs.edit {
+            putString(apiKeyPrefFor(current.cloudProvider), cleanKey)
             putString(KEY_API_KEY, cleanKey)
             putString(KEY_BASE_URL, cleanBase)
             putString(KEY_MODEL_NAME, cleanModel)
         }
-        _settings.value = _settings.value.copy(
+        _settings.value = current.copy(
             cloudApiKey = cleanKey,
             cloudBaseUrl = cleanBase,
             cloudModelName = cleanModel,
@@ -155,8 +163,32 @@ class SettingsRepository(context: Context) {
     }
 
     fun clearApiKey() {
-        prefs.edit { remove(KEY_API_KEY) }
-        _settings.value = _settings.value.copy(cloudApiKey = "")
+        val current = _settings.value
+        prefs.edit {
+            remove(apiKeyPrefFor(current.cloudProvider))
+            remove(KEY_API_KEY)
+        }
+        _settings.value = current.copy(cloudApiKey = "")
+    }
+
+    private fun apiKeyPrefFor(provider: CloudAiProvider): String = when (provider) {
+        CloudAiProvider.GEMINI -> KEY_API_KEY_GEMINI
+        CloudAiProvider.OPENAI_COMPATIBLE -> KEY_API_KEY_OPENAI
+    }
+
+    private fun readKeyForProvider(
+        provider: CloudAiProvider,
+        legacyKey: String,
+        migrateLegacy: Boolean,
+    ): String {
+        val scopedPref = apiKeyPrefFor(provider)
+        val scoped = prefs.getString(scopedPref, null)
+        if (scoped != null) return scoped
+        if (migrateLegacy && legacyKey.isNotBlank()) {
+            prefs.edit { putString(scopedPref, legacyKey) }
+            return legacyKey
+        }
+        return ""
     }
 
     fun setForceOfflineMode(offline: Boolean) {
@@ -267,6 +299,8 @@ class SettingsRepository(context: Context) {
         private const val FALLBACK_PREFS_NAME = "openobd_prefs_fallback"
         private const val KEY_PROVIDER = "cloud_provider"
         private const val KEY_API_KEY = "cloud_api_key"
+        private const val KEY_API_KEY_GEMINI = "cloud_api_key_gemini"
+        private const val KEY_API_KEY_OPENAI = "cloud_api_key_openai"
         private const val KEY_BASE_URL = "cloud_base_url"
         private const val KEY_MODEL_NAME = "cloud_model_name"
         private const val KEY_FORCE_OFFLINE = "force_offline"

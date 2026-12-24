@@ -23,7 +23,7 @@ data class DiagnosticPlugin(
     val version: String = "1.0",
     val steps: List<PluginStep>,
 ) {
-    fun toJson(): String = Json { prettyPrint = true; encodeDefaults = true }.encodeToString(this)
+    fun toJson(): String = AutomationEngine.jsonCodec.encodeToString(this)
 }
 
 data class PluginStepResult(
@@ -58,9 +58,10 @@ interface ObdScriptBridge {
 
 object AutomationEngine {
 
-    private val jsonCodec = Json {
+    internal val jsonCodec = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
+        encodeDefaults = true
     }
 
     val builtInPlugins: List<DiagnosticPlugin> = listOf(
@@ -158,7 +159,7 @@ object AutomationEngine {
             val forMatch = Regex("""^for\s+(\w+)\s+in\s+range\((\d+)\)\s*:$""").matchEntire(trimmed)
             if (forMatch != null) {
                 val loopVar = forMatch.groupValues[1]
-                val count = forMatch.groupValues[2].toInt().coerceIn(0, 12)
+                val count = forMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 12) ?: 0
                 val body = mutableListOf<String>()
                 var j = i + 1
                 while (j < rawLines.size && (rawLines[j].startsWith(" ") || rawLines[j].startsWith("\t"))) {

@@ -149,8 +149,14 @@ class AndroidBatteryHardwareClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (activeGatt !== null && activeGatt !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        _connectionStatus.value = BatteryConnectionStatus.ERROR
+                        _statusMessage.value = "GATT connection failed (status=$status)."
+                        return
+                    }
                     _rawLogs.tryEmit("SYS: GATT connected (status=$status), discovering services…")
                     if (!gatt.discoverServices()) {
                         _connectionStatus.value = BatteryConnectionStatus.ERROR
@@ -169,6 +175,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (activeGatt !== null && activeGatt !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 _connectionStatus.value = BatteryConnectionStatus.ERROR
                 _statusMessage.value = "Service discovery failed (status=$status)."
@@ -187,28 +194,51 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             _rawLogs.tryEmit("SYS: Bound service ${resolved.serviceUuid.toString().take(8)} (notify=${resolved.notify?.uuid?.toString()?.take(8)})")
 
             val nChar = resolved.notify
+            var waitingForDescriptor = false
             if (nChar != null) {
                 gatt.setCharacteristicNotification(nChar, true)
                 val cccd = nChar.getDescriptor(CCCD_UUID)
                 if (cccd != null) {
+                    val enableVal = if ((nChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                    }
                     val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
+                        gatt.writeDescriptor(cccd, enableVal) == BluetoothStatusCodes.SUCCESS
                     } else {
                         @Suppress("DEPRECATION")
-                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        cccd.value = enableVal
                         @Suppress("DEPRECATION")
                         gatt.writeDescriptor(cccd)
                     }
+                    waitingForDescriptor = ok
                     if (!ok) {
                         _rawLogs.tryEmit("WARN: CCCD write returned false; awaiting direct notifications.")
                     }
                 }
-                if (resolved.isStandardBas) {
+                if (resolved.isStandardBas && !waitingForDescriptor) {
                     gatt.readCharacteristic(nChar)
                 }
             }
             _connectionStatus.value = BatteryConnectionStatus.CONNECTED
             _statusMessage.value = "Connected — streaming live hardware frames."
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            if (activeGatt !== null && activeGatt !== gatt) return
+            val nChar = notifyChar
+            if (status == BluetoothGatt.GATT_SUCCESS && notifyIsStandardBas && nChar != null) {
+                // Issue initial BAS read only after CCCD write completes (Android allows one GATT op at a time).
+                gatt.readCharacteristic(nChar)
+            } else if (status != BluetoothGatt.GATT_SUCCESS) {
+                _rawLogs.tryEmit("WARN: CCCD write failed (status=$status)")
+            }
         }
 
         @Deprecated("Deprecated in API 33")

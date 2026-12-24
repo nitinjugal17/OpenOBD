@@ -204,10 +204,17 @@ object VinAndEcuDecoder {
     }
 
     fun decodeMode09Cvn(rawResponse: String): String? {
-        val cleaned = rawResponse.uppercase()
-            .replace("SEARCHING...", "")
-            .replace(Regex("0: |1: |2: |[0-9A-F]{3}\\s+"), "")
+        val upper = rawResponse.uppercase()
+        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.trim().startsWith("7F")) {
+            return null
+        }
+        val cleaned = upper
+            .replace("SEARCHING...", " ")
+            // Strip ISO-TP multi-frame indices both with and without spaces (ATS0 vs ATS1).
+            .replace(Regex("\\b[0-9A-F]{1,2}:\\s*"), " ")
+            .replace(Regex("\\b0[0-9A-F]{2}\\b"), " ")
             .replace(Regex("[^0-9A-F]"), "")
+        if (cleaned.startsWith("7F")) return null
         val idx = cleaned.indexOf("4906")
         if (idx < 0) return null
         val after = cleaned.substring(idx + 4)

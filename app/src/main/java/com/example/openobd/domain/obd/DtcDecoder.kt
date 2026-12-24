@@ -69,12 +69,21 @@ object DtcDecoder {
     )
 
     fun decodeResponse(mode: DtcMode, rawResponse: String): List<DtcRecord> {
-        val cleaned = rawResponse
+        val upper = rawResponse
             .uppercase()
             .replace("NO DATA", "")
             .replace("SEARCHING...", "")
+        if (upper.trim().startsWith("7F")) return emptyList()
+
+        // Strip ISO-TP multi-frame prefixes (`0:`, `1:`, `2:`, ...) and standalone length headers (`00E`)
+        // before compacting hex so frame sequence numbers do not shift subsequent DTC byte pairs.
+        val cleaned = upper
+            .replace(Regex("(?m)^\\s*[0-9A-F]{1,2}:\\s*"), "")
+            .replace(Regex("\\b[0-9A-F]:"), " ")
+            .replace(Regex("(?m)^\\s*0[0-9A-F]{2}\\s*$"), "")
             .replace(Regex("[^0-9A-F]"), "")
 
+        if (cleaned.startsWith("7F")) return emptyList()
         val idx = cleaned.indexOf(mode.responsePrefix)
         if (idx < 0) return emptyList()
 

@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +75,7 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SteelSilver
 import com.example.ui.theme.TelemetryEmerald
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
@@ -96,9 +99,9 @@ fun SettingsScreen(
     onSaveWifiDefaults: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var apiKey by remember(settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
-    var baseUrl by remember(settings.cloudBaseUrl) { mutableStateOf(settings.cloudBaseUrl) }
-    var modelName by remember(settings.cloudModelName) { mutableStateOf(settings.cloudModelName) }
+    var apiKey by remember(settings.cloudProvider, settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
+    var baseUrl by remember(settings.cloudProvider, settings.cloudBaseUrl) { mutableStateOf(settings.cloudBaseUrl) }
+    var modelName by remember(settings.cloudProvider, settings.cloudModelName) { mutableStateOf(settings.cloudModelName) }
     var showKey by remember { mutableStateOf(false) }
 
     var wifiHost by remember(settings.wifiHost) { mutableStateOf(settings.wifiHost) }
@@ -140,13 +143,16 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("MEASUREMENT UNITS", style = MaterialTheme.typography.titleLarge, color = PureWhite)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         UnitSystem.entries.forEach { unit ->
                             val selected = settings.unitSystem == unit
                             FilterChip(
                                 selected = selected,
                                 onClick = { onSetUnitSystem(unit) },
-                                label = { Text(unit.displayName) },
+                                label = { Text(unit.displayName, maxLines = 1, softWrap = false) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CrimsonRedline,
                                     selectedLabelColor = PureWhite,
@@ -184,8 +190,8 @@ fun SettingsScreen(
                             Text("CLOUD AI ENGINE", style = MaterialTheme.typography.titleLarge, color = PureWhite)
                         }
                         StatusPill(
-                            label = if (settings.isKeyStorageEncrypted) "AES-256" else "PRIVATE",
-                            color = TelemetryEmerald,
+                            label = if (settings.isKeyStorageEncrypted) "AES-256" else "UNENCRYPTED",
+                            color = if (settings.isKeyStorageEncrypted) TelemetryEmerald else AmberWarning,
                             dot = false,
                         )
                     }

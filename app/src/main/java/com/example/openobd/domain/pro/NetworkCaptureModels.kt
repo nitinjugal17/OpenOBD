@@ -81,8 +81,10 @@ object CanFrameParser {
         return sb.toString().trimEnd()
     }
 
+    private val prettyJson = Json { prettyPrint = true }
+
     fun exportFramesJson(frames: List<CanFrame>): String =
-        Json { prettyPrint = true }.encodeToString(frames)
+        prettyJson.encodeToString(frames)
 }
 
 /**

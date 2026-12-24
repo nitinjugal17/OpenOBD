@@ -1,6 +1,7 @@
 package com.example.openobd.domain.ai
 
 import com.example.openobd.domain.anomaly.UnitFormatter
+import java.util.Locale
 
 /**
  * Builds the structured diagnostic prompt injecting Vehicle Profile, Active/Pending/Permanent DTCs,
@@ -74,12 +75,12 @@ Follow these strict rules for every answer:
             val (mapVal, mapUnit) = UnitFormatter.formatPressure(s.mapKpa, request.unitSystem)
             sb.appendLine(
                 "Latest: RPM=${s.rpm?.toInt() ?: "--"}, Speed=$spd $spdUnit, Coolant=$ect $ectUnit, " +
-                    "IAT=$iat $iatUnit, MAF=${s.mafGramsPerSec?.let { "%.2f".format(it) } ?: "--"} g/s, " +
-                    "Throttle=${s.throttlePercent?.let { "%.1f".format(it) } ?: "--"}%, " +
-                    "Load=${s.engineLoadPercent?.let { "%.1f".format(it) } ?: "--"}%, " +
-                    "STFT=${s.stftPercent?.let { "%.1f".format(it) } ?: "--"}%, " +
-                    "LTFT=${s.ltftPercent?.let { "%.1f".format(it) } ?: "--"}%, " +
-                    "MAP=$mapVal $mapUnit, Voltage=${s.voltageV?.let { "%.2f".format(it) } ?: "--"} V"
+                    "IAT=$iat $iatUnit, MAF=${s.mafGramsPerSec?.let { "%.2f".format(Locale.US, it) } ?: "--"} g/s, " +
+                    "Throttle=${s.throttlePercent?.let { "%.1f".format(Locale.US, it) } ?: "--"}%, " +
+                    "Load=${s.engineLoadPercent?.let { "%.1f".format(Locale.US, it) } ?: "--"}%, " +
+                    "STFT=${s.stftPercent?.let { "%.1f".format(Locale.US, it) } ?: "--"}%, " +
+                    "LTFT=${s.ltftPercent?.let { "%.1f".format(Locale.US, it) } ?: "--"}%, " +
+                    "MAP=$mapVal $mapUnit, Voltage=${s.voltageV?.let { "%.2f".format(Locale.US, it) } ?: "--"} V"
             )
         }
         request.trendSummary?.let { trends ->

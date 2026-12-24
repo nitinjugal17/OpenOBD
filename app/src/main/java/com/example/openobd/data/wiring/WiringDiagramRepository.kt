@@ -126,7 +126,7 @@ class WiringDiagramRepository(
                 val path = Uri.parse(removed.uriOrUrl).path
                 if (path != null) {
                     val file = File(path)
-                    if (file.canonicalPath.startsWith(imagesDir.canonicalPath)) {
+                    if (file.canonicalPath.startsWith(imagesDir.canonicalPath + File.separator)) {
                         file.delete()
                     }
                 }
@@ -178,7 +178,7 @@ class WiringDiagramRepository(
 
                 val request = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "OpenOBD-AI-Android/1.0 (https://openobd.local; diagnostic wiring helper)")
+                    .header("User-Agent", "OpenOBD-AI-Android/1.0 (https://github.com/nitinjugal17/OpenOBD; diagnostic wiring helper)")
                     .get()
                     .build()
 

@@ -75,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.openobd.domain.alerts.TriggeredTelemetryAlert
 import com.example.openobd.domain.anomaly.AnomalyAlert
@@ -345,79 +346,95 @@ fun LiveDashboardScreen(
     ) {
         // Header Bar
         item {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
                         text = "LIVE TELEMETRY",
                         style = MaterialTheme.typography.headlineLarge,
                         color = PureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = connection.activeDevice?.name ?: "No adapter connected",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GunmetalMuted,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(8.dp))
                     StatusPill(
                         label = if (isSimulator) "SIM" else if (isConnected) "LIVE" else "IDLE",
                         color = if (isConnected) TelemetryEmerald else GunmetalMuted,
                     )
-                    if (isWideTablet) {
-                        TextButton(
-                            onClick = { forceFullFeed = false },
-                            modifier = Modifier.testTag("tablet_return_one_screen_button"),
-                        ) {
-                            Text("ONE-SCREEN", color = OfficialCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = connection.activeDevice?.name ?: "No adapter connected",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GunmetalMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isWideTablet) {
+                            TextButton(
+                                onClick = { forceFullFeed = false },
+                                modifier = Modifier.testTag("tablet_return_one_screen_button"),
+                            ) {
+                                Text("ONE-SCREEN", color = OfficialCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            IconButton(
+                                onClick = onOpenCockpit,
+                                modifier = Modifier.testTag("dashboard_cockpit_header_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Dashboard,
+                                    contentDescription = "Open fullscreen drive cockpit",
+                                    tint = OfficialCyan,
+                                )
+                            }
                         }
                         IconButton(
-                            onClick = onOpenCockpit,
-                            modifier = Modifier.testTag("dashboard_cockpit_header_button"),
+                            onClick = onOpenAlertsScreen,
+                            modifier = Modifier.testTag("dashboard_alerts_header_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Dashboard,
-                                contentDescription = "Open fullscreen drive cockpit",
-                                tint = OfficialCyan,
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "Configure audio/visual alert thresholds",
+                                tint = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else AmberWarning,
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = onOpenAlertsScreen,
-                        modifier = Modifier.testTag("dashboard_alerts_header_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.NotificationsActive,
-                            contentDescription = "Configure audio/visual alert thresholds",
-                            tint = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else AmberWarning,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenDragSuite,
-                        modifier = Modifier.testTag("dashboard_open_drag_button"),
-                    ) {
-                        Icon(Icons.Filled.Timer, contentDescription = "Open drag timing suite", tint = AmberWarning)
-                    }
-                    IconButton(
-                        onClick = { showCustomizerSheet = true },
-                        modifier = Modifier.testTag("dashboard_customize_button"),
-                    ) {
-                        Icon(Icons.Filled.DashboardCustomize, contentDescription = "Customize gauge layout", tint = OfficialCyan)
-                    }
-                    IconButton(
-                        onClick = onOpenPartCamera,
-                        modifier = Modifier.testTag("dashboard_scan_part_button"),
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = "Scan broken part", tint = SteelSilver)
-                    }
-                    IconButton(
-                        onClick = { showExportDialog = true },
-                        modifier = Modifier.testTag("dashboard_share_report_button"),
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = "Export session log or report", tint = SteelSilver)
+                        IconButton(
+                            onClick = onOpenDragSuite,
+                            modifier = Modifier.testTag("dashboard_open_drag_button"),
+                        ) {
+                            Icon(Icons.Filled.Timer, contentDescription = "Open drag timing suite", tint = AmberWarning)
+                        }
+                        IconButton(
+                            onClick = { showCustomizerSheet = true },
+                            modifier = Modifier.testTag("dashboard_customize_button"),
+                        ) {
+                            Icon(Icons.Filled.DashboardCustomize, contentDescription = "Customize gauge layout", tint = OfficialCyan)
+                        }
+                        IconButton(
+                            onClick = onOpenPartCamera,
+                            modifier = Modifier.testTag("dashboard_scan_part_button"),
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = "Scan broken part", tint = SteelSilver)
+                        }
+                        IconButton(
+                            onClick = { showExportDialog = true },
+                            modifier = Modifier.testTag("dashboard_share_report_button"),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Export session log or report", tint = SteelSilver)
+                        }
                     }
                 }
             }
@@ -1297,8 +1314,14 @@ fun LiveDashboardScreen(
             val dpfSubtitle = if (dpfSupported && dpfSnapshot != null) {
                 val parts = buildList {
                     sootPct?.let { add("Soot ${it.toInt()}%") }
-                    dpfSnapshot.diffPressureKpa?.let { add("ΔP ${UnitFormatter.formatPressure(it, unitSystem)}") }
-                    dpfSnapshot.inletTempC?.let { add(UnitFormatter.formatTemp(it, unitSystem)) }
+                    dpfSnapshot.diffPressureKpa?.let {
+                        val (v, u) = UnitFormatter.formatPressure(it, unitSystem)
+                        add("ΔP $v $u")
+                    }
+                    dpfSnapshot.inletTempC?.let {
+                        val (v, u) = UnitFormatter.formatTemp(it, unitSystem)
+                        add("$v $u")
+                    }
                 }
                 if (parts.isNotEmpty()) parts.joinToString(" · ") else dpfSnapshot.dataSourceNote
             } else {
@@ -1414,7 +1437,7 @@ fun LiveDashboardScreen(
                             )
                             Text(
                                 text = if (battV != null) {
-                                    "${"%.2f".format(battV)} V OBD · KONNWEI / Open-HW BLE"
+                                    "${"%.2f".format(java.util.Locale.US, battV)} V OBD · KONNWEI / Open-HW BLE"
                                 } else {
                                     "KONNWEI BK/KW, BM2/BM6 & ESP32/INA226 BLE"
                                 },

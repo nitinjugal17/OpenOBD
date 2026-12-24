@@ -54,7 +54,7 @@ data class MetricStats(
 ) {
     fun format(decimals: Int = 1): String {
         val pattern = "%.${decimals}f"
-        return "min ${pattern.format(min)} / avg ${pattern.format(avg)} / max ${pattern.format(max)}"
+        return "min ${pattern.format(java.util.Locale.US, min)} / avg ${pattern.format(java.util.Locale.US, avg)} / max ${pattern.format(java.util.Locale.US, max)}"
     }
 }
 

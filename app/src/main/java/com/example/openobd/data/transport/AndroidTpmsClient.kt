@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -106,7 +107,7 @@ class AndroidTpmsClient(private val context: Context) {
                     if (reading != null && (isTpms || mfgData.keyAt(i) == 0x00AC || mfgData.keyAt(i) == 0x0100)) {
                         decodedAdv = true
                         _readings.tryEmit(reading)
-                        _rawLogs.tryEmit("ADV ${name}: ${reading.position.shortLabel} ${"%.1f".format(reading.pressurePsi)} PSI · ${reading.temperatureC.toInt()}°C")
+                        _rawLogs.tryEmit("ADV ${name}: ${reading.position.shortLabel} ${"%.1f".format(Locale.US, reading.pressurePsi)} PSI · ${reading.temperatureC.toInt()}°C")
                         if (_connectionStatus.value == TpmsConnectionStatus.SCANNING) {
                             _connectionStatus.value = TpmsConnectionStatus.CONNECTED_BLE
                             _statusMessage.value = "Receiving live BLE TPMS sensor broadcasts."
@@ -145,8 +146,14 @@ class AndroidTpmsClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (activeGatt !== null && activeGatt !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        _connectionStatus.value = TpmsConnectionStatus.ERROR
+                        _statusMessage.value = "TPMS GATT connection failed (status=$status)."
+                        return
+                    }
                     _rawLogs.tryEmit("SYS: TPMS GATT connected, discovering services…")
                     gatt.discoverServices()
                 }
@@ -164,6 +171,7 @@ class AndroidTpmsClient(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (activeGatt !== null && activeGatt !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 _connectionStatus.value = TpmsConnectionStatus.ERROR
                 _statusMessage.value = "TPMS service discovery failed ($status)."
@@ -176,7 +184,8 @@ class AndroidTpmsClient(private val context: Context) {
                     (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 ||
                         (it.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
                 } ?: gatt.services.flatMap { it.characteristics }.firstOrNull {
-                    (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                    (it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0 ||
+                        (it.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
                 }
 
             if (notifyChar == null) {
@@ -185,12 +194,17 @@ class AndroidTpmsClient(private val context: Context) {
                 return
             }
             gatt.setCharacteristicNotification(notifyChar, true)
+            val enableVal = if ((notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            } else {
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            }
             notifyChar.getDescriptor(CCCD_UUID)?.let { cccd ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
+                    gatt.writeDescriptor(cccd, enableVal) == BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
-                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    cccd.value = enableVal
                     @Suppress("DEPRECATION")
                     gatt.writeDescriptor(cccd)
                 }
@@ -214,26 +228,30 @@ class AndroidTpmsClient(private val context: Context) {
         if (bytes.isEmpty()) return
         val text = bytes.toString(Charsets.UTF_8)
         if (text.any { it == '{' || it == '=' || it == ',' }) {
-            asciiBuffer.append(text)
-            while (asciiBuffer.indexOf('\n') >= 0) {
-                val idx = asciiBuffer.indexOf('\n')
-                val line = asciiBuffer.substring(0, idx).trim()
-                asciiBuffer.delete(0, idx + 1)
-                if (line.isNotEmpty()) {
-                    _rawLogs.tryEmit("RX: $line")
-                    TpmsProtocolParser.parseOpenHardwareLine(line)?.let(_readings::tryEmit)
+            val completeLines = mutableListOf<String>()
+            synchronized(asciiBuffer) {
+                asciiBuffer.append(text)
+                while (asciiBuffer.indexOf('\n') >= 0) {
+                    val idx = asciiBuffer.indexOf('\n')
+                    val line = asciiBuffer.substring(0, idx).trim()
+                    asciiBuffer.delete(0, idx + 1)
+                    if (line.isNotEmpty()) completeLines.add(line)
+                }
+                if (asciiBuffer.length > 256) {
+                    val line = asciiBuffer.toString().trim()
+                    asciiBuffer.clear()
+                    if (line.isNotEmpty()) completeLines.add(line)
                 }
             }
-            if (asciiBuffer.length > 256) {
-                val line = asciiBuffer.toString().trim()
-                asciiBuffer.clear()
+            for (line in completeLines) {
+                _rawLogs.tryEmit("RX: $line")
                 TpmsProtocolParser.parseOpenHardwareLine(line)?.let(_readings::tryEmit)
             }
             return
         }
         val reading = TpmsProtocolParser.parseManufacturerAdvertisement(bytes, "GATT")
         if (reading != null) {
-            _rawLogs.tryEmit("RX-BIN: ${reading.position.shortLabel} ${"%.1f".format(reading.pressurePsi)} PSI")
+            _rawLogs.tryEmit("RX-BIN: ${reading.position.shortLabel} ${"%.1f".format(Locale.US, reading.pressurePsi)} PSI")
             _readings.tryEmit(reading)
         }
     }
@@ -302,7 +320,7 @@ class AndroidTpmsClient(private val context: Context) {
             activeGatt?.close()
         }
         activeGatt = null
-        asciiBuffer.clear()
+        synchronized(asciiBuffer) { asciiBuffer.clear() }
         if (_connectionStatus.value == TpmsConnectionStatus.CONNECTED_BLE ||
             _connectionStatus.value == TpmsConnectionStatus.CONNECTING
         ) {

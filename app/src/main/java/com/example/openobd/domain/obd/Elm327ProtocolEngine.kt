@@ -288,8 +288,25 @@ class Elm327ProtocolEngine(
     }
 
     suspend fun clearDtcs(): Boolean {
-        val resp = sendCommand("04", timeoutMs = 3_000L, retries = 0).uppercase()
-        return resp.contains("44") || resp.contains("OK")
+        val resp = sendCommand("04", timeoutMs = 3_000L, retries = 0)
+        return isPositiveClearResponse(resp)
+    }
+
+    private fun isPositiveClearResponse(rawResponse: String): Boolean {
+        val upper = rawResponse.uppercase().trim()
+        if (upper.isBlank() ||
+            upper.contains("ERROR") ||
+            upper.contains("UNABLE") ||
+            upper.contains("NO DATA") ||
+            upper.contains("TIMEOUT") ||
+            upper.contains("DISCONNECTED")
+        ) {
+            return false
+        }
+        val compact = upper.replace(Regex("\\s+"), "")
+        if (compact.startsWith("7F") || compact.contains("7F04")) return false
+        return upper == "OK" || Regex("""\b44\b""").containsMatchIn(upper) || compact == "44" ||
+            compact.startsWith("44") || Regex("""7E[8-F][0-9A-F]{2}44""").containsMatchIn(compact)
     }
 
     /**
@@ -523,11 +540,11 @@ class Elm327ProtocolEngine(
 
         // Issue Mode 04 with 1 retry to handle older ISO/KWP ECUs or momentary busy frames
         var clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 1).uppercase()
-        var clearConfirmed = clearResp.contains("44") || clearResp.contains("OK")
+        var clearConfirmed = isPositiveClearResponse(clearResp)
         if (!clearConfirmed) {
             delay(300L)
             clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 0).uppercase()
-            clearConfirmed = clearResp.contains("44") || clearResp.contains("OK")
+            clearConfirmed = isPositiveClearResponse(clearResp)
         }
 
         emit(
@@ -795,22 +812,38 @@ class Elm327ProtocolEngine(
                 delay(220)
                 val seq = "%02X".format(blk)
                 val tr = sendCommand("36${seq}DEADBEEF", retries = 0).uppercase().replace(" ", "")
+                val blockOk = tr.contains("76") && !tr.startsWith("7F")
                 val pct = 0.58f + (blk * 0.08f)
                 emit(
                     pct,
                     FlashStage(
                         "Transfer Firmware Blocks",
                         "36",
-                        if (blk == 4 && tr.contains("76")) FlashStageStatus.DONE else FlashStageStatus.RUNNING,
-                        "Block $blk/4 (${blk * 25}%) acknowledged",
+                        when {
+                            !blockOk -> FlashStageStatus.FAILED
+                            blk == 4 -> FlashStageStatus.DONE
+                            else -> FlashStageStatus.RUNNING
+                        },
+                        if (blockOk) "Block $blk/4 (${blk * 25}%) acknowledged" else "Block $blk/4 rejected ($tr)",
                     ),
                 )
+                if (!blockOk) return Triple(false, null, null)
             }
 
             // 7. TransferExit & Hard Reset + Verify Cal ID / CVN
             val calTag = firmware.detectedCalHint ?: "SIM-FLASH-${firmware.crc32Hex.take(4)}"
             val exitResp = sendCommand("37$calTag", retries = 0).uppercase().replace(" ", "")
-            emit(0.94f, FlashStage("Transfer Exit & Checksum", "37", if (exitResp.contains("77")) FlashStageStatus.DONE else FlashStageStatus.FAILED, "ECU verified ${firmware.shortSha256}"))
+            val exitOk = exitResp.contains("77") && !exitResp.startsWith("7F")
+            emit(
+                0.94f,
+                FlashStage(
+                    "Transfer Exit & Checksum",
+                    "37",
+                    if (exitOk) FlashStageStatus.DONE else FlashStageStatus.FAILED,
+                    if (exitOk) "ECU verified ${firmware.shortSha256}" else "TransferExit rejected ($exitResp)",
+                ),
+            )
+            if (!exitOk) return Triple(false, null, null)
 
             sendCommand("1101", retries = 0)
             delay(200)
@@ -890,12 +923,14 @@ class Elm327ProtocolEngine(
                         ""
                     }
                     val upperFb = rawFallback.uppercase().replace(" ", "")
+                    val positiveFb = upperFb.contains("43") && !upperFb.startsWith("7F") &&
+                        !upperFb.contains("NODATA") && !upperFb.contains("ERROR")
                     val dtcs = when {
                         responded19 -> DtcSeverityClassifier.decodeUds1902Response(raw19)
-                        upperFb.contains("43") -> DtcDecoder.decodeResponse(DtcMode.STORED_03, rawFallback)
+                        positiveFb -> DtcDecoder.decodeResponse(DtcMode.STORED_03, rawFallback)
                         else -> emptyList()
                     }
-                    val responded = responded19 || upperFb.contains("43")
+                    val responded = responded19 || positiveFb
                     val findings = dtcs.map { dtc ->
                         val (sev, advice) = DtcSeverityClassifier.classify(dtc, target.id)
                         ModuleDtcFinding(target.id, target.name, dtc, sev, advice)
@@ -1217,9 +1252,12 @@ class Elm327ProtocolEngine(
     suspend fun executeDpfAdaptationReset(): Pair<Boolean, String> {
         return try {
             sendCommand("ATSH7E0", timeoutMs = 1_000L, retries = 0)
-            sendCommand("1003", timeoutMs = 1_500L, retries = 0)
+            val sessResp = sendCommand("1003", timeoutMs = 1_500L, retries = 0).uppercase().replace(" ", "")
+            if (!sessResp.contains("5003") || sessResp.startsWith("7F")) {
+                return false to "ECU rejected Extended Session 1003 ($sessResp)."
+            }
             val resp = sendCommand("31010F02", timeoutMs = 2_000L, retries = 0).uppercase().replace(" ", "")
-            if (resp.contains("7101")) {
+            if (resp.contains("7101") && !resp.startsWith("7F")) {
                 true to "DPF ash counter & differential pressure adaptation reset."
             } else {
                 false to "Reset rejected or unsupported by ECU ($resp)."

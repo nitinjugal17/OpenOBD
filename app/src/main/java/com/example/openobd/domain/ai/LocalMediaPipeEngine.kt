@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hardware-aware offline on-device LLM engine powered by MediaPipe LLM Inference
@@ -38,6 +39,7 @@ class LocalMediaPipeEngine(
     override val backend: ActiveAiBackend = ActiveAiBackend.LOCAL_MEDIAPIPE
 
     private val mutex = Mutex()
+    private val pendingUnload = AtomicBoolean(false)
     private var loadedPath: String? = null
     private var loadedMaxTokens: Int = 0
     private var loadedBackendPref: LocalLlmBackend? = null
@@ -53,7 +55,7 @@ class LocalMediaPipeEngine(
         val path = modelPathProvider().trim()
         val file = path.takeIf { it.isNotEmpty() }?.let { File(it) }
         val exists = file != null && file.exists() && file.canRead()
-        val size = if (exists) file!!.length() else 0L
+        val size = if (exists) file.length() else 0L
         _runtimeStatus.value = _runtimeStatus.value.copy(
             fileSizeBytes = size,
             fileReadable = exists,
@@ -73,6 +75,7 @@ class LocalMediaPipeEngine(
             }
 
             mutex.withLock {
+                pendingUnload.set(false)
                 when (val loadResult = ensureLoadedUnsafe(modelPath, onStatus)) {
                     is LoadOutcome.Ready -> _runtimeStatus.value
                     is LoadOutcome.Failure -> {
@@ -238,6 +241,9 @@ class LocalMediaPipeEngine(
                 )
             } finally {
                 runCatching { session?.close() }
+                if (pendingUnload.compareAndSet(true, false)) {
+                    performUnloadUnsafe()
+                }
             }
         }
     }
@@ -413,6 +419,20 @@ class LocalMediaPipeEngine(
     }
 
     fun unload() {
+        if (mutex.tryLock()) {
+            try {
+                pendingUnload.set(false)
+                performUnloadUnsafe()
+            } finally {
+                mutex.unlock()
+            }
+        } else {
+            // Defer unloading until the active inference finishes so native pointers are never freed mid-call.
+            pendingUnload.set(true)
+        }
+    }
+
+    private fun performUnloadUnsafe() {
         closeUnsafe()
         val path = modelPathProvider().trim()
         val file = path.takeIf { it.isNotEmpty() }?.let { File(it) }
@@ -420,7 +440,7 @@ class LocalMediaPipeEngine(
         _runtimeStatus.value = LocalModelRuntimeStatus(
             phase = LocalEnginePhase.UNLOADED,
             activeBackendLabel = "Unloaded from RAM",
-            fileSizeBytes = if (exists) file!!.length() else 0L,
+            fileSizeBytes = if (exists) file.length() else 0L,
             fileReadable = exists,
             lastNotice = "Model unloaded from RAM to free device memory.",
         )
@@ -433,7 +453,16 @@ class LocalMediaPipeEngine(
     }
 
     fun close() {
-        closeUnsafe()
+        if (mutex.tryLock()) {
+            try {
+                pendingUnload.set(false)
+                closeUnsafe()
+            } finally {
+                mutex.unlock()
+            }
+        } else {
+            pendingUnload.set(true)
+        }
     }
 
     private fun closeUnsafe() {

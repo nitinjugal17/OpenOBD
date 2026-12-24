@@ -1,5 +1,6 @@
 package com.example.openobd.domain.anomaly
 
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -93,7 +94,7 @@ class LiveAnomalyDetector(
                 severity = AnomalySeverity.CRITICAL,
                 title = "Engine Overheating",
                 summary = "Coolant exceeded 105°C. Safely pull over to inspect radiator fan, coolant level, and thermostat.",
-                evidenceReading = "ECT ${"%.1f".format(coolant)}°C (threshold > 105°C)",
+                evidenceReading = "ECT ${"%.1f".format(Locale.US, coolant)}°C (threshold > 105°C)",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
@@ -109,7 +110,7 @@ class LiveAnomalyDetector(
                 severity = AnomalySeverity.WARNING,
                 title = "Thermostat May Be Stuck Open",
                 summary = "Engine has run > 8 minutes but coolant remains below 65°C, causing rich running and poor heater output.",
-                evidenceReading = "ECT ${"%.1f".format(coolant)}°C after ${elapsedMs / 60_000L}m runtime",
+                evidenceReading = "ECT ${"%.1f".format(Locale.US, coolant)}°C after ${elapsedMs / 60_000L}m runtime",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
@@ -135,7 +136,7 @@ class LiveAnomalyDetector(
                 } else {
                     "Combined fuel trim < -15% for ${sustainedMs / 1000L}s — check for leaking injector, stuck EVAP purge valve, or skewed MAF sensor."
                 },
-                evidenceReading = "STFT ${"%.1f".format(latest.stftPercent ?: 0.0)}% + LTFT ${"%.1f".format(latest.ltftPercent ?: 0.0)}% = ${"%.1f".format(combined)}%",
+                evidenceReading = "STFT ${"%.1f".format(Locale.US, latest.stftPercent ?: 0.0)}% + LTFT ${"%.1f".format(Locale.US, latest.ltftPercent ?: 0.0)}% = ${"%.1f".format(Locale.US, combined)}%",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
@@ -155,7 +156,7 @@ class LiveAnomalyDetector(
                 severity = AnomalySeverity.WARNING,
                 title = "Weak Battery Voltage",
                 summary = "Resting battery voltage below 12.1V with engine off — battery may be discharged or aging.",
-                evidenceReading = "${"%.2f".format(voltage)} V at 0 RPM",
+                evidenceReading = "${"%.2f".format(Locale.US, voltage)} V at 0 RPM",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
@@ -171,7 +172,7 @@ class LiveAnomalyDetector(
                 } else {
                     "Charging voltage exceeded 14.9V while running — risk of boiling battery or damaging ECU modules."
                 },
-                evidenceReading = "${"%.2f".format(voltage)} V at ${rpm.toInt()} RPM",
+                evidenceReading = "${"%.2f".format(Locale.US, voltage)} V at ${rpm.toInt()} RPM",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
@@ -227,7 +228,7 @@ class LiveAnomalyDetector(
                 severity = AnomalySeverity.WARNING,
                 title = "Implausible MAF Reading",
                 summary = "High RPM and engine load with MAF below 3.0 g/s — sensor may be contaminated, unplugged, or failing.",
-                evidenceReading = "MAF ${"%.2f".format(maf)} g/s @ ${rpm.toInt()} RPM / ${"%.0f".format(load)}% load",
+                evidenceReading = "MAF ${"%.2f".format(Locale.US, maf)} g/s @ ${rpm.toInt()} RPM / ${"%.0f".format(Locale.US, load)}% load",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )

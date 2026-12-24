@@ -182,7 +182,11 @@ data class ScreenRecordingSession(
     val durationSec: Double
         get() = if (frames.size < 2) 0.0 else ((frames.last().timestampMs - frames.first().timestampMs) / 1000.0).coerceAtLeast(0.0)
 
-    fun toJson(): String = Json { prettyPrint = true }.encodeToString(this)
+    fun toJson(): String = prettyJson.encodeToString(this)
+
+    companion object {
+        private val prettyJson = Json { prettyPrint = true }
+    }
 
     fun toCsv(): String {
         val keys = frames.flatMap { it.values.keys }.distinct().sorted()

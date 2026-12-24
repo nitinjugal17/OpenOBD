@@ -472,7 +472,7 @@ fun FullscreenDiagramViewer(
             ) {
                 Icon(Icons.Filled.ZoomIn, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(16.dp))
                 Text(
-                    text = "Pinch to zoom · Double-tap to reset (${String.format("%.1f", scale)}×)",
+                    text = "Pinch to zoom · Double-tap to reset (${String.format(java.util.Locale.US, "%.1f", scale)}×)",
                     style = MaterialTheme.typography.labelSmall,
                     color = PureWhite,
                 )
