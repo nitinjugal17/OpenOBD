@@ -7,6 +7,7 @@ enum class TransportType(val label: String) {
     BLE("BLE"),
     SPP("Classic BT"),
     WIFI("Wi-Fi TCP"),
+    USB("USB Serial"),
     SIMULATOR("Simulator"),
 }
 
@@ -26,6 +27,9 @@ data class ObdDevice(
     val rssi: Int? = null,
     val matchedSignature: String? = null,
     val isBonded: Boolean = false,
+    val usbChipset: String? = null,
+    val usbVendorId: Int? = null,
+    val usbProductId: Int? = null,
 ) {
     val isKnownObdSignature: Boolean get() = matchedSignature != null
 }

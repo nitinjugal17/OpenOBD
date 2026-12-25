@@ -117,8 +117,10 @@ class DragTimingEngine {
         }
 
         val currentGpsDistDelta = if (usingGps && gpsFix?.latitude != null && gpsFix.longitude != null) {
-            val d = if (prevGpsLat != null && prevGpsLon != null) {
-                haversineMeters(prevGpsLat!!, prevGpsLon!!, gpsFix.latitude, gpsFix.longitude)
+            val latPrev = prevGpsLat
+            val lonPrev = prevGpsLon
+            val d = if (latPrev != null && lonPrev != null) {
+                haversineMeters(latPrev, lonPrev, gpsFix.latitude, gpsFix.longitude)
             } else 0.0
             prevGpsLat = gpsFix.latitude
             prevGpsLon = gpsFix.longitude
@@ -295,9 +297,9 @@ class DragTimingEngine {
             prevElapsedSec = elapsedSec
 
             // Auto finish on quarter-mile completion
-            if (splits.quarterMileSec != null) {
+            splits.quarterMileSec?.let { qmSec ->
                 state = DragRunState.FINISHED
-                emitSnapshot(activeTag, speedKmh, splits.quarterMileSec!!, "Quarter-mile complete! Time slip ready.")
+                emitSnapshot(activeTag, speedKmh, qmSec, "Quarter-mile complete! Time slip ready.")
                 prevSpeedKmh = speedKmh
                 return lastSnapshot
             }
@@ -328,10 +330,12 @@ class DragTimingEngine {
         val z60m = splits.zeroTo60MphSec ?: interpolateCrossing(t0, t1, v0, v1, SPEED_60_MPH_KMH)
         if (tAt200KmhSec == null) tAt200KmhSec = interpolateCrossing(t0, t1, v0, v1, 200.0)
         if (tAt130MphSec == null) tAt130MphSec = interpolateCrossing(t0, t1, v0, v1, SPEED_130_MPH_KMH)
+        val t200 = tAt200KmhSec
+        val t130 = tAt130MphSec
         val roll100to200 = splits.hundredTo200KmhSec
-            ?: if (z100 != null && tAt200KmhSec != null && tAt200KmhSec!! > z100) tAt200KmhSec!! - z100 else null
+            ?: if (z100 != null && t200 != null && t200 > z100) t200 - z100 else null
         val roll60to130 = splits.sixtyTo130MphSec
-            ?: if (z60m != null && tAt130MphSec != null && tAt130MphSec!! > z60m) tAt130MphSec!! - z60m else null
+            ?: if (z60m != null && t130 != null && t130 > z60m) t130 - z60m else null
 
         splits = splits.copy(
             zeroTo60KmhSec = splits.zeroTo60KmhSec ?: interpolateCrossing(t0, t1, v0, v1, 60.0),

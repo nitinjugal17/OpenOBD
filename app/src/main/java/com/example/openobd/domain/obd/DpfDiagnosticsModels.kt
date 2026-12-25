@@ -210,7 +210,7 @@ object DpfDecoder {
         val coolantOk = coolantTempC != null && coolantTempC >= 65.0
         val speedOk = speedKmh != null && speedKmh <= 1.0
         val voltOk = batteryVoltageV == null || batteryVoltageV >= 12.2
-        val blockingCodes = activeDtcs.filter { it.code.uppercase() in setOf("P0217", "P0087", "P0520", "P0524") }
+        val blockingCodes = activeDtcs.filter { it.code.uppercase(java.util.Locale.US) in setOf("P0217", "P0087", "P0520", "P0524") }
         val dtcOk = blockingCodes.isEmpty()
         val sootWorthRegen = sootLoadPct == null || sootLoadPct >= 20.0
 
@@ -260,7 +260,7 @@ object DpfDecoder {
 
     private fun cleanHexAfterPrefix(rawResponse: String, prefixes: List<String>): String? {
         val cleaned = rawResponse
-            .uppercase()
+            .uppercase(java.util.Locale.US)
             .replace("NO DATA", "")
             .replace("SEARCHING...", "")
             .replace(Regex("[^0-9A-F]"), "")

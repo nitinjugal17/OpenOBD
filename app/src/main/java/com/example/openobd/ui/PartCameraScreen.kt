@@ -436,7 +436,7 @@ fun PartCameraScreen(
             }
         } else {
             // Post-capture review & inline Gemini Multimodal Analysis
-            val previewUri = capturedUri!!
+            val previewUri = capturedUri ?: return@Box
             val isAnalyzing = partScanState is PartScanUiState.Analyzing
             val hasResult = partScanState is PartScanUiState.Success
 

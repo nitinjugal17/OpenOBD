@@ -19,6 +19,7 @@ flowchart TD
         OBDb["ObdbSignalDecoder (v3 parser · blsb · scaling · enum · 11/29-bit rax · year selector)"]
         DBC["OpendbcParser (BO_/SG_/VAL_/CM_ · Intel/Motorola · Mux · 29-bit) · UnifiedVehicleLibraryBridge (4-way)"]
         CPX["Caruspex (TorqueExpressionEvaluator · CaruspexVinDecoder · 3-Bucket DTC Triage)"]
+        ENG["MotorsportDtcAnalyst + MotorsportAiEnhancer (AI + All 4 Libs + RAG + Telemetry)"]
         Diag["LiveAnomalyDetector · TelemetryAlertEvaluator · RollingTrendBuffer · FuelEconomyEngine"]
         Perf["DragTimingEngine · VirtualDynoEngine · LivePowerEstimator · SimulatedDrumDynoEngine · GForceProcessor · EgtAndTurbineCalculator"]
         NVH["AcousticDsp · AcousticAnalyzerEngine · WiringDiagnosticsEngine · ContinuityTestEngine"]
@@ -39,7 +40,7 @@ flowchart TD
 
     Shell --> Tabs & Tools
     Tabs & Tools --> VM
-    VM --> OBD & Honda & OBDb & DBC & CPX & Diag & Perf & NVH & BattTpms & AI & RAG & Pro & Export
+    VM --> OBD & Honda & OBDb & DBC & CPX & ENG & Diag & Perf & NVH & BattTpms & AI & RAG & Pro & Export
     VM --> Trans & Sensors & DB & Prefs & Media
     OBD --> Trans
     AI --> Prefs
@@ -63,6 +64,7 @@ flowchart TD
 | `com.example.openobd.domain.obdb` & `data.obdb` | Offline-first OBDb catalog & dynamic GitHub sync (`CC BY-SA 4.0`, `THIRD_PARTY_NOTICES.md`): bundled 940-repo index + 17-vehicle starter pack, tolerant v3 decoder, `If-None-Match` ETag delta sync, `raw.githubusercontent.com` updates, JSON validation before atomic replacement, path sanitization, and local import |
 | `com.example.openobd.domain.opendbc`, `data.opendbc` & `domain.bridge` | Offline `commaai/opendbc` archive (`MIT`, 92 DBCs, 5.6K msgs, 43.4K signals), read-only Intel/Motorola/mux/`VAL_` parser, ETag GitHub sync, custom `.dbc` import, live `ProNetworksTab` CAN Sniffer decoding, and 4-way `UnifiedVehicleLibraryBridge` across Honda HDS + OBDb (with `obdb_aliases.csv`) + opendbc + Caruspex |
 | `com.example.openobd.domain.caruspex` & `data.caruspex` | Offline `SenseiIssei/Caruspex` intelligence hub (`MIT` + upstream data licenses, `1.20 MB` total): 8,751 vehicle generations, 16,121 DTCs + 3-bucket triage, block-zlib 12,949 RDW/NHTSA recalls, 35 brand ECU maps, 35 EV/brand Torque PID packs (`TorqueExpressionEvaluator`), ISO 3779 VIN & JDM frame decoder, and 198 English service reset guides |
+| `com.example.openobd.domain.dtc` & `ui.dtc` | AI + all-local-libs Race Engineer DTC Analyzer: unites Core DB, Caruspex, Honda HDS, OBDb PIDs, opendbc CAN frames, User PDF Manuals RAG, live telemetry & paired DTC correlation into plain motorsport terminology, pit-wall flags, ranked exact fixes, interactive checklist, and grounded `AiDiagnosticRouter` enhancement |
 | `com.example.openobd.domain.pro` | Custom parameter screen designer/recorder, CAN monitor parser, DoIP (`ISO 13400`) UDP/TCP helper, KWP2000 (`ISO 14230`) helper, ZIP-safe `ecu.zip`/XML importer, plugin/PyCLI runner, 15-language gettext `.po` engine |
 
 ## Threading, Concurrency & Safety Model

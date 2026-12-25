@@ -809,15 +809,15 @@ private fun SingleSeriesLane(
                     drawCircle(color = skin.textPrimary, radius = 3.dp.toPx(), center = tip)
                 }
 
-                if (scrubOffset != null) {
+                scrubOffset?.let { s ->
                     drawLine(
                         color = skin.textPrimary.copy(alpha = 0.65f),
-                        start = Offset(scrubOffset!!.x, 0f),
-                        end = Offset(scrubOffset!!.x, h),
+                        start = Offset(s.x, 0f),
+                        end = Offset(s.x, h),
                         strokeWidth = 1.2.dp.toPx(),
                     )
-                    drawCircle(color = accent, radius = 5.dp.toPx(), center = scrubOffset!!)
-                    drawCircle(color = skin.textPrimary, radius = 2.5.dp.toPx(), center = scrubOffset!!)
+                    drawCircle(color = accent, radius = 5.dp.toPx(), center = s)
+                    drawCircle(color = skin.textPrimary, radius = 2.5.dp.toPx(), center = s)
                 }
             }
         }
@@ -930,9 +930,9 @@ private fun OverlayMultiSeriesCanvas(
                 if (coords.isNotEmpty()) {
                     drawCircle(color = color, radius = 4.dp.toPx(), center = coords.last())
                 }
-                if (scrubPt != null) {
-                    drawCircle(color = color, radius = 5.5.dp.toPx(), center = scrubPt!!)
-                    drawCircle(color = skin.textPrimary, radius = 2.5.dp.toPx(), center = scrubPt!!)
+                scrubPt?.let { sp ->
+                    drawCircle(color = color, radius = 5.5.dp.toPx(), center = sp)
+                    drawCircle(color = skin.textPrimary, radius = 2.5.dp.toPx(), center = sp)
                 }
             }
 

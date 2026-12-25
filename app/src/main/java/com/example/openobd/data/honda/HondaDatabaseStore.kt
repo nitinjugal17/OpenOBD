@@ -80,6 +80,7 @@ class HondaDatabaseStore private constructor(
                     SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
                 ).also { verifyRequiredTables(it) }
             } catch (firstErr: Exception) {
+                if (firstErr is kotlinx.coroutines.CancellationException) throw firstErr
                 runCatching { dbFile.delete() }
                 dbFile = extractBundledDatabase(ctx, forceReextract = true)
                 SQLiteDatabase.openDatabase(

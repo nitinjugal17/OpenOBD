@@ -112,7 +112,7 @@ class Elm327ProtocolEngine(
                 transport.sendCommand(command)
                 val result = withTimeoutOrNull(timeoutMs) { deferred.await() } ?: "TIMEOUT"
                 lastResult = result
-                val upper = result.uppercase()
+                val upper = result.uppercase(java.util.Locale.US)
                 val shouldRetry = (upper.contains("BUS INIT") && upper.contains("ERROR")) ||
                     upper == "NO DATA" ||
                     upper.contains("UNABLE TO CONNECT")
@@ -249,7 +249,7 @@ class Elm327ProtocolEngine(
         }
         fun parseBytes(raw: String?, prefix: String): List<Int>? {
             if (raw == null) return null
-            val clean = raw.uppercase().replace(Regex("[^0-9A-F]"), "")
+            val clean = raw.uppercase(java.util.Locale.US).replace(Regex("[^0-9A-F]"), "")
             val idx = clean.indexOf(prefix)
             if (idx < 0) return null
             val rest = clean.substring(idx + prefix.length)
@@ -293,7 +293,7 @@ class Elm327ProtocolEngine(
     }
 
     private fun isPositiveClearResponse(rawResponse: String): Boolean {
-        val upper = rawResponse.uppercase().trim()
+        val upper = rawResponse.uppercase(java.util.Locale.US).trim()
         if (upper.isBlank() ||
             upper.contains("ERROR") ||
             upper.contains("UNABLE") ||
@@ -438,7 +438,7 @@ class Elm327ProtocolEngine(
             cvn = cvn,
             ecuName = ecuName,
             protocolName = dp,
-            protocolCode = dpn.uppercase().removePrefix("A").take(1).ifBlank { "0" },
+            protocolCode = dpn.uppercase(java.util.Locale.US).removePrefix("A").take(1).ifBlank { "0" },
             adapterVersion = adapterVersion,
             batteryVoltageV = voltage,
             obdStandardLabel = obdStd,
@@ -539,11 +539,11 @@ class Elm327ProtocolEngine(
         )
 
         // Issue Mode 04 with 1 retry to handle older ISO/KWP ECUs or momentary busy frames
-        var clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 1).uppercase()
+        var clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 1).uppercase(java.util.Locale.US)
         var clearConfirmed = isPositiveClearResponse(clearResp)
         if (!clearConfirmed) {
             delay(300L)
-            clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 0).uppercase()
+            clearResp = sendCommand("04", timeoutMs = 4_000L, retries = 0).uppercase(java.util.Locale.US)
             clearConfirmed = isPositiveClearResponse(clearResp)
         }
 
@@ -676,7 +676,7 @@ class Elm327ProtocolEngine(
     suspend fun probeBodyLockCapability(): Pair<EcuLockCapability, Boolean?> {
         return try {
             sendCommand("ATSH7C0", retries = 0)
-            val resp = sendCommand("22F010", timeoutMs = 2_000L, retries = 0).uppercase()
+            val resp = sendCommand("22F010", timeoutMs = 2_000L, retries = 0).uppercase(java.util.Locale.US)
             when {
                 resp.contains("62F010") -> {
                     val locked = resp.endsWith("01")
@@ -696,8 +696,8 @@ class Elm327ProtocolEngine(
     suspend fun sendBodyControlCommand(udsHex: String, expectedAckPrefix: String): Pair<Boolean, String> {
         return try {
             sendCommand("ATSH7C0", retries = 0)
-            val resp = sendCommand(udsHex, timeoutMs = 2_500L, retries = 0).uppercase()
-            val ok = resp.replace(" ", "").contains(expectedAckPrefix.uppercase())
+            val resp = sendCommand(udsHex, timeoutMs = 2_500L, retries = 0).uppercase(java.util.Locale.US)
+            val ok = resp.replace(" ", "").contains(expectedAckPrefix.uppercase(java.util.Locale.US))
             ok to resp
         } finally {
             runCatching { sendCommand("ATSH7DF", retries = 0) }
@@ -709,7 +709,7 @@ class Elm327ProtocolEngine(
      * Returns pair(normalizedTx, rawRx).
      */
     suspend fun executeTerminalCommand(rawCommand: String, timeoutMs: Long = 4_000L): Pair<String, String> {
-        val tx = rawCommand.trim().uppercase().replace(Regex("\\s+"), "")
+        val tx = rawCommand.trim().uppercase(java.util.Locale.US).replace(Regex("\\s+"), "")
         if (tx.isEmpty()) return "" to ""
         val rx = sendCommand(tx, timeoutMs = timeoutMs, retries = 0)
         return tx to rx
@@ -729,7 +729,7 @@ class Elm327ProtocolEngine(
 
         try {
             sendCommand("ATSH7E0", retries = 0)
-            val extResp = sendCommand("1003", timeoutMs = 2_500L, retries = 0).uppercase().replace(" ", "")
+            val extResp = sendCommand("1003", timeoutMs = 2_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             extendedOk = extResp.contains("5003")
             summaryParts.add(if (extendedOk) "Extended Session (1003): OK" else "Extended Session (1003): ${extResp.ifBlank { "NO DATA" }}")
 
@@ -737,7 +737,7 @@ class Elm327ProtocolEngine(
             swVer = decodeUdsDidAscii("22F188", "62F188")
             udsVin = decodeUdsDidAscii("22F190", "62F190")
 
-            val seedResp = sendCommand("2701", timeoutMs = 2_500L, retries = 0).uppercase().replace(" ", "")
+            val seedResp = sendCommand("2701", timeoutMs = 2_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             if (seedResp.contains("6701")) {
                 seedHex = seedResp.substringAfter("6701").take(16).ifBlank { null }
                 summaryParts.add("Security Seed (2701): ${seedHex ?: "RECEIVED"}")
@@ -782,36 +782,36 @@ class Elm327ProtocolEngine(
             sendCommand("ATSH7E0", retries = 0)
 
             // 1. Extended Session
-            val s1 = sendCommand("1003", retries = 0).uppercase().replace(" ", "")
+            val s1 = sendCommand("1003", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             emit(0.12f, FlashStage("Extended Session", "1003", if (s1.contains("5003")) FlashStageStatus.DONE else FlashStageStatus.FAILED, if (s1.contains("5003")) "RX: $s1" else "Session rejected"))
             if (!s1.contains("5003")) return Triple(false, null, null)
 
             // 2. Disable DTC logging during flash
-            val s2 = sendCommand("8502", retries = 0).uppercase().replace(" ", "")
+            val s2 = sendCommand("8502", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             emit(0.24f, FlashStage("Suppress DTC Logging", "8502", FlashStageStatus.DONE, "RX: $s2"))
 
             // 3. Programming / Bootloader Session
-            val s3 = sendCommand("1002", retries = 0).uppercase().replace(" ", "")
+            val s3 = sendCommand("1002", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             emit(0.36f, FlashStage("Programming Session", "1002", if (s3.contains("5002")) FlashStageStatus.DONE else FlashStageStatus.FAILED, "Bootloader active ($s3)"))
             if (!s3.contains("5002")) return Triple(false, null, null)
 
             // 4. SecurityAccess Seed/Key
-            val seed = sendCommand("2701", retries = 0).uppercase().replace(" ", "")
-            val key = sendCommand("2702SIMKEY01", retries = 0).uppercase().replace(" ", "")
+            val seed = sendCommand("2701", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
+            val key = sendCommand("2702SIMKEY01", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             emit(0.48f, FlashStage("Security Access (Sim Key)", "2701 / 2702", if (key.contains("6702")) FlashStageStatus.DONE else FlashStageStatus.FAILED, "Seed ${seed.substringAfter("6701", "?")} → Unlocked"))
             if (!key.contains("6702")) return Triple(false, null, null)
 
             // 5. RequestDownload
-            val sizeHex = firmware.sizeBytes.coerceIn(1L, 0xFFFFFFL).toString(16).uppercase().padStart(6, '0')
-            val dl = sendCommand("34004400000000$sizeHex", retries = 0).uppercase().replace(" ", "")
+            val sizeHex = firmware.sizeBytes.coerceIn(1L, 0xFFFFFFL).toString(16).uppercase(java.util.Locale.US).padStart(6, '0')
+            val dl = sendCommand("34004400000000$sizeHex", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             emit(0.58f, FlashStage("Request Download", "34", if (dl.contains("74")) FlashStageStatus.DONE else FlashStageStatus.FAILED, "CRC ${firmware.crc32Hex} · ${firmware.sizeBytes} B"))
             if (!dl.contains("74")) return Triple(false, null, null)
 
             // 6. TransferData blocks (simulated 4-chunk stream with progress)
             for (blk in 1..4) {
                 delay(220)
-                val seq = "%02X".format(blk)
-                val tr = sendCommand("36${seq}DEADBEEF", retries = 0).uppercase().replace(" ", "")
+                val seq = "%02X".format(java.util.Locale.US, blk)
+                val tr = sendCommand("36${seq}DEADBEEF", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
                 val blockOk = tr.contains("76") && !tr.startsWith("7F")
                 val pct = 0.58f + (blk * 0.08f)
                 emit(
@@ -832,7 +832,7 @@ class Elm327ProtocolEngine(
 
             // 7. TransferExit & Hard Reset + Verify Cal ID / CVN
             val calTag = firmware.detectedCalHint ?: "SIM-FLASH-${firmware.crc32Hex.take(4)}"
-            val exitResp = sendCommand("37$calTag", retries = 0).uppercase().replace(" ", "")
+            val exitResp = sendCommand("37$calTag", retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             val exitOk = exitResp.contains("77") && !exitResp.startsWith("7F")
             emit(
                 0.94f,
@@ -915,14 +915,14 @@ class Elm327ProtocolEngine(
                 } else {
                     sendCommand("ATSH${target.txHeader}", timeoutMs = 1_000L, retries = 0)
                     val raw19 = sendCommand("190209", timeoutMs = 1_300L, retries = 0)
-                    val upper19 = raw19.uppercase().replace(" ", "")
+                    val upper19 = raw19.uppercase(java.util.Locale.US).replace(" ", "")
                     val responded19 = upper19.contains("5902")
                     val rawFallback = if (!responded19 && (upper19.isBlank() || upper19.contains("NODATA") || upper19.contains("7F19"))) {
                         sendCommand("03", timeoutMs = 1_000L, retries = 0)
                     } else {
                         ""
                     }
-                    val upperFb = rawFallback.uppercase().replace(" ", "")
+                    val upperFb = rawFallback.uppercase(java.util.Locale.US).replace(" ", "")
                     val positiveFb = upperFb.contains("43") && !upperFb.startsWith("7F") &&
                         !upperFb.contains("NODATA") && !upperFb.contains("ERROR")
                     val dtcs = when {
@@ -990,7 +990,7 @@ class Elm327ProtocolEngine(
         var (inletTemp, outletTemp) = DpfDecoder.decodeDpfTempsC(tempRaw)
         val egt1 = DpfDecoder.decodeEgtTempC(egtRaw)
         var sootPct = DpfDecoder.decodePercentDid(sootRaw01, listOf("418B"))
-        var regenActive = sootRaw01.uppercase().replace(" ", "").let {
+        var regenActive = sootRaw01.uppercase(java.util.Locale.US).replace(" ", "").let {
             val idx = it.indexOf("418B")
             idx >= 0 && it.length >= idx + 8 && it.substring(idx + 6, idx + 8) == "01"
         }
@@ -1148,7 +1148,7 @@ class Elm327ProtocolEngine(
             // Step 3: Extended Diagnostic Session
             updateStep(2, CleanupStepStatus.RUNNING, "Switching to ECM extended session…")
             sendCommand("ATSH7E0", timeoutMs = 1_000L, retries = 0)
-            val sessResp = sendCommand("1003", timeoutMs = 2_000L, retries = 0).uppercase().replace(" ", "")
+            val sessResp = sendCommand("1003", timeoutMs = 2_000L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             if (!sessResp.contains("5003")) {
                 updateStep(2, CleanupStepStatus.WARNING, "ECU rejected 1003 ($sessResp) — gateway/security seed may be required.")
                 return DpfCleanupReport(
@@ -1166,7 +1166,7 @@ class Elm327ProtocolEngine(
 
             // Step 4: Start & monitor routine
             updateStep(3, CleanupStepStatus.RUNNING, "Sending DPF regeneration routine (31 01 0F 01)…")
-            val startResp = sendCommand("31010F01", timeoutMs = 2_500L, retries = 0).uppercase().replace(" ", "")
+            val startResp = sendCommand("31010F01", timeoutMs = 2_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             if (!startResp.contains("7101")) {
                 updateStep(3, CleanupStepStatus.ERROR, "Routine unsupported/rejected ($startResp).")
                 return DpfCleanupReport(
@@ -1185,7 +1185,7 @@ class Elm327ProtocolEngine(
             var finished = false
             for (cycle in 1..6) {
                 delay(280L)
-                val pollResp = sendCommand("31030F01", timeoutMs = 1_500L, retries = 0).uppercase().replace(" ", "")
+                val pollResp = sendCommand("31030F01", timeoutMs = 1_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
                 val liveSnap = readDpfSnapshot(knownFuelTypeLabel = "Diesel", knownCompressionIgnition = true)
                 after = liveSnap
                 peakTemp = maxOf(peakTemp, liveSnap.inletTempC ?: 0.0, liveSnap.outletTempC ?: 0.0)
@@ -1252,11 +1252,11 @@ class Elm327ProtocolEngine(
     suspend fun executeDpfAdaptationReset(): Pair<Boolean, String> {
         return try {
             sendCommand("ATSH7E0", timeoutMs = 1_000L, retries = 0)
-            val sessResp = sendCommand("1003", timeoutMs = 1_500L, retries = 0).uppercase().replace(" ", "")
+            val sessResp = sendCommand("1003", timeoutMs = 1_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             if (!sessResp.contains("5003") || sessResp.startsWith("7F")) {
                 return false to "ECU rejected Extended Session 1003 ($sessResp)."
             }
-            val resp = sendCommand("31010F02", timeoutMs = 2_000L, retries = 0).uppercase().replace(" ", "")
+            val resp = sendCommand("31010F02", timeoutMs = 2_000L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
             if (resp.contains("7101") && !resp.startsWith("7F")) {
                 true to "DPF ash counter & differential pressure adaptation reset."
             } else {
@@ -1332,12 +1332,12 @@ class Elm327ProtocolEngine(
                 val detected = VinAndEcuDecoder.parseDetectedCanModules(hdrRaw)
                 detected.forEach { entry ->
                     val parts = entry.split("·", limit = 2)
-                    val headerId = parts.firstOrNull()?.trim()?.uppercase().orEmpty()
+                    val headerId = parts.firstOrNull()?.trim()?.uppercase(java.util.Locale.US).orEmpty()
                     val labelName = parts.getOrNull(1)?.trim().takeUnless { it.isNullOrBlank() } ?: "Detected ECU $headerId"
                     val alreadyKnown = modules.any { it.rxHeader.equals(headerId, ignoreCase = true) }
                     if (!alreadyKnown && headerId.length == 3) {
                         val rxVal = headerId.toIntOrNull(16)
-                        val txVal = if (rxVal != null && rxVal >= 8) "%03X".format(rxVal - 8) else headerId
+                        val txVal = if (rxVal != null && rxVal >= 8) "%03X".format(java.util.Locale.US, rxVal - 8) else headerId
                         extraModules.add(
                             EcuModuleTarget(
                                 id = "ECU_$headerId",
@@ -1470,7 +1470,7 @@ class Elm327ProtocolEngine(
     }
 
     private suspend fun decodeUdsDidAscii(cmd: String, expectedPrefix: String): String? {
-        val resp = sendCommand(cmd, timeoutMs = 2_000L, retries = 0).uppercase().replace(" ", "")
+        val resp = sendCommand(cmd, timeoutMs = 2_000L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
         val idx = resp.indexOf(expectedPrefix)
         if (idx < 0) return null
         val hex = resp.substring(idx + expectedPrefix.length)
@@ -1540,6 +1540,7 @@ class Elm327ProtocolEngine(
                 summary = summary,
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             com.example.openobd.domain.honda.HondaLiveProbeReport(
                 usedFunctionalFallback = usedFunctional,
                 protocolUsed = protocol,
@@ -1643,6 +1644,7 @@ class Elm327ProtocolEngine(
                 )
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             com.example.openobd.domain.obdb.ObdbLiveReadResult(
                 command = command,
                 rawResponse = "",

@@ -84,7 +84,7 @@ class SimulatedElm327Transport(
     }
 
     override suspend fun sendCommand(rawCommand: String) {
-        val cmd = rawCommand.trim().uppercase().replace(" ", "")
+        val cmd = rawCommand.trim().uppercase(java.util.Locale.US).replace(" ", "")
         val scenario = scenarioProvider()
         if (scenario != lastScenario) {
             dtcsCleared = false
@@ -133,7 +133,7 @@ class SimulatedElm327Transport(
         }
 
         // Simulated additional CAN ECU modules responding to UDS Service 0x19 02 09 and read-only DIDs
-        if (activeHeader in setOf("7E1", "7E2", "7E3", "7E4", "7E5", "720")) {
+        if (activeHeader in setOf("7E1", "7E2", "7E3", "7E4", "7E5", "720", "760", "7A0", "7D1", "7D4", "7D2", "7B0", "780", "750", "7B3")) {
             return when (cmd) {
                 "190209" -> {
                     val list = if (dtcsCleared) emptyList() else secondaryModuleDtcs(activeHeader, scenario)
@@ -142,7 +142,9 @@ class SimulatedElm327Transport(
                 "14FFFFFF" -> { dtcsCleared = true; "54" }
                 "22F187" -> when (activeHeader) {
                     "7E1" -> "62F187" + "28100-TCM-B04".toHexAscii()
-                    "7E2" -> "62F187" + "57110-ABS-C09".toHexAscii()
+                    "7E2", "760", "7B0" -> "62F187" + "57110-ABS-C09".toHexAscii()
+                    "7A0", "750" -> "62F187" + "36700-BCM-M12".toHexAscii()
+                    "720" -> "62F187" + "34100-IPC-K05".toHexAscii()
                     else -> "NO DATA"
                 }
                 "22F188" -> when (activeHeader) {
@@ -330,7 +332,7 @@ class SimulatedElm327Transport(
     }
 
     private fun encodeSingleDtcHex(code: String): String {
-        val safe = code.trim().uppercase()
+        val safe = code.trim().uppercase(java.util.Locale.US)
         if (safe.length < 5) return "0000"
         val prefixNibble = when (safe[0]) {
             'P' -> 0
@@ -500,23 +502,23 @@ class SimulatedElm327Transport(
     }
 
     private fun encodeBytePid(header: String, value: Int): String {
-        return "%s%02X".format(header, value.coerceIn(0, 255))
+        return String.format(java.util.Locale.US, "%s%02X", header, value.coerceIn(0, 255))
     }
 
     private fun encodePercentPid(header: String, percent: Double): String {
         val raw = (percent * 255.0 / 100.0).roundToInt().coerceIn(0, 255)
-        return "%s%02X".format(header, raw)
+        return String.format(java.util.Locale.US, "%s%02X", header, raw)
     }
 
     private fun encodeTrimPid(header: String, trimPercent: Double): String {
         val raw = ((trimPercent * 128.0 / 100.0) + 128.0).roundToInt().coerceIn(0, 255)
-        return "%s%02X".format(header, raw)
+        return String.format(java.util.Locale.US, "%s%02X", header, raw)
     }
 
     private fun encodeDtcResponse(modeHeader: String, dtcs: List<String>): String {
         if (dtcs.isEmpty()) return "${modeHeader}00"
         val encoded = dtcs.joinToString("") { code ->
-            val safe = code.trim().uppercase()
+            val safe = code.trim().uppercase(java.util.Locale.US)
             if (safe.length < 5) return@joinToString "0000"
             val prefixNibble = when (safe[0]) {
                 'P' -> 0
@@ -544,8 +546,12 @@ class SimulatedElm327Transport(
                 SimulatorScenario.MAF_FAULT -> listOf("P0700" to 0x08)
                 else -> emptyList()
             }
-            "7E2" -> when (scenario) { // ABS / ESP
+            "7E2", "760", "7B0", "7D1" -> when (scenario) { // ABS / ESP / ESC
                 SimulatorScenario.FAILING_ALTERNATOR -> listOf("C0035" to 0x08)
+                else -> emptyList()
+            }
+            "7A0", "750" -> when (scenario) { // BCM (Maruti Suzuki / Hyundai / Toyota / Mahindra / Tata)
+                SimulatorScenario.FAILING_ALTERNATOR -> listOf("B1325" to 0x04)
                 else -> emptyList()
             }
             "7E3" -> when (scenario) { // SRS Airbag

@@ -59,9 +59,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.openobd.domain.obd.CaringCaribouScriptBuilder
 import com.example.openobd.domain.obd.DtcSeverity
 import com.example.openobd.domain.obd.EcuModuleScanResult
 import com.example.openobd.domain.obd.EcuModuleScanStatus
+import com.example.openobd.domain.obd.EcuScanProfile
 import com.example.openobd.domain.obd.FullVehicleScanReport
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
@@ -90,6 +92,11 @@ private enum class ScanFilter(val label: String) {
 fun FullVehicleScanScreen(
     report: FullVehicleScanReport?,
     isConnected: Boolean,
+    selectedProfile: EcuScanProfile = EcuScanProfile.STANDARD_ISO,
+    onSelectProfile: (EcuScanProfile) -> Unit = {},
+    onCopyText: (String, String) -> Unit = { _, _ -> },
+    onShareScript: (String, String) -> Unit = { _, _ -> },
+    onOpenHondaHds: () -> Unit = {},
     onStartScan: () -> Unit,
     onLogToHistory: () -> Unit,
     onShareReport: (FullVehicleScanReport) -> Unit,
@@ -101,6 +108,7 @@ fun FullVehicleScanScreen(
 
     var activeFilter by remember { mutableStateOf(ScanFilter.ALL) }
     var expandedModules by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showKaliScript by remember { mutableStateOf(false) }
 
     val isScanning = report?.isScanning == true
 
@@ -174,6 +182,70 @@ fun FullVehicleScanScreen(
             }
         }
 
+        // Brand UDS Addressing Profile Selector + Kali Linux / CaringCaribou Companion
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("full_scan_profile_card"),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("UDS ADDRESSING PROFILE", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = OfficialCyan)
+                        OutlinedButton(onClick = onOpenHondaHds, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("Honda 29-bit HDS", fontSize = 10.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        EcuScanProfile.entries.forEach { prof ->
+                            FilterChip(
+                                selected = prof == selectedProfile,
+                                onClick = { onSelectProfile(prof) },
+                                label = { Text(prof.shortLabel, fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficialCyan.copy(alpha = 0.24f),
+                                    selectedLabelColor = OfficialCyan,
+                                    containerColor = ElevatedPanel,
+                                    labelColor = SteelSilver,
+                                ),
+                                modifier = Modifier.testTag("full_scan_profile_${prof.name.lowercase(Locale.US)}"),
+                            )
+                        }
+                    }
+                    Text(selectedProfile.summary, style = MaterialTheme.typography.labelSmall, color = SteelSilver)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showKaliScript = !showKaliScript },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).testTag("full_scan_kali_toggle"),
+                        ) {
+                            Text(if (showKaliScript) "Hide Kali / CaringCaribou" else "Kali / CaringCaribou Script", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    AnimatedVisibility(visible = showKaliScript) {
+                        val script = remember(selectedProfile) { CaringCaribouScriptBuilder.buildReadOnlyScript(selectedProfile) }
+                        Surface(color = ObsidianBlack, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.4f))) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(script, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TelemetryEmerald)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(onClick = { onCopyText("CaringCaribou Read-Only", script) }, modifier = Modifier.weight(1f)) {
+                                        Text("Copy Commands", fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { onShareScript("Kali CaringCaribou — ${selectedProfile.label}", script) }, modifier = Modifier.weight(1f)) {
+                                        Text("Share Script", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Health Score & Progress Card
         item {
             val scoreColor = when {
@@ -205,7 +277,7 @@ fun FullVehicleScanScreen(
                             Text(
                                 text = when {
                                     isScanning -> "SCANNING ALL ECUs…"
-                                    report == null -> "READY TO SWEEP 9 MODULES"
+                                    report == null -> "READY TO SWEEP ${selectedProfile.modules.size} MODULES"
                                     report.allFindings.isEmpty() -> "ALL RESPONDING ECUs CLEAN"
                                     else -> "${report.allFindings.size} FAULT(S) CLASSIFIED"
                                 },
@@ -215,7 +287,7 @@ fun FullVehicleScanScreen(
                             Text(
                                 text = when {
                                     isScanning -> "Probing ${report.currentModuleName}"
-                                    report == null -> "ECM · TCM · ABS · SRS · EPS · HVAC · BMS · BCM · IPC"
+                                    report == null -> selectedProfile.modules.joinToString(" · ") { "${it.id} ${it.txHeader}" }
                                     else -> "${report.respondingCount}/${report.modules.size} ECUs responded in ${String.format(Locale.US, "%.1f", report.durationSec)} s"
                                 },
                                 style = MaterialTheme.typography.labelSmall,

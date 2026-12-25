@@ -290,7 +290,7 @@ object ComprehensiveSensorCatalog {
                 4 -> "Open Loop (load/cut)"
                 8 -> "Open Loop (fault)"
                 16 -> "Closed Loop (fault)"
-                else -> "State 0x${"%02X".format(b[0])}"
+                else -> "State 0x${"%02X".format(java.util.Locale.US, b[0])}"
             }
             DecodedReading(s, "")
         },
@@ -315,7 +315,7 @@ object ComprehensiveSensorCatalog {
                     2 -> "Downstream"
                     4 -> "Outside / Off"
                     8 -> "Pump ON"
-                    else -> "Mask 0x${"%02X".format(b[0])}"
+                    else -> "Mask 0x${"%02X".format(java.util.Locale.US, b[0])}"
                 },
                 "",
             )
@@ -332,7 +332,7 @@ object ComprehensiveSensorCatalog {
         SensorSpec("011A", "O2 Sensor B2S3", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 2, "A/200 V, (B−128)×100/128%") { b, _ -> o2Narrow(b) },
         SensorSpec("011B", "O2 Sensor B2S4", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 2, "A/200 V, (B−128)×100/128%") { b, _ -> o2Narrow(b) },
         SensorSpec("011C", "OBD Standard", SensorCategory.IDENTITY, SensorSourceType.MODE_01, 1, "Enum A") { b, _ ->
-            DecodedReading(VinAndEcuDecoder.decodeObdStandard("411C${"%02X".format(b[0])}") ?: "Std 0x${"%02X".format(b[0])}", "")
+            DecodedReading(VinAndEcuDecoder.decodeObdStandard("411C${"%02X".format(java.util.Locale.US, b[0])}") ?: "Std 0x${"%02X".format(java.util.Locale.US, b[0])}", "")
         },
         SensorSpec("011D", "O2 Sensors Present (4-Bank)", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 1, "Bitmask A") { b, _ ->
             DecodedReading("0b${b[0].toString(2).padStart(8, '0')}", "")
@@ -366,7 +366,7 @@ object ComprehensiveSensorCatalog {
         SensorSpec("013E", "Catalyst Temp B1S2", SensorCategory.THERMAL, SensorSourceType.MODE_01, 2, "(256A+B)/10 − 40") { b, u -> tempReading(u16(b) / 10.0 - 40.0, u) },
         SensorSpec("013F", "Catalyst Temp B2S2", SensorCategory.THERMAL, SensorSourceType.MODE_01, 2, "(256A+B)/10 − 40") { b, u -> tempReading(u16(b) / 10.0 - 40.0, u) },
         SensorSpec("0141", "Monitor Status (This Cycle)", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 4, "Bitfield A..D") { b, _ ->
-            DecodedReading(b.take(4).joinToString(" ") { "%02X".format(it) }, "hex")
+            DecodedReading(b.take(4).joinToString(" ") { "%02X".format(java.util.Locale.US, it) }, "hex")
         },
         SensorSpec("0142", "Control Module Voltage", SensorCategory.ELECTRICAL, SensorSourceType.MODE_01, 2, "(256A + B) / 1000 V") { b, _ -> DecodedReading(fmt(u16(b) / 1000.0, 2), "V") },
         SensorSpec("0143", "Absolute Load Value", SensorCategory.POWERTRAIN, SensorSourceType.MODE_01, 2, "(256A+B)×100/255") { b, _ -> DecodedReading(fmt(u16(b) * 100.0 / 255.0, 1), "%") },
@@ -382,7 +382,7 @@ object ComprehensiveSensorCatalog {
         SensorSpec("014D", "Time Run w/ MIL ON", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 2, "256A + B min") { b, _ -> DecodedReading("${u16(b)}", "min") },
         SensorSpec("014E", "Time Since Clear", SensorCategory.EMISSIONS, SensorSourceType.MODE_01, 2, "256A + B min") { b, _ -> DecodedReading("${u16(b)}", "min") },
         SensorSpec("0151", "Fuel Type", SensorCategory.IDENTITY, SensorSourceType.MODE_01, 1, "Enum A") { b, _ ->
-            DecodedReading(VinAndEcuDecoder.decodeFuelType("4151${"%02X".format(b[0])}") ?: "Type 0x${"%02X".format(b[0])}", "")
+            DecodedReading(VinAndEcuDecoder.decodeFuelType("4151${"%02X".format(java.util.Locale.US, b[0])}") ?: "Type 0x${"%02X".format(java.util.Locale.US, b[0])}", "")
         },
         SensorSpec("0152", "Ethanol Fuel %", SensorCategory.FUEL_AIR, SensorSourceType.MODE_01, 1, "A × 100 / 255") { b, _ -> pct(b[0]) },
         SensorSpec("015A", "Relative Accel Pedal Pos", SensorCategory.POWERTRAIN, SensorSourceType.MODE_01, 1, "A × 100 / 255") { b, _ -> pct(b[0]) },
@@ -475,7 +475,7 @@ object ComprehensiveSensorCatalog {
         val cmd = "01%02X".format(pidByte)
         val prefix = "41%02X".format(pidByte)
         val bytes = extractPayloadBytes(cmd, rawResponse, prefix) ?: return null
-        val payloadHex = bytes.joinToString(" ") { "%02X".format(it) }
+        val payloadHex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
         val spec = MODE_01_SPECS[pidByte]
 
         if (spec == null) {
@@ -583,7 +583,7 @@ object ComprehensiveSensorCatalog {
         val cmd = "22$cleanDid"
         val prefix = "62$cleanDid"
         val bytes = extractPayloadBytes(cmd, rawResponse, prefix) ?: return null
-        val payloadHex = bytes.joinToString(" ") { "%02X".format(it) }
+        val payloadHex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
         val meta = UDS_DID_LABELS[cleanDid]
 
         // Mirror F4xx DIDs back into standard Mode 01 decoders when applicable
@@ -624,7 +624,7 @@ object ComprehensiveSensorCatalog {
                     1 -> "Default (0x01)"
                     2 -> "Programming (0x02)"
                     3 -> "Extended (0x03)"
-                    else -> "Session 0x${"%02X".format(b)}"
+                    else -> "Session 0x${"%02X".format(java.util.Locale.US, b)}"
                 }
                 name to ""
             }

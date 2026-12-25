@@ -49,10 +49,11 @@ class WifiObdTransport(
     override val incomingData: Flow<String> = _incomingData.asSharedFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var readJob: Job? = null
-    private var socket: Socket? = null
-    private var inputStream: InputStream? = null
-    private var outputStream: OutputStream? = null
+    private val writeLock = Any()
+    @Volatile private var readJob: Job? = null
+    @Volatile private var socket: Socket? = null
+    @Volatile private var inputStream: InputStream? = null
+    @Volatile private var outputStream: OutputStream? = null
 
     override suspend fun connect() = withContext(Dispatchers.IO) {
         _connectionState.value = ConnectionState.CONNECTING
@@ -74,10 +75,12 @@ class WifiObdTransport(
     }
 
     override suspend fun sendCommand(rawCommand: String) = withContext(Dispatchers.IO) {
-        val out = outputStream ?: throw IOException("Wi-Fi OBD socket not connected")
         val bytes = (rawCommand.trim() + "\r").toByteArray(Charsets.US_ASCII)
-        out.write(bytes)
-        out.flush()
+        synchronized(writeLock) {
+            val out = outputStream ?: throw IOException("Wi-Fi OBD socket not connected")
+            out.write(bytes)
+            out.flush()
+        }
     }
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) {

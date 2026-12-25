@@ -406,8 +406,8 @@ object VinAndEcuDecoder {
             else -> 'U'
         }
         val secondDigit = (a ushr 4) and 0x03
-        val thirdChar = "%X".format(a and 0x0F)
-        val rest = "%02X".format(b)
+        val thirdChar = "%X".format(java.util.Locale.US, a and 0x0F)
+        val rest = "%02X".format(java.util.Locale.US, b)
         return "$typeChar$secondDigit$thirdChar$rest"
     }
 
@@ -416,7 +416,7 @@ object VinAndEcuDecoder {
      */
     fun parseDetectedCanModules(rawWithHeaders: String): List<String> {
         val found = linkedSetOf<String>()
-        val upper = rawWithHeaders.uppercase()
+        val upper = rawWithHeaders.uppercase(java.util.Locale.US)
         val idMatches = Regex("(?:^|\\s)(7E[8-F]|18DAF1[0-9A-F]{2})").findAll(upper)
         for (match in idMatches) {
             val id = match.groupValues[1]

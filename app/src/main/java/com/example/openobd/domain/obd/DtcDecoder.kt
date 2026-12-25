@@ -70,7 +70,7 @@ object DtcDecoder {
 
     fun decodeResponse(mode: DtcMode, rawResponse: String): List<DtcRecord> {
         val upper = rawResponse
-            .uppercase()
+            .uppercase(java.util.Locale.US)
             .replace("NO DATA", "")
             .replace("SEARCHING...", "")
         if (upper.trim().startsWith("7F")) return emptyList()
@@ -122,7 +122,7 @@ object DtcDecoder {
     }
 
     fun lookup(code: String): Pair<String, String> {
-        val normalized = code.uppercase()
+        val normalized = code.uppercase(java.util.Locale.US)
         DtcDatabase.lookupBest(normalized)?.let { entry ->
             val tag = if (entry.scope == DtcScope.MANUFACTURER) " [${entry.manufacturer.shortLabel}]" else ""
             return entry.system to "${entry.title}$tag — ${entry.description}"
@@ -157,8 +157,8 @@ object DtcDecoder {
             else -> 'U'
         }
         val secondDigit = (a ushr 4) and 0x03
-        val thirdChar = "%X".format(a and 0x0F)
-        val rest = "%02X".format(b)
+        val thirdChar = "%X".format(java.util.Locale.US, a and 0x0F)
+        val rest = "%02X".format(java.util.Locale.US, b)
         return "$typeChar$secondDigit$thirdChar$rest"
     }
 }

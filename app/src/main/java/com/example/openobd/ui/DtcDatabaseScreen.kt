@@ -119,6 +119,7 @@ fun DtcDatabaseScreen(
     onOpenAiSettings: () -> Unit = {},
     onOpenHondaSuite: (String) -> Unit = {},
     onOpenCaruspexDtc: (String) -> Unit = {},
+    onOpenMotorsportDtc: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit,
     onShareEntry: (DtcEntry, DtcAiRepairAdvice?) -> Unit,
     onAskAi: (String, String) -> Unit,
@@ -346,6 +347,29 @@ fun DtcDatabaseScreen(
                             Text(
                                 text = "Caruspex Safety & Triage: 16,121 DTCs (Offline)",
                                 color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Button(
+                            onClick = { onOpenMotorsportDtc(query) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dtc_db_open_race_engineer"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = ObsidianBlack,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Race Engineer Analyzer (AI + All 4 Libs)",
+                                color = ObsidianBlack,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

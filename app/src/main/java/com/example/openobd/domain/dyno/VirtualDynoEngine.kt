@@ -271,7 +271,8 @@ object VirtualDynoEngine {
         // Bin points into 250-RPM buckets (taking upper 75th percentile / peak per bucket) for clean RPM dyno plots
         val rpmPoints = buildRpmBucketCurve(smoothCurve)
         val peakHpPt = smoothCurve.maxBy { it.wheelHp }
-        val peakTqPt = smoothCurve.filter { it.wheelTorqueNm != null }.maxByOrNull { it.wheelTorqueNm!! }
+        val peakTqPt = smoothCurve.mapNotNull { pt -> pt.wheelTorqueNm?.let { pt to it } }
+            .maxByOrNull { it.second }?.first
 
         val powerToWeight = peakHpPt.wheelHp / (norm.totalWeightKg / 1000.0)
         val qualityNote = buildString {
@@ -361,13 +362,17 @@ object VirtualDynoEngine {
     }
 
     private fun buildRpmBucketCurve(points: List<DynoCurvePoint>): List<DynoCurvePoint> {
-        val withRpm = points.filter { it.rpm != null && it.rpm >= MIN_RPM_FOR_TORQUE }
+        val withRpm = points.mapNotNull { pt ->
+            val r = pt.rpm
+            if (r != null && r >= MIN_RPM_FOR_TORQUE) pt to r else null
+        }
         if (withRpm.size < 3) return emptyList()
         val bucketSize = 250.0
         return withRpm
-            .groupBy { ((it.rpm!! / bucketSize).toInt() * bucketSize).toInt() }
+            .groupBy { (_, r) -> ((r / bucketSize).toInt() * bucketSize).toInt() }
             .toSortedMap()
-            .mapNotNull { (_, bucket) ->
+            .mapNotNull { (_, bucketPairs) ->
+                val bucket = bucketPairs.map { it.first }
                 // Take the strongest WOT sample in each RPM bucket (ignoring gear-shift dips)
                 bucket.maxByOrNull { it.wheelHp }
             }

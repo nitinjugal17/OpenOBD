@@ -94,4 +94,20 @@ interface OpenObdDao {
 
     @Query("DELETE FROM battery_tests")
     suspend fun clearBatteryTests()
+
+    // --- Saved External AI Research Results ---
+    @Query("SELECT * FROM external_ai_results ORDER BY timestampMs DESC LIMIT 200")
+    fun observeExternalAiResults(): Flow<List<ExternalAiResultEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExternalAiResult(entity: ExternalAiResultEntity): Long
+
+    @Query("UPDATE external_ai_results SET checkedStepsJson = :checkedStepsJson WHERE id = :id")
+    suspend fun updateExternalAiChecklist(id: Long, checkedStepsJson: String)
+
+    @Query("DELETE FROM external_ai_results WHERE id = :id")
+    suspend fun deleteExternalAiResult(id: Long)
+
+    @Query("DELETE FROM external_ai_results")
+    suspend fun clearExternalAiResults()
 }

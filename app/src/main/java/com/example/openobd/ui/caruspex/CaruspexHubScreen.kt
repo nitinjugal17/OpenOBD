@@ -111,6 +111,7 @@ fun CaruspexHubScreen(
     onOpenCanSniffer: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onAskAi: (prompt: String, topic: String) -> Unit,
+    onOpenRaceEngineer: (String) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -265,6 +266,7 @@ fun CaruspexHubScreen(
                 activeDtcs = activeDtcs,
                 onOpenHondaSuite = onOpenHondaSuite,
                 onAskAi = onAskAi,
+                onOpenRaceEngineer = onOpenRaceEngineer,
             )
 
             CaruspexTab.RECALLS -> CaruspexRecallsTab(
@@ -563,6 +565,7 @@ private fun CaruspexDtcSafetyTab(
     activeDtcs: List<DtcRecord>,
     onOpenHondaSuite: (String) -> Unit,
     onAskAi: (String, String) -> Unit,
+    onOpenRaceEngineer: (String) -> Unit,
 ) {
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var familyKey by remember { mutableStateOf("ALL") }
@@ -719,6 +722,12 @@ private fun CaruspexDtcSafetyTab(
                                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Explain with AI", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenRaceEngineer(entry.code) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text("Race Engineer", maxLines = 1, softWrap = false, fontSize = 12.sp)
                                 }
                                 if (entry.familyKey == "HONDA") {
                                     OutlinedButton(onClick = { onOpenHondaSuite(entry.code) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {

@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Cable
@@ -35,13 +37,13 @@ import androidx.compose.material.icons.filled.TireRepair
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -66,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -188,6 +191,18 @@ fun LiveDashboardScreen(
     onOpenObdbBrowser: () -> Unit = {},
     onOpenOpendbc: () -> Unit = {},
     onOpenCaruspex: () -> Unit = {},
+    onOpenMotorsportDtc: () -> Unit = {},
+    onOpenPerfHub: () -> Unit = {},
+    onOpenVehicle360: () -> Unit = {},
+    onOpenOneClickDiag: () -> Unit = {},
+    simpleMode: Boolean = true,
+    onToggleSimpleMode: () -> Unit = {},
+    onOpenToolHub: () -> Unit = {},
+    openCustomizerRequestCount: Int = 0,
+    onOpenCustomizerRequestConsumed: () -> Unit = {},
+    isFullScreen: Boolean = false,
+    onToggleFullScreen: () -> Unit = {},
+    onLockScreen: () -> Unit = {},
     activeCustomAlerts: List<TriggeredTelemetryAlert> = emptyList(),
     alertMasterMute: Boolean = false,
     alertVisualPulse: Boolean = true,
@@ -221,6 +236,12 @@ fun LiveDashboardScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showCustomizerSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(openCustomizerRequestCount) {
+        if (openCustomizerRequestCount > 0) {
+            showCustomizerSheet = true
+            onOpenCustomizerRequestConsumed()
+        }
+    }
     var isEditingLayout by remember { mutableStateOf(false) }
     var forceFullFeed by remember { mutableStateOf(false) }
     var selectedDtcFilter by remember { mutableStateOf<DtcMode?>(null) }
@@ -340,6 +361,16 @@ fun LiveDashboardScreen(
                 onOpenObdbBrowser = onOpenObdbBrowser,
                 onOpenOpendbc = onOpenOpendbc,
                 onOpenCaruspex = onOpenCaruspex,
+                onOpenMotorsportDtc = onOpenMotorsportDtc,
+                onOpenPerfHub = onOpenPerfHub,
+                onOpenVehicle360 = onOpenVehicle360,
+                onOpenOneClickDiag = onOpenOneClickDiag,
+                simpleMode = simpleMode,
+                onToggleSimpleMode = onToggleSimpleMode,
+                onOpenToolHub = onOpenToolHub,
+                isFullScreen = isFullScreen,
+                onToggleFullScreen = onToggleFullScreen,
+                onLockScreen = onLockScreen,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -354,6 +385,13 @@ fun LiveDashboardScreen(
     ) {
         // Header Bar
         item {
+            if (!connection.linkHealth.status.isHealthyLive) {
+                com.example.openobd.ui.components.VehicleLinkStatusBanner(
+                    health = connection.linkHealth,
+                    compact = isSimulator,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -373,8 +411,29 @@ fun LiveDashboardScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     StatusPill(
-                        label = if (isSimulator) "SIM" else if (isConnected) "LIVE" else "IDLE",
-                        color = if (isConnected) TelemetryEmerald else GunmetalMuted,
+                        label = when (connection.linkHealth.status) {
+                            com.example.openobd.domain.transport.VehicleLinkStatus.LIVE_VEHICLE -> "LIVE"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.VEHICLE_UNAVAILABLE -> "NO ECU"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_LOST -> "LOST"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_FAILED,
+                            com.example.openobd.domain.transport.VehicleLinkStatus.DISCOVERY_FAILED,
+                            -> "ERR"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.SIMULATOR_MODE -> "SIM"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTING -> "CONN"
+                            com.example.openobd.domain.transport.VehicleLinkStatus.DISCONNECTED -> "IDLE"
+                        },
+                        color = when (connection.linkHealth.status) {
+                            com.example.openobd.domain.transport.VehicleLinkStatus.LIVE_VEHICLE -> TelemetryEmerald
+                            com.example.openobd.domain.transport.VehicleLinkStatus.VEHICLE_UNAVAILABLE -> AmberWarning
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_LOST,
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_FAILED,
+                            com.example.openobd.domain.transport.VehicleLinkStatus.DISCOVERY_FAILED,
+                            -> CrimsonRedline
+                            com.example.openobd.domain.transport.VehicleLinkStatus.SIMULATOR_MODE,
+                            com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTING,
+                            -> OfficialCyan
+                            com.example.openobd.domain.transport.VehicleLinkStatus.DISCONNECTED -> GunmetalMuted
+                        },
                     )
                 }
                 Row(
@@ -749,7 +808,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: GPS & OBD Drag Timing Suite
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenDragSuite,
                 color = skinPalette.cardSurface,
@@ -796,7 +855,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Adaptive One-Window Drive Cockpit
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenCockpit,
                 color = skinPalette.cardSurface,
@@ -843,7 +902,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Virtual Dynamometer (WHP & Torque)
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenDyno,
                 color = skinPalette.cardSurface,
@@ -890,7 +949,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: G-Force Accelerometer Gauge
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenGForceScreen,
                 color = skinPalette.cardSurface,
@@ -941,7 +1000,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Wiring Check, Bus Map & Open-Source Diagram Collage
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenWiringScreen,
                 color = skinPalette.cardSurface,
@@ -992,7 +1051,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: EGT Telemetry Monitor & Turbine Efficiency Calculator
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenEgtScreen,
                 color = skinPalette.cardSurface,
@@ -1043,7 +1102,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Track Telemetry CSV / JSON Export Hub
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenTrackExportSheet,
                 color = skinPalette.cardSurface,
@@ -1094,7 +1153,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Multi-Mic Vehicle Acoustic & Noise Diagnostic Analyzer
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenAcousticScreen,
                 color = skinPalette.cardSurface,
@@ -1145,7 +1204,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Automated Full-Vehicle Multi-ECU DTC Scan
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenFullScan,
                 color = skinPalette.cardSurface,
@@ -1192,7 +1251,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: All-Units Sensor Discovery & Decoder
-        item {
+        if (!simpleMode) item {
             val undecoded = allSensorsReport?.undecodedSensors?.size ?: 0
             val decoded = allSensorsReport?.decodedSensors?.size ?: 0
             val unitsCount = allSensorsReport?.respondingUnits?.size ?: 0
@@ -1256,7 +1315,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Offline DTC Code Database & Lookup Tool
-        item {
+        if (!simpleMode) item {
             val stats = remember { DtcDatabase.stats }
             val topCode = dtcs.firstOrNull()?.code
             val accent = if (dtcs.isNotEmpty()) CrimsonRedline else OfficialCyan
@@ -1282,7 +1341,7 @@ fun LiveDashboardScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MenuBook,
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(22.dp),
@@ -1319,7 +1378,7 @@ fun LiveDashboardScreen(
             val dpfLevel = dpfSnapshot?.healthLevel ?: DpfHealthLevel.UNSUPPORTED
             val dpfAccent = if (dpfSupported) dpfHealthColor(dpfLevel) else AmberWarning
             val sootPct = dpfSnapshot?.sootLoadPct
-            val dpfSubtitle = if (dpfSupported && dpfSnapshot != null) {
+            val dpfSubtitle = if (dpfSupported) {
                 val parts = buildList {
                     sootPct?.let { add("Soot ${it.toInt()}%") }
                     dpfSnapshot.diffPressureKpa?.let {
@@ -1401,7 +1460,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Battery & Alternator Tester (KONNWEI BK/KW, BM2/BM6, Open-HW ESP32/INA226)
-        item {
+        if (!simpleMode) item {
             val battV = snapshot?.voltageV
             val battAccent = when {
                 battV == null -> OfficialCyan
@@ -1464,7 +1523,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: TPMS & Load-Based Tire Pressure Calculator
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenTpmsScreen,
                 color = skinPalette.cardSurface,
@@ -1514,8 +1573,97 @@ fun LiveDashboardScreen(
             }
         }
 
+        // Calm, Plain-English Quick Hub when Simple Mode is ON (replaces acronym banner stack!)
+        if (simpleMode) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("simple_dashboard_hub")) {
+                    Surface(
+                        onClick = onOpenOneClickDiag,
+                        color = TelemetryEmerald.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.3.dp, TelemetryEmerald.copy(alpha = 0.8f)),
+                        modifier = Modifier.fillMaxWidth().testTag("dashboard_one_click_diag_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(26.dp))
+                                Column {
+                                    Text("Check My Car", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black), color = PureWhite)
+                                    Text("One tap checks engine, battery, tires, wiring & recalls", style = MaterialTheme.typography.bodySmall, color = SteelSilver)
+                                }
+                            }
+                            StatusPill(label = "START", color = TelemetryEmerald, dot = false)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = onOpenMotorsportDtc,
+                            color = skinPalette.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, (if (dtcs.isNotEmpty()) AmberWarning else HairlineDivider)),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(if (dtcs.isNotEmpty()) "Fault Codes (${dtcs.size})" else "Fault Codes", fontWeight = FontWeight.Bold, color = PureWhite)
+                                Text("Plain-English fixes", style = MaterialTheme.typography.labelSmall, color = skinPalette.textMuted)
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenVehicle360,
+                            color = skinPalette.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f).testTag("dashboard_vehicle_360_banner"),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Ask AI", fontWeight = FontWeight.Bold, color = OfficialCyan)
+                                Text("Summary & AI search", style = MaterialTheme.typography.labelSmall, color = skinPalette.textMuted)
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = onOpenBatteryTester,
+                            color = skinPalette.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, HairlineDivider),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Battery", fontWeight = FontWeight.Bold, color = PureWhite)
+                                Text(batteryBadgeText ?: "Check voltage", style = MaterialTheme.typography.labelSmall, color = skinPalette.textMuted)
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenToolHub,
+                            color = skinPalette.cardSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, HairlineDivider),
+                            modifier = Modifier.weight(1f).testTag("simple_all_tools_tile"),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("All Tools", fontWeight = FontWeight.Bold, color = PureWhite)
+                                Text("Tires, wiring, noise & Pro", style = MaterialTheme.typography.labelSmall, color = skinPalette.textMuted)
+                            }
+                        }
+                    }
+                    TextButton(onClick = onToggleSimpleMode, modifier = Modifier.align(Alignment.End)) {
+                        Text("Switch to Pro View (all shortcuts)", color = AmberWarning, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
         // Quick Launch: Offline Honda / Acura HDS Diagnostic Suite (HondaDiagnosticSuite, GPL-3.0)
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = { onOpenHondaSuite(dtcs.firstOrNull()?.code.orEmpty()) },
                 color = skinPalette.cardSurface,
@@ -1562,7 +1710,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Offline OBDb Open Signal Catalog + Dynamic GitHub Sync
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenObdbBrowser,
                 color = skinPalette.cardSurface,
@@ -1609,7 +1757,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Offline commaai/opendbc CAN DBC Library
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenOpendbc,
                 color = skinPalette.cardSurface,
@@ -1656,7 +1804,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Offline SenseiIssei/Caruspex Intelligence Hub
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenCaruspex,
                 color = skinPalette.cardSurface,
@@ -1702,8 +1850,196 @@ fun LiveDashboardScreen(
             }
         }
 
+        // Quick Launch: AI + All-Local-Libs Motorsport Race Engineer DTC Analyzer
+        if (!simpleMode) item {
+            Surface(
+                onClick = onOpenMotorsportDtc,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_race_engineer_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Open Race Engineer DTC Analyzer",
+                            tint = CrimsonRedline,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "RACE ENGINEER DTC ANALYZER",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "AI + All 4 Offline Libs · Track Talk & Exact Fixes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "AI+", color = CrimsonRedline, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Unified One-Screen Performance Wall (Dyno, G-G, EGT, Acoustics, Others)
+        if (!simpleMode) item {
+            Surface(
+                onClick = onOpenPerfHub,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_perf_hub_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Speed,
+                            contentDescription = "Open All-in-One Performance Wall",
+                            tint = TelemetryEmerald,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ALL-IN-ONE PERFORMANCE WALL",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "Dyno · G-G · G-Force · EGT · Acoustics · Others",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "ONE", color = TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: One-Click 14-Stage All-Libs Master Diagnosis (OBD, UDS, HDS, OBDb, DBC, Caruspex, DPF, Batt, TPMS, EGT, NVH, Wiring, AI)
+        if (!simpleMode) item {
+            Surface(
+                onClick = onOpenOneClickDiag,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.3.dp, TelemetryEmerald.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_one_click_diag_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Run One-Click 14-Stage Master Diagnosis",
+                            tint = TelemetryEmerald,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ONE-CLICK MASTER DIAGNOSIS",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "14-Stage Sweep · UDS · HDS · OBDb · opendbc · Wiring · TPMS · AI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "1-CLICK", color = TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Quick Launch: Unified Vehicle 360° Hub & Zero-Key External AI Search/Import
+        if (!simpleMode) item {
+            Surface(
+                onClick = onOpenVehicle360,
+                color = skinPalette.cardSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_vehicle_360_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Open Vehicle 360° & External AI Hub",
+                            tint = OfficialCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "VEHICLE 360° & EXTERNAL AI",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = skinPalette.textPrimary,
+                            )
+                            Text(
+                                text = "All Libs in Tandem · ChatGPT/Perplexity Handoff & Import",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = skinPalette.textMuted,
+                            )
+                        }
+                    }
+                    StatusPill(label = "360°", color = OfficialCyan, dot = false)
+                }
+            }
+        }
+
         // Quick Launch: Pro Engineering Suite (Screens, CAN/DoIP/KWP, ecu.zip DB, PyCLI, 15-Lang)
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = onOpenProSuite,
                 color = skinPalette.cardSurface,
@@ -1750,7 +2086,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Custom Audio/Visual Alert Thresholds
-        item {
+        if (!simpleMode) item {
             val alertAccent = if (activeCustomAlerts.isNotEmpty()) CrimsonRedline else AmberWarning
             Surface(
                 onClick = onOpenAlertsScreen,
@@ -1806,7 +2142,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: Deep ECU Info, VIN, DTC Cleanup & Lock Settings
-        item {
+        if (!simpleMode) item {
             val vinInfo = ecuInfo?.vinInfo
             val milOn = ecuInfo?.milReadiness?.milOn
             val readiness = ecuInfo?.milReadiness
@@ -1881,7 +2217,7 @@ fun LiveDashboardScreen(
         }
 
         // Quick Launch: ECU Flash, Command Execution Terminal & Help Assistant
-        item {
+        if (!simpleMode) item {
             Surface(
                 onClick = { onOpenTerminal(false) },
                 color = skinPalette.cardSurface,
@@ -2194,7 +2530,7 @@ fun LiveDashboardScreen(
                 }
             }
         } else {
-            items(filteredDtcs, key = { "${it.mode.name}_${it.code}" }) { dtc ->
+            itemsIndexed(filteredDtcs, key = { idx, it -> "${it.mode.name}_${it.code}_$idx" }) { _, dtc ->
                 val accent = when (dtc.mode) {
                     DtcMode.STORED_03 -> CrimsonRedline
                     DtcMode.PENDING_07 -> AmberWarning

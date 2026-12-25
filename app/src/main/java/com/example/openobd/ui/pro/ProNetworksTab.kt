@@ -1,8 +1,11 @@
 package com.example.openobd.ui.pro
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,10 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Share
@@ -21,6 +27,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,11 +45,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.openobd.domain.pro.CanCaptureStats
 import com.example.openobd.domain.pro.CanFrame
+import com.example.openobd.domain.pro.CanSignalDomain
+import com.example.openobd.domain.pro.CanSignalDomainClassifier
 import com.example.openobd.domain.pro.DoipProtocolHelper
 import com.example.openobd.domain.pro.J2534CanProfile
 import com.example.openobd.domain.pro.Kwp2000Helper
+import com.example.openobd.domain.pro.OpendbcPlatformGuide
 import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
@@ -71,11 +82,19 @@ fun ProNetworksTab(
     onToggleCanSniffer: (filterId: String) -> Unit,
     onClearCanFrames: () -> Unit,
     onExportCanFrames: (asJson: Boolean) -> Unit,
+    onImportCandumpText: (String) -> Unit = {},
+    onPickCandumpFile: () -> Unit = {},
+    onReplayDbcSample: () -> Unit = {},
+    onCopyText: (String, String) -> Unit = { _, _ -> },
     onProbeDoipUdp: (targetIp: String) -> Unit,
     onProbeDoipTcp: (targetIp: String, sourceAddrHex: String) -> Unit,
     onRunKwpInit: (Kwp2000Helper.InitMode, ecuAddr: String) -> Unit,
 ) {
     var filterId by remember { mutableStateOf("") }
+    var activeDomain by remember { mutableStateOf(CanSignalDomain.ALL) }
+    var showLogImport by remember { mutableStateOf(false) }
+    var showSlcanGuide by remember { mutableStateOf(false) }
+    var candumpPasteText by remember { mutableStateOf("") }
     var doipIp by remember { mutableStateOf("255.255.255.255") }
     var doipSrcHex by remember { mutableStateOf("0E80") }
     var kwpMode by remember { mutableStateOf(Kwp2000Helper.InitMode.FAST_INIT) }
@@ -153,13 +172,130 @@ fun ProNetworksTab(
                         }
                     }
                 }
-                val visibleFrames = remember(canFrames, filterId) {
+                // Passive TKD01 / SLCAN / candump offline & zero-TX tools
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { showLogImport = !showLogImport },
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.testTag("pro_can_import_toggle"),
+                    ) {
+                        Text(if (showLogImport) "Hide Import" else "Import candump/SLCAN", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = onReplayDbcSample,
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.testTag("pro_can_sample_dbc_btn"),
+                    ) {
+                        Text("Sample DBC Bus", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { showSlcanGuide = !showSlcanGuide },
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.testTag("pro_can_tkd01_guide_btn"),
+                    ) {
+                        Text("TKD01 Listen-Only", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+                if (showLogImport) {
+                    Surface(color = CarbonSurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f))) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Offline SLCAN (t/T) / SocketCAN candump / ELM327 Importer", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OfficialCyan)
+                            OutlinedTextField(
+                                value = candumpPasteText,
+                                onValueChange = { candumpPasteText = it },
+                                label = { Text("Paste candump -L or SLCAN lines") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth().testTag("pro_candump_paste_input"),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = onPickCandumpFile, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Load .log", maxLines = 1, softWrap = false)
+                                }
+                                Button(
+                                    onClick = {
+                                        onImportCandumpText(candumpPasteText)
+                                        showLogImport = false
+                                    },
+                                    enabled = candumpPasteText.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TelemetryEmerald),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Decode Log", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (showSlcanGuide) {
+                    Surface(color = CarbonSurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.45f))) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("REFLASHED TKD01 / SLCAN (ZERO-TX)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = TelemetryEmerald)
+                                OutlinedButton(
+                                    onClick = { onCopyText("TKD01 SLCAN Listen-Only", OpendbcPlatformGuide.TKD01_SLCAN_LISTEN_ONLY_COMMANDS) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(12.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Copy", fontSize = 10.sp)
+                                }
+                            }
+                            Text(
+                                text = OpendbcPlatformGuide.TKD01_SLCAN_LISTEN_ONLY_COMMANDS,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
+                                color = PureWhite,
+                            )
+                            Text("ELM327 Silent Monitor: ${OpendbcPlatformGuide.ELM327_SILENT_MONITOR_CMDS.joinToString(" → ")}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 9.5.sp), color = OfficialCyan)
+                            OpendbcPlatformGuide.COVERAGE.forEach { cov ->
+                                Text(
+                                    text = "• ${cov.platform} (${if (cov.bundledCount > 0) "${cov.bundledCount} DBC" else "Custom .dbc"}): ${cov.note}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = if (cov.bundledCount > 0) SteelSilver else AmberWarning,
+                                )
+                            }
+                        }
+                    }
+                }
+                // Signal Domain Filter Chips (Steering / Wheel Speed / Radar / Body / Powertrain)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    CanSignalDomain.entries.forEach { dom ->
+                        FilterChip(
+                            selected = activeDomain == dom,
+                            onClick = { activeDomain = dom },
+                            label = { Text(dom.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OfficialCyan.copy(alpha = 0.24f),
+                                selectedLabelColor = OfficialCyan,
+                            ),
+                            modifier = Modifier.testTag("pro_can_domain_${dom.name.lowercase(Locale.US)}"),
+                        )
+                    }
+                }
+                val visibleFrames = remember(canFrames, filterId, activeDomain, activeSnifferDbc) {
                     val f = filterId.trim().uppercase()
-                    canFrames.filter { f.isEmpty() || it.arbId.contains(f) }.takeLast(12).reversed()
+                    canFrames.filter { frame ->
+                        val idOk = f.isEmpty() || frame.arbId.contains(f)
+                        val domOk = if (activeDomain == CanSignalDomain.ALL || activeSnifferDbc == null) {
+                            true
+                        } else {
+                            val dec = com.example.openobd.domain.opendbc.OpendbcParser.decodeFrame(activeSnifferDbc, frame.arbId, frame.dataHex)
+                            dec != null && CanSignalDomainClassifier.classifyMessage(dec.messageName, dec.signals.map { it.name }) == activeDomain
+                        }
+                        idOk && domOk
+                    }.takeLast(14).reversed()
                 }
                 if (visibleFrames.isEmpty()) {
                     Text(
-                        text = if (isConnected) "Tap Capture to start non-blocking CAN frame monitoring." else "Connect an adapter or Simulator to capture CAN frames.",
+                        text = if (isConnected) "Tap Capture, Import candump/SLCAN, or Sample DBC Bus to decode passive CAN frames." else "Connect an adapter, Import candump/SLCAN, or tap Sample DBC Bus offline.",
                         style = MaterialTheme.typography.labelSmall,
                         color = GunmetalMuted,
                     )
@@ -168,15 +304,24 @@ fun ProNetworksTab(
                         val dbcDecoded = remember(activeSnifferDbc, frame.arbId, frame.dataHex) {
                             activeSnifferDbc?.let { com.example.openobd.domain.opendbc.OpendbcParser.decodeFrame(it, frame.arbId, frame.dataHex) }
                         }
+                        val domain = remember(dbcDecoded) {
+                            if (dbcDecoded != null) CanSignalDomainClassifier.classifyMessage(dbcDecoded.messageName, dbcDecoded.signals.map { it.name })
+                            else CanSignalDomain.ALL
+                        }
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = if (dbcDecoded != null) "${frame.arbId} · ${dbcDecoded.messageName}" else frame.arbId,
+                                    text = buildString {
+                                        append(frame.arbId)
+                                        if (dbcDecoded != null) append(" · ${dbcDecoded.messageName}")
+                                        if (domain != CanSignalDomain.ALL) append(" [${domain.label.uppercase(Locale.US)}]")
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
                                     color = if (dbcDecoded != null) TelemetryEmerald else OfficialCyan,
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp),
                                 )
                                 Text(
                                     text = "[${frame.dlc}] ${frame.dataHex}",

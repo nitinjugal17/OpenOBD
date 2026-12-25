@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
@@ -64,6 +66,7 @@ import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonRedline
 import com.example.ui.theme.GunmetalMuted
+import com.example.ui.theme.SteelSilver
 import com.example.ui.theme.OfficialCyan
 import com.example.ui.theme.TelemetryEmerald
 
@@ -171,6 +174,16 @@ internal fun TabletOneScreenDashboard(
     onOpenObdbBrowser: () -> Unit = {},
     onOpenOpendbc: () -> Unit = {},
     onOpenCaruspex: () -> Unit = {},
+    onOpenMotorsportDtc: () -> Unit = {},
+    onOpenPerfHub: () -> Unit = {},
+    onOpenVehicle360: () -> Unit = {},
+    onOpenOneClickDiag: () -> Unit = {},
+    simpleMode: Boolean = true,
+    onToggleSimpleMode: () -> Unit = {},
+    onOpenToolHub: () -> Unit = {},
+    isFullScreen: Boolean = false,
+    onToggleFullScreen: () -> Unit = {},
+    onLockScreen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isConnected = connection.state == ConnectionState.CONNECTED
@@ -195,6 +208,7 @@ internal fun TabletOneScreenDashboard(
             isConnected = isConnected,
             isSim = isSim,
             deviceName = connection.activeDevice?.name ?: "No adapter connected",
+            linkHealth = connection.linkHealth,
             totalAlerts = totalAlerts,
             unitSystem = unitSystem,
             availableWidthDp = availableWidthDp,
@@ -211,7 +225,25 @@ internal fun TabletOneScreenDashboard(
             onOpenObdbBrowser = onOpenObdbBrowser,
             onOpenOpendbc = onOpenOpendbc,
             onOpenCaruspex = onOpenCaruspex,
+            onOpenMotorsportDtc = onOpenMotorsportDtc,
+            onOpenPerfHub = onOpenPerfHub,
+            onOpenVehicle360 = onOpenVehicle360,
+            onOpenOneClickDiag = onOpenOneClickDiag,
+            simpleMode = simpleMode,
+            onToggleSimpleMode = onToggleSimpleMode,
+            onOpenToolHub = onOpenToolHub,
+            isFullScreen = isFullScreen,
+            onToggleFullScreen = onToggleFullScreen,
+            onLockScreen = onLockScreen,
         )
+
+        // Explicit vehicle link health banner when unavailable, link lost, connection failed, or discovery failed
+        if (connection.linkHealth.status.isErrorState || (!isConnected && !isSim && !isShortLandscape)) {
+            com.example.openobd.ui.components.VehicleLinkStatusBanner(
+                health = connection.linkHealth,
+                compact = true,
+            )
+        }
 
         // Optional Motorsport Shift Light Strip
         if (dashboardLayout.showShiftLights) {
@@ -507,19 +539,28 @@ internal fun TabletOneScreenDashboard(
 
         // Non-scrolling quick-launch dock: 1x10 on wide tablets (>=780dp), 2x5 on narrower portrait tablets
         val gap = if (tightDock) 4.dp else 6.dp
-        val dockItems = listOf(
-            TabletDockSpec(if (tightDock) "DTC:$dtcCount" else "Scan ($dtcCount)", Icons.Filled.Warning, if (dtcCount > 0) CrimsonRedline else TelemetryEmerald, onOpenFullScan, "tablet_dock_scan"),
-            TabletDockSpec(if (tightDock) "HUD" else "Cockpit", Icons.Filled.Dashboard, OfficialCyan, onOpenCockpit, "tablet_dock_cockpit"),
-            TabletDockSpec("Dyno", Icons.Filled.Speed, CrimsonRedline, onOpenDyno, "tablet_dock_dyno"),
-            TabletDockSpec("Drag", Icons.Filled.Timer, AmberWarning, onOpenDragSuite, "tablet_dock_drag"),
-            TabletDockSpec("G-G", Icons.Filled.TrackChanges, OfficialCyan, onOpenGForce, "tablet_dock_gforce"),
-            TabletDockSpec("EGT", Icons.Filled.Whatshot, AmberWarning, onOpenEgt, "tablet_dock_egt"),
-            TabletDockSpec("TPMS", Icons.Filled.TireRepair, TelemetryEmerald, onOpenTpms, "tablet_dock_tpms"),
-            TabletDockSpec(if (tightDock) "Mic" else "Noise", Icons.Filled.GraphicEq, OfficialCyan, onOpenAcoustics, "tablet_dock_noise"),
-            TabletDockSpec("Batt", Icons.Filled.BatteryChargingFull, TelemetryEmerald, onOpenBattery, "tablet_dock_battery"),
-            TabletDockSpec(if (tightDock) "All" else "Tools", Icons.Filled.GridView, palette.textPrimary, onSwitchToFullFeed, "tablet_dock_all_tools"),
-        )
-        if (splitDock) {
+        val dockItems = if (simpleMode) {
+            listOf(
+                TabletDockSpec("Check Car", Icons.Filled.AutoAwesome, TelemetryEmerald, onOpenOneClickDiag, "tablet_dock_simple_check"),
+                TabletDockSpec(if (dtcCount > 0) "Faults ($dtcCount)" else "Fault Codes", Icons.Filled.Warning, if (dtcCount > 0) CrimsonRedline else TelemetryEmerald, onOpenMotorsportDtc, "tablet_dock_simple_faults"),
+                TabletDockSpec("Driving", Icons.Filled.Dashboard, OfficialCyan, onOpenCockpit, "tablet_dock_simple_drive"),
+                TabletDockSpec("All Tools", Icons.Filled.GridView, palette.textPrimary, onOpenToolHub, "tablet_dock_simple_tools"),
+            )
+        } else {
+            listOf(
+                TabletDockSpec(if (tightDock) "DTC:$dtcCount" else "Scan ($dtcCount)", Icons.Filled.Warning, if (dtcCount > 0) CrimsonRedline else TelemetryEmerald, onOpenFullScan, "tablet_dock_scan"),
+                TabletDockSpec(if (tightDock) "HUD" else "Cockpit", Icons.Filled.Dashboard, OfficialCyan, onOpenCockpit, "tablet_dock_cockpit"),
+                TabletDockSpec("Dyno", Icons.Filled.Speed, CrimsonRedline, onOpenDyno, "tablet_dock_dyno"),
+                TabletDockSpec("Drag", Icons.Filled.Timer, AmberWarning, onOpenDragSuite, "tablet_dock_drag"),
+                TabletDockSpec("G-G", Icons.Filled.TrackChanges, OfficialCyan, onOpenGForce, "tablet_dock_gforce"),
+                TabletDockSpec("EGT", Icons.Filled.Whatshot, AmberWarning, onOpenEgt, "tablet_dock_egt"),
+                TabletDockSpec("TPMS", Icons.Filled.TireRepair, TelemetryEmerald, onOpenTpms, "tablet_dock_tpms"),
+                TabletDockSpec(if (tightDock) "Mic" else "Noise", Icons.Filled.GraphicEq, OfficialCyan, onOpenAcoustics, "tablet_dock_noise"),
+                TabletDockSpec("Batt", Icons.Filled.BatteryChargingFull, TelemetryEmerald, onOpenBattery, "tablet_dock_battery"),
+                TabletDockSpec(if (tightDock) "All" else "Tools", Icons.Filled.GridView, palette.textPrimary, onOpenToolHub, "tablet_dock_all_tools"),
+            )
+        }
+        if (splitDock && !simpleMode) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -579,6 +620,7 @@ private fun TabletDashboardHeader(
     isConnected: Boolean,
     isSim: Boolean,
     deviceName: String,
+    linkHealth: com.example.openobd.domain.transport.VehicleLinkHealth,
     totalAlerts: Int,
     unitSystem: UnitSystem,
     availableWidthDp: Float,
@@ -595,6 +637,16 @@ private fun TabletDashboardHeader(
     onOpenObdbBrowser: () -> Unit,
     onOpenOpendbc: () -> Unit,
     onOpenCaruspex: () -> Unit,
+    onOpenMotorsportDtc: () -> Unit,
+    onOpenPerfHub: () -> Unit,
+    onOpenVehicle360: () -> Unit,
+    onOpenOneClickDiag: () -> Unit,
+    simpleMode: Boolean,
+    onToggleSimpleMode: () -> Unit,
+    onOpenToolHub: () -> Unit,
+    isFullScreen: Boolean,
+    onToggleFullScreen: () -> Unit,
+    onLockScreen: () -> Unit,
 ) {
     val compactActions = availableWidthDp < 740f
     val titleText = when {
@@ -641,15 +693,93 @@ private fun TabletDashboardHeader(
                     }
                 }
                 StatusPill(
-                    label = if (isSim) "SIM" else if (isConnected) "LIVE" else "IDLE",
-                    color = if (isConnected) TelemetryEmerald else GunmetalMuted,
+                    label = when (linkHealth.status) {
+                        com.example.openobd.domain.transport.VehicleLinkStatus.LIVE_VEHICLE -> "LIVE"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.VEHICLE_UNAVAILABLE -> "NO ECU"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_LOST -> "LOST"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_FAILED,
+                        com.example.openobd.domain.transport.VehicleLinkStatus.DISCOVERY_FAILED,
+                        -> "ERR"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.SIMULATOR_MODE -> "SIM"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTING -> "CONN"
+                        com.example.openobd.domain.transport.VehicleLinkStatus.DISCONNECTED -> "IDLE"
+                    },
+                    color = when (linkHealth.status) {
+                        com.example.openobd.domain.transport.VehicleLinkStatus.LIVE_VEHICLE -> TelemetryEmerald
+                        com.example.openobd.domain.transport.VehicleLinkStatus.VEHICLE_UNAVAILABLE -> AmberWarning
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_LOST,
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_FAILED,
+                        com.example.openobd.domain.transport.VehicleLinkStatus.DISCOVERY_FAILED,
+                        -> CrimsonRedline
+                        com.example.openobd.domain.transport.VehicleLinkStatus.SIMULATOR_MODE,
+                        com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTING,
+                        -> OfficialCyan
+                        com.example.openobd.domain.transport.VehicleLinkStatus.DISCONNECTED -> GunmetalMuted
+                    },
                 )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (simpleMode) 6.dp else 2.dp),
             ) {
+                if (simpleMode) {
+                    HeaderPillButton(
+                        label = "Check Car",
+                        accent = TelemetryEmerald,
+                        borderColor = TelemetryEmerald.copy(alpha = 0.8f),
+                        onClick = onOpenOneClickDiag,
+                        testTag = "tablet_one_click_diag_button",
+                    )
+                    HeaderPillButton(
+                        label = "Ask AI",
+                        accent = OfficialCyan,
+                        borderColor = OfficialCyan.copy(alpha = 0.7f),
+                        onClick = onOpenVehicle360,
+                        testTag = "tablet_v360_button",
+                    )
+                    HeaderPillButton(
+                        label = "Tools",
+                        accent = palette.textPrimary,
+                        borderColor = palette.border,
+                        onClick = onOpenToolHub,
+                        testTag = "tablet_open_tools_button",
+                    )
+                    HeaderPillButton(
+                        label = "Pro View",
+                        accent = AmberWarning,
+                        borderColor = AmberWarning.copy(alpha = 0.55f),
+                        onClick = onToggleSimpleMode,
+                        testTag = "tablet_mode_toggle_button",
+                    )
+                    if (isFullScreen) {
+                        HeaderPillButton(
+                            label = "Exit FS",
+                            accent = OfficialCyan,
+                            borderColor = OfficialCyan.copy(alpha = 0.6f),
+                            onClick = onToggleFullScreen,
+                            testTag = "tablet_fullscreen_button",
+                        )
+                    }
+                    IconButton(
+                        onClick = onLockScreen,
+                        modifier = Modifier.testTag("tablet_lock_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Lock screen touch",
+                            tint = SteelSilver,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                } else {
+                HeaderPillButton(
+                    label = "Simple",
+                    accent = TelemetryEmerald,
+                    borderColor = TelemetryEmerald.copy(alpha = 0.7f),
+                    onClick = onToggleSimpleMode,
+                    testTag = "tablet_mode_toggle_button",
+                )
                 HeaderPillButton(
                     label = if (unitSystem == UnitSystem.METRIC) "KM/H" else "MPH",
                     accent = palette.textPrimary,
@@ -691,6 +821,48 @@ private fun TabletDashboardHeader(
                     borderColor = OfficialCyan.copy(alpha = 0.55f),
                     onClick = onOpenCaruspex,
                     testTag = "tablet_caruspex_button",
+                )
+                HeaderPillButton(
+                    label = "ENG",
+                    accent = TelemetryEmerald,
+                    borderColor = TelemetryEmerald.copy(alpha = 0.55f),
+                    onClick = onOpenMotorsportDtc,
+                    testTag = "tablet_race_engineer_button",
+                )
+                HeaderPillButton(
+                    label = "ONE",
+                    accent = OfficialCyan,
+                    borderColor = OfficialCyan.copy(alpha = 0.65f),
+                    onClick = onOpenPerfHub,
+                    testTag = "tablet_perf_hub_button",
+                )
+                HeaderPillButton(
+                    label = "DIAG",
+                    accent = TelemetryEmerald,
+                    borderColor = TelemetryEmerald.copy(alpha = 0.8f),
+                    onClick = onOpenOneClickDiag,
+                    testTag = "tablet_one_click_diag_button",
+                )
+                HeaderPillButton(
+                    label = "360°",
+                    accent = TelemetryEmerald,
+                    borderColor = TelemetryEmerald.copy(alpha = 0.7f),
+                    onClick = onOpenVehicle360,
+                    testTag = "tablet_v360_button",
+                )
+                HeaderPillButton(
+                    label = if (isFullScreen) "EXIT" else "FS",
+                    accent = if (isFullScreen) OfficialCyan else Color.LightGray,
+                    borderColor = (if (isFullScreen) OfficialCyan else Color.Gray).copy(alpha = 0.5f),
+                    onClick = onToggleFullScreen,
+                    testTag = "tablet_fullscreen_button",
+                )
+                HeaderPillButton(
+                    label = "LOCK",
+                    accent = CrimsonRedline,
+                    borderColor = CrimsonRedline.copy(alpha = 0.55f),
+                    onClick = onLockScreen,
+                    testTag = "tablet_lock_button",
                 )
                 IconButton(
                     onClick = onOpenAlerts,
@@ -750,6 +922,7 @@ private fun TabletDashboardHeader(
                         tint = palette.textMuted,
                         modifier = Modifier.size(20.dp),
                     )
+                }
                 }
             }
         }

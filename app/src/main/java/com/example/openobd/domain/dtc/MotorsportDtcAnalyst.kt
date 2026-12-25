@@ -49,7 +49,7 @@ object MotorsportDtcAnalyst {
         val coreEntry = DtcDatabase.lookupBest(code)
         val coreStruct = DtcDatabase.decodeStructure(code)
         if (coreEntry != null || coreStruct != null) {
-            badges.add(LocalLibSourceBadge("Core DB", if (coreEntry != null) 1 else 0, coreEntry?.title ?: coreStruct?.category?.label.orEmpty()))
+            badges.add(LocalLibSourceBadge("Core DB", if (coreEntry != null) 1 else 0, coreEntry?.title ?: coreStruct?.categoryLabel.orEmpty()))
         }
 
         // 2. Caruspex DTC + Vehicle + Socket + Recall lookup
@@ -83,19 +83,19 @@ object MotorsportDtcAnalyst {
         if (hondaDatabaseStore != null && code.isNotEmpty()) {
             val hdsHits = runCatching {
                 hondaDatabaseStore.searchDtcs(query = code, onlyWithHelp = false, hideTemporary = true, limit = 6)
-                    .filter { it.sae.equals(code, ignoreCase = true) || it.hondaCode.equals(code, ignoreCase = true) }
+                    .filter { it.code.equals(code, ignoreCase = true) || it.hondaCode.equals(code, ignoreCase = true) }
             }.getOrDefault(emptyList())
-            val best = if (isHonda) hdsHits.firstOrNull { it.hasHelp } ?: hdsHits.firstOrNull()
-            else hdsHits.firstOrNull { it.sae.equals(code, ignoreCase = true) && it.hasHelp }
+            val best = if (isHonda) hdsHits.firstOrNull { it.helpKey.isNotBlank() || it.helpText.isNotBlank() } ?: hdsHits.firstOrNull()
+            else hdsHits.firstOrNull { it.code.equals(code, ignoreCase = true) && (it.helpKey.isNotBlank() || it.helpText.isNotBlank()) }
             if (best != null) {
-                hondaSummary = "${best.system} · ${best.sae.ifBlank { best.hondaCode }}" +
-                    (if (best.subcode.isNotBlank()) "-${best.subcode}" else "") +
+                hondaSummary = "${best.system} · ${best.code.ifBlank { best.hondaCode }}" +
+                    (if (best.subcode > 0) "-${best.subcode}" else "") +
                     " — ${best.description}"
-                if (best.helpKey.isNotBlank()) {
-                    hondaHelpExcerpt = runCatching { hondaDatabaseStore.helpText(best.helpKey) }.getOrDefault("")
-                        .replace(Regex("\\s+"), " ")
-                        .trim()
-                        .take(900)
+                val rawHelp = best.helpText.ifBlank {
+                    if (best.helpKey.isNotBlank()) runCatching { hondaDatabaseStore.helpText(best.helpKey) }.getOrDefault("") else ""
+                }
+                if (rawHelp.isNotBlank()) {
+                    hondaHelpExcerpt = rawHelp.replace(Regex("\\s+"), " ").trim().take(900)
                 }
                 badges.add(LocalLibSourceBadge("HDS 36K", hdsHits.size, best.system))
             }
@@ -105,11 +105,11 @@ object MotorsportDtcAnalyst {
         val officialTitle = cpxDtc?.description?.takeIf { it.isNotBlank() }
             ?: coreEntry?.title?.takeIf { it.isNotBlank() }
             ?: hondaSummary.substringAfter(" — ", "").takeIf { it.isNotBlank() }
-            ?: coreStruct?.summary?.takeIf { it.isNotBlank() }
+            ?: coreStruct?.let { "${it.categoryLabel} · ${it.subsystemLabel}" }
             ?: "Fault code $code"
         val systemLabel = cpxDtc?.systemName?.takeIf { it.isNotBlank() }
             ?: coreEntry?.system?.takeIf { it.isNotBlank() }
-            ?: coreStruct?.category?.label
+            ?: coreStruct?.subsystemLabel
             ?: "Powertrain"
         val domainKeywords = buildDomainKeywords(code, "$officialTitle $systemLabel")
 
@@ -139,7 +139,7 @@ object MotorsportDtcAnalyst {
                                     repo = entry.repo,
                                     signalName = sig.name.ifBlank { sig.id },
                                     requestHex = cmd.requestHex,
-                                    unit = sig.unit,
+                                    unit = sig.fmt.unit.orEmpty(),
                                 )
                             )
                         }
@@ -156,24 +156,33 @@ object MotorsportDtcAnalyst {
 
         val relatedDbcs = mutableListOf<RelatedDbcMessage>()
         if (opendbcRepository != null) {
+            val scored = mutableListOf<Pair<Int, RelatedDbcMessage>>()
+            val preferTerms = listOf("engine", "powertrain", "pcm", "ecm", "fuel", "gas_pedal", "throttle", "torque", "rpm", "knock", "boost", "vsa", "abs", "brake", "airbag", "srs")
+            val demoteTerms = listOf("hud", "lkas", "cruise", "cluster", "dash", "display", "ui", "chime", "btn")
             for (entry in bridge.dbcMatches.take(2)) {
                 val dbc = runCatching { opendbcRepository.loadDbc(entry.name) }.getOrNull() ?: continue
                 for (msg in dbc.messagesByAddress.values) {
-                    val hay = "${msg.name} ${msg.signals.joinToString(" ") { it.name }}".lowercase(Locale.US)
-                    if (domainKeywords.any { hay.contains(it) }) {
-                        relatedDbcs.add(
-                            RelatedDbcMessage(
-                                dbcName = entry.name,
-                                addressHex = msg.addressHex,
-                                messageName = msg.name,
-                                signalPreview = msg.signals.take(3).joinToString(", ") { it.name },
-                            )
+                    val msgNameLower = msg.name.lowercase(Locale.US)
+                    val hay = "$msgNameLower ${msg.signals.joinToString(" ") { it.name }}".lowercase(Locale.US)
+                    val hitCount = domainKeywords.count { hay.contains(it) }
+                    if (hitCount == 0) continue
+                    val score = hitCount * 10 +
+                        (if (preferTerms.any { msgNameLower.contains(it) }) 25 else 0) +
+                        (if (demoteTerms.any { msgNameLower.contains(it) }) -20 else 0)
+                    scored.add(
+                        score to RelatedDbcMessage(
+                            dbcName = entry.name,
+                            addressHex = msg.addressHex,
+                            messageName = msg.name,
+                            signalPreview = msg.signals.take(3).joinToString(", ") { it.name },
                         )
-                    }
-                    if (relatedDbcs.size >= 5) break
+                    )
                 }
-                if (relatedDbcs.size >= 5) break
             }
+            scored.sortedByDescending { it.first }
+                .distinctBy { "${it.second.addressHex}_${it.second.messageName}" }
+                .take(5)
+                .forEach { relatedDbcs.add(it.second) }
         }
         if (relatedDbcs.isNotEmpty()) {
             badges.add(LocalLibSourceBadge("opendbc", relatedDbcs.size, relatedDbcs.first().dbcName))

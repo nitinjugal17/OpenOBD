@@ -282,7 +282,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
     private fun handleIncomingBytes(bytes: ByteArray) {
         if (bytes.isEmpty()) return
-        val hex = bytes.joinToString(" ") { "%02X".format(it) }
+        val hex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
         val ascii = bytes.toString(Charsets.UTF_8).replace("\r", "").replace("\n", " ").trim()
         _rawLogs.tryEmit("RX: $ascii [$hex]")
         val parsed = BatteryProtocolParser.parseFrame(

@@ -114,7 +114,7 @@ class CaruspexRepository private constructor(
             val brandsArr = root.getJSONArray("brands")
             val brands = List(brandsArr.length()) { i ->
                 val b = brandsArr.getJSONArray(i)
-                CaruspexBrand(b.getString(0), b.optString(1), b.optString(2))
+                CaruspexBrand(b.getString(0), b.safeStr(1), b.safeStr(2))
             }
 
             val dimMap = mutableMapOf<String, CaruspexDimensions>()
@@ -131,8 +131,8 @@ class CaruspexRepository private constructor(
                         wheelbaseMm = a.optInt(3),
                         trackMm = a.optInt(4),
                         massKg = a.optInt(5),
-                        wikidataId = a.optString(6),
-                        sourceDoc = a.optString(7),
+                        wikidataId = a.safeStr(6),
+                        sourceDoc = a.safeStr(7),
                     )
                 }
             }
@@ -155,7 +155,7 @@ class CaruspexRepository private constructor(
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val a = engObj.getJSONArray(k)
-                    engMap[k] = CaruspexEngineCodes(a.optString(0), a.optString(1))
+                    engMap[k] = CaruspexEngineCodes(a.safeStr(0), a.safeStr(1))
                 }
             }
 
@@ -177,11 +177,11 @@ class CaruspexRepository private constructor(
                     lateConnectorCode = g.optInt(8),
                     connectorChangeYear = g.optInt(9),
                     busCode = g.optInt(10),
-                    protocolOrder = g.optString(11),
+                    protocolOrder = g.safeStr(11),
                     locationCode = g.optInt(12),
-                    note = g.optString(13),
-                    vinModelCodes = g.optString(14),
-                    aliases = g.optString(15),
+                    note = g.safeStr(13),
+                    vinModelCodes = g.safeStr(14),
+                    aliases = g.safeStr(15),
                     usMarket = g.optBoolean(16),
                     socketSpot = socketSpot,
                     dimensions = dimMap[key],
@@ -196,24 +196,24 @@ class CaruspexRepository private constructor(
                 val code = w.getString(0).uppercase(Locale.US)
                 wmiMap[code] = CaruspexWmi(
                     wmi = code,
-                    manufacturer = w.optString(1),
-                    brands = w.optString(2),
+                    manufacturer = w.safeStr(1),
+                    brands = w.safeStr(2),
                     yearRule = w.optInt(3),
                     codeRule = w.optInt(4),
-                    countryOverride = w.optString(5),
+                    countryOverride = w.safeStr(5),
                 )
             }
 
             val countriesArr = root.getJSONArray("countries")
             val countries = List(countriesArr.length()) { i ->
                 val c = countriesArr.getJSONArray(i)
-                CaruspexCountry(c.optString(0), c.optString(1), c.optString(2), c.optString(3))
+                CaruspexCountry(c.safeStr(0), c.safeStr(1), c.safeStr(2), c.safeStr(3))
             }
 
             val aliasesArr = root.optJSONArray("obdbAliases") ?: JSONArray()
             val aliases = List(aliasesArr.length()) { i ->
                 val a = aliasesArr.getJSONArray(i)
-                CaruspexObdbAlias(a.optString(0), a.optString(1), a.optString(2))
+                CaruspexObdbAlias(a.safeStr(0), a.safeStr(1), a.safeStr(2))
             }
 
             return CatalogCache(brands, gens, byKey, wmiMap, countries, aliases, socketMap.size).also {
@@ -259,7 +259,7 @@ class CaruspexRepository private constructor(
                 val causesArr = d.getJSONArray(1)
                 val checksArr = d.getJSONArray(2)
                 CaruspexDtcDetail(
-                    warningNote = d.optString(0),
+                    warningNote = d.safeStr(0),
                     causes = List(causesArr.length()) { causesArr.getString(it) },
                     checks = List(checksArr.length()) { checksArr.getString(it) },
                     costClass = d.optInt(3),
@@ -269,7 +269,7 @@ class CaruspexRepository private constructor(
             val zonesArr = root.getJSONArray("zones")
             val zones = List(zonesArr.length()) { i ->
                 val z = zonesArr.getJSONArray(i)
-                Triple(z.getInt(0)..z.getInt(1), z.getInt(2), z.optString(3))
+                Triple(z.getInt(0)..z.getInt(1), z.getInt(2), z.safeStr(3))
             }
 
             fun compose(whatIdx: Int, args: String, howIdx: Int, lead: Boolean): String {
@@ -306,7 +306,7 @@ class CaruspexRepository private constructor(
                 val detIdx = r.optInt(4, -1)
                 val entry = CaruspexDtcEntry(
                     code = code,
-                    description = r.optString(1),
+                    description = r.safeStr(1),
                     severity = r.optInt(2),
                     systemName = systems.getOrElse(sysIdx) { "General" },
                     zoneHint = zoneForCode(code),
@@ -328,7 +328,7 @@ class CaruspexRepository private constructor(
                 val detIdx = r.optInt(8, -1)
                 val entry = CaruspexDtcEntry(
                     code = code,
-                    description = compose(r.getInt(1), r.optString(2), r.optInt(3, -1), r.optInt(4) == 1),
+                    description = compose(r.getInt(1), r.safeStr(2), r.optInt(3, -1), r.optInt(4) == 1),
                     severity = r.optInt(6),
                     systemName = systems.getOrElse(sysIdx) { "General" },
                     zoneHint = zoneForCode(code),
@@ -353,14 +353,14 @@ class CaruspexRepository private constructor(
                 val fo = famArr.getJSONObject(fi)
                 val key = fo.getString("key")
                 val label = fo.getString("label")
-                val match = fo.optString("match")
+                val match = fo.safeStr("match")
                 val recArr = fo.getJSONArray("codes")
                 val varObj = fo.optJSONObject("variants")
                 val scopesArr = fo.optJSONArray("scopes")
                 val scopes = if (scopesArr != null) {
                     List(scopesArr.length()) { si ->
                         val sa = scopesArr.getJSONArray(si)
-                        Triple(sa.optString(0), sa.optString(1), sa.optString(2))
+                        Triple(sa.safeStr(0), sa.safeStr(1), sa.safeStr(2))
                     }
                 } else emptyList()
 
@@ -372,11 +372,11 @@ class CaruspexRepository private constructor(
                     val code = r.getString(0).uppercase(Locale.US)
                     val desc: String
                     val isUnconf: Boolean
-                    if (r.length() >= 11 && r.optString(1).isEmpty()) {
-                        desc = compose(r.getInt(7), r.optString(8), r.optInt(9, -1), r.optBoolean(10))
+                    if (r.length() >= 11 && r.safeStr(1).isEmpty()) {
+                        desc = compose(r.getInt(7), r.safeStr(8), r.optInt(9, -1), r.optBoolean(10))
                         isUnconf = r.optBoolean(6)
                     } else {
-                        desc = r.optString(1)
+                        desc = r.safeStr(1)
                         isUnconf = r.optBoolean(6)
                     }
                     val sysIdx = r.optInt(3)
@@ -393,7 +393,7 @@ class CaruspexRepository private constructor(
                         familyLabel = label,
                         isThrottleRelated = r.optBoolean(5),
                         isUnconfirmed = isUnconf,
-                        variantNote = varObj?.optString(code).orEmpty(),
+                        variantNote = varObj?.safeStr(code).orEmpty(),
                         scopeNote = scopeNote,
                     )
                     list.add(entry)
@@ -477,12 +477,12 @@ class CaruspexRepository private constructor(
                     val r = arr.getJSONArray(i)
                     CaruspexEcuAddress(
                         brand = brand,
-                        kind = r.optString(0),
-                        requestHex = r.optString(1),
-                        responseHex = r.optString(2),
+                        kind = r.safeStr(0),
+                        requestHex = r.safeStr(1),
+                        responseHex = r.safeStr(2),
                         bits = r.optInt(3, 11),
-                        name = r.optString(4),
-                        note = r.optString(5),
+                        name = r.safeStr(4),
+                        note = r.safeStr(5),
                     )
                 }
             }
@@ -501,23 +501,23 @@ class CaruspexRepository private constructor(
                 val pidArr = o.optJSONArray("pids") ?: JSONArray()
                 CaruspexPidPack(
                     id = o.getString("id"),
-                    title = o.optString("title"),
-                    category = o.optString("category"),
-                    license = o.optString("license", "MIT"),
+                    title = o.safeStr("title"),
+                    category = o.safeStr("category"),
+                    license = o.safeStr("license", "MIT"),
                     matches = List(matchArr.length()) { matchArr.getString(it) },
-                    source = o.optString("source"),
+                    source = o.safeStr("source"),
                     pids = List(pidArr.length()) { pi ->
                         val p = pidArr.getJSONObject(pi)
                         CaruspexPidDef(
-                            name = p.optString("name"),
-                            shortName = p.optString("shortName"),
-                            modePid = p.optString("modePid"),
-                            equation = p.optString("equation"),
+                            name = p.safeStr("name"),
+                            shortName = p.safeStr("shortName"),
+                            modePid = p.safeStr("modePid"),
+                            equation = p.safeStr("equation"),
                             min = p.optDouble("min", 0.0),
                             max = p.optDouble("max", 0.0),
-                            unit = p.optString("unit"),
-                            header = p.optString("header"),
-                            response = p.optString("response"),
+                            unit = p.safeStr("unit"),
+                            header = p.safeStr("header"),
+                            response = p.safeStr("response"),
                         )
                     },
                 )
@@ -535,26 +535,26 @@ class CaruspexRepository private constructor(
             val models = List(mArr.length()) { i ->
                 val r = mArr.getJSONArray(i)
                 CaruspexVinModelRule(
-                    wmi = r.optString(0).uppercase(Locale.US),
+                    wmi = r.safeStr(0).uppercase(Locale.US),
                     atIndex = r.optInt(1),
-                    codes = r.optString(2).split(' ').filter { it.isNotBlank() }.map { it.uppercase(Locale.US) }.toSet(),
-                    brand = r.optString(3),
-                    model = r.optString(4),
-                    generation = r.optString(5),
-                    yearFrom = r.optString(6),
-                    yearTo = r.optString(7),
+                    codes = r.safeStr(2).split(' ').filter { it.isNotBlank() }.map { it.uppercase(Locale.US) }.toSet(),
+                    brand = r.safeStr(3),
+                    model = r.safeStr(4),
+                    generation = r.safeStr(5),
+                    yearFrom = r.safeStr(6),
+                    yearTo = r.safeStr(7),
                 )
             }
             val fArr = root.getJSONArray("frames")
             val frames = List(fArr.length()) { i ->
                 val r = fArr.getJSONArray(i)
                 CaruspexJdmFrameRule(
-                    brand = r.optString(0),
-                    model = r.optString(1),
-                    generation = r.optString(2),
-                    yearFrom = r.optString(3),
-                    yearTo = r.optString(4),
-                    codes = r.optString(5).split(' ').filter { it.isNotBlank() }.map { it.uppercase(Locale.US) }.toSet(),
+                    brand = r.safeStr(0),
+                    model = r.safeStr(1),
+                    generation = r.safeStr(2),
+                    yearFrom = r.safeStr(3),
+                    yearTo = r.safeStr(4),
+                    codes = r.safeStr(5).split(' ').filter { it.isNotBlank() }.map { it.uppercase(Locale.US) }.toSet(),
                 )
             }
             return VinExtraCache(models, frames).also { vinExtraCache = it }
@@ -573,16 +573,16 @@ class CaruspexRepository private constructor(
                 val notes = o.optJSONArray("notes") ?: JSONArray()
                 val sources = o.optJSONArray("sources") ?: JSONArray()
                 CaruspexServiceGuide(
-                    brand = o.optString("brand"),
-                    model = o.optString("model"),
-                    generation = o.optString("generation"),
+                    brand = o.safeStr("brand"),
+                    model = o.safeStr("model"),
+                    generation = o.safeStr("generation"),
                     years = List(yrs.length()) { yrs.optInt(it) },
-                    market = o.optString("market"),
-                    resets = o.optString("resets"),
-                    look = o.optString("look"),
-                    steps = List(steps.length()) { steps.optString(it) },
-                    notes = List(notes.length()) { notes.optString(it) },
-                    sources = List(sources.length()) { sources.optString(it) },
+                    market = o.safeStr("market"),
+                    resets = o.safeStr("resets"),
+                    look = o.safeStr("look"),
+                    steps = List(steps.length()) { steps.safeStr(it) },
+                    notes = List(notes.length()) { notes.safeStr(it) },
+                    sources = List(sources.length()) { sources.safeStr(it) },
                     workshopOnly = o.optBoolean("workshopOnly"),
                     advisedAgainst = o.optBoolean("advisedAgainst"),
                 )
@@ -638,17 +638,18 @@ class CaruspexRepository private constructor(
     suspend fun searchGenerations(query: String, brandFilter: String = "ALL", limit: Int = 80): List<CaruspexGeneration> =
         withContext(Dispatchers.IO) {
             val gens = ensureCatalog().generations
-            val q = query.trim().lowercase(Locale.US)
-            val bf = brandFilter.trim()
+            val qRaw = query.trim().lowercase(Locale.US)
+            val q = if (qRaw.contains("maruti")) qRaw.replace("maruti suzuki", "suzuki").replace("maruti", "suzuki").trim() else qRaw
+            val rawTokens = q.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+            val tokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }.ifEmpty { rawTokens }
+            val bfRaw = brandFilter.trim()
+            val bf = if (bfRaw.contains("maruti", ignoreCase = true)) "Suzuki" else bfRaw
             gens.asSequence()
                 .filter { g ->
-                    (bf.isEmpty() || bf == "ALL" || g.brand.equals(bf, ignoreCase = true)) &&
-                        (q.isEmpty() ||
-                            g.brand.lowercase(Locale.US).contains(q) ||
-                            g.model.lowercase(Locale.US).contains(q) ||
-                            g.generation.lowercase(Locale.US).contains(q) ||
-                            g.aliases.lowercase(Locale.US).contains(q) ||
-                            g.vinModelCodes.lowercase(Locale.US).contains(q))
+                    if (bf.isNotEmpty() && bf != "ALL" && !g.brand.equals(bf, ignoreCase = true)) return@filter false
+                    if (tokens.isEmpty()) return@filter true
+                    val hay = "${g.brand} ${g.model} ${g.generation} ${g.aliases} ${g.vinModelCodes}".lowercase(Locale.US)
+                    tokens.all { hay.contains(it) }
                 }
                 .take(limit)
                 .toList()
@@ -668,7 +669,8 @@ class CaruspexRepository private constructor(
     }
 
     fun resolveFamilyKeyForMake(makeHint: String): String? {
-        val m = makeHint.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        val mRaw = makeHint.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        val m = if (mRaw.contains("maruti")) "suzuki" else mRaw
         if (m.isEmpty()) return null
         val dtc = ensureDtc()
         return dtc.familyRegex.entries.firstOrNull { it.value.containsMatchIn(m) }?.key
@@ -760,8 +762,19 @@ class CaruspexRepository private constructor(
         limit: Int = 60,
     ): List<Pair<String, CaruspexRecall>> = withContext(Dispatchers.IO) {
         val idx = ensureRecallIndex()
-        val matchedKey = idx.offsetsByBrand.keys.firstOrNull { it.equals(brand, ignoreCase = true) }
-            ?: idx.offsetsByBrand.keys.firstOrNull { it.lowercase(Locale.US).contains(brand.lowercase(Locale.US)) }
+        val normBrand = brand.trim().lowercase(Locale.US).let { b ->
+            when {
+                b.contains("maruti") -> "suzuki"
+                b.contains("acura") -> "honda"
+                b.contains("lexus") -> "toyota"
+                b.contains("genesis") -> "hyundai"
+                b.contains("infiniti") -> "nissan"
+                else -> b
+            }
+        }
+        val matchedKey = idx.offsetsByBrand.keys.firstOrNull { it.equals(normBrand, ignoreCase = true) }
+            ?: idx.offsetsByBrand.keys.firstOrNull { it.equals(brand, ignoreCase = true) }
+            ?: idx.offsetsByBrand.keys.firstOrNull { it.lowercase(Locale.US).contains(normBrand) }
             ?: return@withContext emptyList()
         val (offset, length) = idx.offsetsByBrand[matchedKey] ?: return@withContext emptyList()
         val block = inflateZlib(idx.body, offset, length)
@@ -823,6 +836,7 @@ class CaruspexRepository private constructor(
         val alias = when {
             norm.contains("VW") || norm.contains("VOLKSWAGEN") || norm.contains("AUDI") || norm.contains("SEAT") || norm.contains("SKODA") || norm.contains("ŠKODA") -> "VAG"
             norm.contains("ACURA") -> "HONDA"
+            norm.contains("MARUTI") -> "SUZUKI"
             norm.contains("LEXUS") -> "TOYOTA"
             norm.contains("KIA") || norm.contains("GENESIS") -> "HYUNDAI"
             norm.contains("INFINITI") -> "NISSAN"
@@ -838,29 +852,39 @@ class CaruspexRepository private constructor(
         val packs = ensurePidPacks()
         val q = query.trim().lowercase(Locale.US)
         if (q.isEmpty()) return@withContext packs
+        val rawTokens = q.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val tokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }.ifEmpty { rawTokens }
+        if (tokens.isEmpty()) return@withContext packs
         packs.filter { pk ->
-            pk.title.lowercase(Locale.US).contains(q) ||
-                pk.id.lowercase(Locale.US).contains(q) ||
-                pk.matches.any { it.lowercase(Locale.US).contains(q) } ||
-                pk.pids.any { it.name.lowercase(Locale.US).contains(q) }
+            val hay = "${pk.title} ${pk.id} ${pk.matches.joinToString(" ")} ${pk.pids.joinToString(" ") { it.name }}".lowercase(Locale.US)
+            tokens.all { hay.contains(it) }
         }
     }
 
     suspend fun searchServiceGuides(query: String, brandFilter: String = "ALL"): List<CaruspexServiceGuide> =
         withContext(Dispatchers.IO) {
             val guides = ensureServiceGuides().guides
-            val q = query.trim().lowercase(Locale.US)
-            val bf = brandFilter.trim()
+            val qRaw = query.trim().lowercase(Locale.US)
+            val q = if (qRaw.contains("maruti")) qRaw.replace("maruti suzuki", "suzuki").replace("maruti", "suzuki").trim() else qRaw
+            val rawTokens = q.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+            val tokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }.ifEmpty { rawTokens }
+            val bfRaw = brandFilter.trim()
+            val bf = if (bfRaw.contains("maruti", ignoreCase = true)) "Suzuki" else bfRaw
             guides.filter { g ->
-                (bf.isEmpty() || bf == "ALL" || g.brand.equals(bf, ignoreCase = true)) &&
-                    (q.isEmpty() ||
-                        g.brand.lowercase(Locale.US).contains(q) ||
-                        g.model.lowercase(Locale.US).contains(q) ||
-                        g.generation.lowercase(Locale.US).contains(q))
+                if (bf.isNotEmpty() && bf != "ALL" && !g.brand.equals(bf, ignoreCase = true)) return@filter false
+                if (tokens.isEmpty()) return@filter true
+                val hay = "${g.brand} ${g.model} ${g.generation}".lowercase(Locale.US)
+                tokens.all { hay.contains(it) }
             }
         }
 
     companion object {
+        private fun JSONObject.safeStr(key: String, fallback: String = ""): String =
+            if (isNull(key)) fallback else optString(key, fallback)
+
+        private fun JSONArray.safeStr(index: Int, fallback: String = ""): String =
+            if (isNull(index)) fallback else optString(index, fallback)
+
         private const val ASSET_PREFIX = "caruspex/"
 
         fun create(context: Context): CaruspexRepository {

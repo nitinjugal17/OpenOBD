@@ -503,7 +503,7 @@ fun ManualsScreen(
                                 activeBackend = activeAiBackend,
                                 onVerify = { onVerifySpecOrDtc(verifyQuery, verifyMode) },
                                 onOpenUrl = { url ->
-                                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                                    if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                                         }
@@ -532,7 +532,7 @@ fun ManualsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        if (link.url.startsWith("https://") || link.url.startsWith("http://")) {
+                                        if (link.url.startsWith("https://", ignoreCase = true) || link.url.startsWith("http://", ignoreCase = true)) {
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, link.url.toUri()))
                                             }

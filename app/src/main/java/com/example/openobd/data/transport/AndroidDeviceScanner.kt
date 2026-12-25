@@ -11,6 +11,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +21,7 @@ import com.example.openobd.domain.transport.DeviceScanner
 import com.example.openobd.domain.transport.ObdDevice
 import com.example.openobd.domain.transport.ObdSignatures
 import com.example.openobd.domain.transport.TransportType
+import com.example.openobd.domain.transport.UsbElmCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +37,54 @@ class AndroidDeviceScanner(
 
     private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
     val bluetoothAdapter: BluetoothAdapter? get() = bluetoothManager?.adapter
+    val usbManager: UsbManager? = context.getSystemService(UsbManager::class.java)
+    val isUsbHostSupported: Boolean = context.packageManager?.hasSystemFeature(PackageManager.FEATURE_USB_HOST) == true
+
+    private var onUsbDeviceDetachedListener: ((String) -> Unit)? = null
+    private var usbReceiverRegistered = false
+
+    fun setOnUsbDeviceDetachedListener(listener: ((String) -> Unit)?) {
+        onUsbDeviceDetachedListener = listener
+    }
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    refreshUsbDevices()
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    val detached: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                    }
+                    refreshUsbDevices()
+                    if (detached != null) {
+                        onUsbDeviceDetachedListener?.invoke(detached.deviceName)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerUsbReceiver() {
+        if (usbReceiverRegistered) return
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(usbReceiver, filter)
+            }
+            usbReceiverRegistered = true
+        }
+    }
 
     private val _devices = MutableStateFlow<List<ObdDevice>>(emptyList())
     override val devices: StateFlow<List<ObdDevice>> = _devices.asStateFlow()
@@ -43,13 +95,26 @@ class AndroidDeviceScanner(
     private val _statusMessage = MutableStateFlow<String?>(null)
     override val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _discoveryFailed = MutableStateFlow(false)
+    override val discoveryFailed: StateFlow<Boolean> = _discoveryFailed.asStateFlow()
+
+    init {
+        registerUsbReceiver()
+        refreshUsbDevices()
+    }
+
     private var classicReceiverRegistered = false
     private var bleScanActive = false
     private var classicDiscoveryActive = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bleTimeoutRunnable = Runnable {
         if (bleScanActive) {
+            val foundAny = _devices.value.any { it.transportType != TransportType.SIMULATOR }
             stopScan()
+            if (!foundAny) {
+                _discoveryFailed.value = true
+                _statusMessage.value = "Discovery timed out — no OBD-II adapters found nearby. Confirm adapter is plugged into DLC (ignition ON), within range, or connect via Wi-Fi TCP."
+            }
         }
     }
 
@@ -75,7 +140,8 @@ class AndroidDeviceScanner(
         override fun onScanFailed(errorCode: Int) {
             bleScanActive = false
             _isScanning.value = classicDiscoveryActive
-            _statusMessage.value = "BLE scan error ($errorCode). You can still use Classic BT, Wi-Fi, or Simulator."
+            if (!classicDiscoveryActive) _discoveryFailed.value = true
+            _statusMessage.value = com.example.openobd.domain.transport.VehicleLinkStatusResolver.describeBleScanError(errorCode)
         }
     }
 
@@ -110,6 +176,10 @@ class AndroidDeviceScanner(
                     classicDiscoveryActive = false
                     if (!bleScanActive) {
                         _isScanning.value = false
+                        if (_devices.value.none { it.transportType != TransportType.SIMULATOR } && _statusMessage.value == null) {
+                            _discoveryFailed.value = true
+                            _statusMessage.value = "No Bluetooth adapters found. Check adapter power/pairing, ignition ON, or connect via Wi-Fi TCP."
+                        }
                     }
                 }
             }
@@ -119,14 +189,26 @@ class AndroidDeviceScanner(
     @SuppressLint("MissingPermission")
     override fun startScan() {
         _statusMessage.value = null
+        _discoveryFailed.value = false
+        val usbFound = refreshUsbDevices()
         val adapter = bluetoothAdapter
         if (adapter == null) {
-            _statusMessage.value = "Bluetooth radio unavailable on this device. Use Wi-Fi TCP or the ELM327 Simulator."
+            if (usbFound.isEmpty()) {
+                _discoveryFailed.value = true
+                _statusMessage.value = "Bluetooth radio unavailable. Plug in a USB OTG adapter or use Wi-Fi TCP."
+            } else {
+                _statusMessage.value = "Bluetooth unavailable — showing ${usbFound.size} USB adapter(s)."
+            }
             _isScanning.value = false
             return
         }
         if (!adapter.isEnabled) {
-            _statusMessage.value = "Bluetooth is turned off. Enable Bluetooth to discover Konnwei/ELM327 adapters."
+            if (usbFound.isEmpty()) {
+                _discoveryFailed.value = true
+                _statusMessage.value = "Bluetooth is turned off. Enable Bluetooth, plug in a USB OTG adapter, or use Wi-Fi TCP."
+            } else {
+                _statusMessage.value = "Bluetooth is off — showing ${usbFound.size} USB adapter(s)."
+            }
             _isScanning.value = false
             return
         }
@@ -149,7 +231,8 @@ class AndroidDeviceScanner(
                 )
             }
         }.onFailure {
-            _statusMessage.value = "Bluetooth permission required to read paired adapters."
+            _discoveryFailed.value = true
+            _statusMessage.value = "Bluetooth permission required to read paired adapters. Grant Nearby Devices / Location permission and retry."
         }
 
         // 2. Start Bluetooth Classic active discovery
@@ -185,7 +268,21 @@ class AndroidDeviceScanner(
             }
         }.onFailure {
             bleScanActive = false
+            if (!classicDiscoveryActive) _discoveryFailed.value = true
             _statusMessage.value = "BLE scanner unavailable; scanning Classic BT / Wi-Fi only."
+        }
+
+        // 4. Never leave the scan spinner stuck when neither Classic BT nor BLE started.
+        if (!classicDiscoveryActive && !bleScanActive) {
+            _isScanning.value = false
+            if (usbFound.isEmpty()) {
+                _discoveryFailed.value = true
+                if (_statusMessage.value == null) {
+                    _statusMessage.value = "Could not start Bluetooth discovery. Check permissions, Bluetooth state, plug in a USB OTG adapter, or use Wi-Fi TCP."
+                }
+            } else {
+                _statusMessage.value = "Showing ${usbFound.size} USB adapter(s)."
+            }
         }
     }
 
@@ -222,6 +319,72 @@ class AndroidDeviceScanner(
         return dev
     }
 
+    override fun refreshUsbDevices(): List<ObdDevice> {
+        val manager = usbManager ?: return emptyList()
+        val found = mutableListOf<ObdDevice>()
+        val rawMap = runCatching { manager.deviceList }.getOrDefault(emptyMap())
+        for (usbDev in rawMap.values) {
+            val ifClasses = (0 until usbDev.interfaceCount).map { usbDev.getInterface(it).interfaceClass }
+            val profile = UsbElmCatalog.identify(
+                vendorId = usbDev.vendorId,
+                productId = usbDev.productId,
+                deviceClass = usbDev.deviceClass,
+                interfaceClasses = ifClasses,
+                productName = runCatching { usbDev.productName }.getOrNull(),
+                manufacturerName = runCatching { usbDev.manufacturerName }.getOrNull(),
+            ) ?: continue
+
+            val obd = ObdDevice(
+                id = "usb:${usbDev.deviceName}",
+                name = UsbElmCatalog.formatDisplayName(
+                    productName = runCatching { usbDev.productName }.getOrNull(),
+                    manufacturerName = runCatching { usbDev.manufacturerName }.getOrNull(),
+                    profile = profile,
+                ),
+                address = "USB ${profile.vidPidHex}",
+                transportType = TransportType.USB,
+                matchedSignature = profile.suggestedSignature,
+                isBonded = runCatching { manager.hasPermission(usbDev) }.getOrDefault(false),
+                usbChipset = profile.chipName,
+                usbVendorId = usbDev.vendorId,
+                usbProductId = usbDev.productId,
+            )
+            found.add(obd)
+        }
+
+        // Remove unplugged USB entries and upsert currently attached ones
+        val activeIds = found.map { it.id }.toSet()
+        _devices.update { current ->
+            val kept = current.filterNot { it.transportType == TransportType.USB && it.id !in activeIds }
+            val withoutUpdated = kept.filterNot { it.id in activeIds }
+            (withoutUpdated + found).sortedWith(
+                compareByDescending<ObdDevice> { it.transportType == TransportType.USB }
+                    .thenByDescending { it.isKnownObdSignature }
+                    .thenByDescending { it.isBonded }
+                    .thenByDescending { it.rssi ?: -200 }
+                    .thenBy { it.name.lowercase(java.util.Locale.US) }
+            )
+        }
+        if (found.isNotEmpty()) {
+            _discoveryFailed.value = false
+        }
+        return found
+    }
+
+    fun findUsbDevice(obdDevice: ObdDevice): UsbDevice? {
+        val manager = usbManager ?: return null
+        val path = obdDevice.id.removePrefix("usb:")
+        return runCatching { manager.deviceList[path] }.getOrNull()
+    }
+
+    override fun release() {
+        stopScan()
+        if (usbReceiverRegistered) {
+            runCatching { context.unregisterReceiver(usbReceiver) }
+            usbReceiverRegistered = false
+        }
+    }
+
     override fun getSimulatorDevice(): ObdDevice = SimulatedElm327Transport.defaultDevice()
 
     override fun clear() {
@@ -229,13 +392,16 @@ class AndroidDeviceScanner(
     }
 
     private fun upsertDevice(device: ObdDevice) {
+        if (device.transportType != TransportType.SIMULATOR) {
+            _discoveryFailed.value = false
+        }
         _devices.update { current ->
             val filtered = current.filterNot { it.id == device.id }
             (filtered + device).sortedWith(
                 compareByDescending<ObdDevice> { it.isKnownObdSignature }
                     .thenByDescending { it.isBonded }
                     .thenByDescending { it.rssi ?: -200 }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy { it.name.lowercase(java.util.Locale.US) }
             )
         }
     }

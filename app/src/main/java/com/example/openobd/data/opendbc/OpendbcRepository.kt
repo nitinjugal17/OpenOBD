@@ -180,6 +180,7 @@ class OpendbcRepository private constructor(
                 }
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             DbcSyncResult(
                 failed = 1,
                 offlineFallback = existing != null,

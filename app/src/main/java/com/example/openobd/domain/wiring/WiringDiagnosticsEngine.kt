@@ -267,7 +267,7 @@ object WiringDiagnosticsEngine {
                 status = groundStatus,
                 measuredText = when {
                     dmmById["cgnd_ohm"]?.measuredValue != null ->
-                        String.format(Locale.US, "CGND %.2f Ω", dmmById["cgnd_ohm"]!!.measuredValue)
+                        String.format(Locale.US, "CGND %.2f Ω", dmmById["cgnd_ohm"]?.measuredValue ?: 0.0)
                     uCodes.size >= 3 -> "${uCodes.size} network DTCs"
                     isConnected -> "Active comms OK"
                     else -> "Untested"
@@ -289,7 +289,7 @@ object WiringDiagnosticsEngine {
                 status = canStatus,
                 measuredText = when {
                     dmmById["can_term_ohm"]?.measuredValue != null ->
-                        String.format(Locale.US, "%.0f Ω term", dmmById["can_term_ohm"]!!.measuredValue)
+                        String.format(Locale.US, "%.0f Ω term", dmmById["can_term_ohm"]?.measuredValue ?: 0.0)
                     uCodes.isNotEmpty() -> "${uCodes.size} U-code(s)"
                     isConnected && isCan -> "Bus active"
                     else -> "No CAN check yet"

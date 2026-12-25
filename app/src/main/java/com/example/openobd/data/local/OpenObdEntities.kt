@@ -152,3 +152,22 @@ data class BatteryTestEntity(
     val isSimulated: Boolean,
     val waveformJson: String,
 )
+
+@Entity(tableName = "external_ai_results")
+data class ExternalAiResultEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long,
+    val vehicleLabel: String,
+    val vinPrefix: String,
+    val dtcCode: String,
+    val searchMode: String,
+    val sourceApp: String,
+    val userQuery: String,
+    val rawResponse: String,
+    val structuredJson: String,
+    val parseFormat: String,
+    val verdict: String,
+    val headline: String,
+    val checkedStepsJson: String = "[]",
+    val pinnedToVehicle: Boolean = true,
+)

@@ -336,6 +336,39 @@ fun HondaSuiteScreen(
             }
         }
 
+        // India Honda / Acura quick model & 29-bit VCAN context strip
+        Surface(
+            color = CarbonSurface.copy(alpha = 0.85f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(color = OfficialCyan.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
+                    Text(
+                        text = "INDIA 29-BIT VCAN",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp),
+                        color = OfficialCyan,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+                Text(
+                    text = "City · Civic · Amaze · Jazz · WR-V · CR-V · Elevate · Brio · Accord  |  ATSP7 · TX 18DA00F1",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = SteelSilver,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()

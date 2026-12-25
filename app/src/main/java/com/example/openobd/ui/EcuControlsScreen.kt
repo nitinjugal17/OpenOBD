@@ -306,9 +306,9 @@ fun EcuControlsScreen(
                     if (!ecuInfo?.hardwarePartNumber.isNullOrBlank() || !ecuInfo?.softwareVersion.isNullOrBlank()) {
                         DetailGridRow(
                             "OEM Part No.",
-                            ecuInfo?.hardwarePartNumber ?: "--",
+                            ecuInfo.hardwarePartNumber ?: "--",
                             "SW Version",
-                            ecuInfo?.softwareVersion ?: ecuInfo?.ecuArchitectureVersion ?: "--",
+                            ecuInfo.softwareVersion ?: ecuInfo.ecuArchitectureVersion ?: "--",
                         )
                     }
                     DetailGridRow(
@@ -325,7 +325,7 @@ fun EcuControlsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                ecuInfo!!.detectedModules.forEach { mod ->
+                                ecuInfo.detectedModules.forEach { mod ->
                                     Surface(
                                         color = ElevatedPanel,
                                         shape = RoundedCornerShape(8.dp),

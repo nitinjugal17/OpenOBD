@@ -77,11 +77,14 @@ object BatteryTestAnalyzer {
      * Calculates resistance via Kelvin slope (ΔV / ΔI) when open-hardware provides both voltage & current samples.
      */
     fun estimateResistanceFromLoad(samples: List<BatteryWaveformSample>): Double? {
-        val withCurrent = samples.filter { it.currentA != null && abs(it.currentA) >= 0.5 }
+        val withCurrent = samples.mapNotNull { s ->
+            val c = s.currentA
+            if (c != null && abs(c) >= 0.5) s to c else null
+        }
         if (withCurrent.size < 2) return null
-        val lowLoad = withCurrent.minByOrNull { abs(it.currentA!!) } ?: return null
-        val highLoad = withCurrent.maxByOrNull { abs(it.currentA!!) } ?: return null
-        val dI = abs(highLoad.currentA!! - lowLoad.currentA!!)
+        val (lowLoad, lowI) = withCurrent.minByOrNull { abs(it.second) } ?: return null
+        val (highLoad, highI) = withCurrent.maxByOrNull { abs(it.second) } ?: return null
+        val dI = abs(highI - lowI)
         val dV = abs(lowLoad.voltageV - highLoad.voltageV)
         if (dI < 1.5 || dV < 0.01) return null
         val rMohm = (dV / dI) * 1000.0

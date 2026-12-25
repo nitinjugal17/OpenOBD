@@ -88,6 +88,7 @@ fun SettingsScreen(
     onSetLocalModelMaxTokens: (Int) -> Unit,
     onWarmUpLocalModel: () -> Unit,
     onUnloadLocalModel: () -> Unit,
+    onSetSimpleMode: (Boolean) -> Unit = {},
     onSetUnitSystem: (UnitSystem) -> Unit,
     onUpdateProvider: (CloudAiProvider) -> Unit,
     onSaveCloudCredentials: (String, String, String) -> Unit,
@@ -97,6 +98,12 @@ fun SettingsScreen(
     onImportLocalModel: (Uri) -> Unit,
     onClearLocalModel: () -> Unit,
     onSaveWifiDefaults: (String, String) -> Unit,
+    onSetUsbBaudRate: (Int) -> Unit = {},
+    onSetImmersiveFullScreen: (Boolean) -> Unit = {},
+    onSetKeepScreenAwake: (Boolean) -> Unit = {},
+    onSetShowOverLockScreen: (Boolean) -> Unit = {},
+    onSetTouchLockHoldMs: (Int) -> Unit = {},
+    onLockScreenNow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var apiKey by remember(settings.cloudProvider, settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
@@ -127,6 +134,54 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = GunmetalMuted,
             )
+        }
+
+        // Simple vs Pro Layout Mode Toggle (easiest first!)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("settings_simple_pro_card"),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("APP COMPLEXITY", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Text(
+                        if (settings.simpleModeEnabled) {
+                            "Simple Mode is ON — plain-English labels, fewer buttons, and Pro tools organized inside the Tools menu."
+                        } else {
+                            "Pro Mode is ON — all engineering shortcuts (HDS, OBDb, opendbc, Caruspex, UDS, raw hex) are shown directly."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SteelSilver,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = settings.simpleModeEnabled,
+                            onClick = { onSetSimpleMode(true) },
+                            label = { Text("Simple (Recommended)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = TelemetryEmerald.copy(alpha = 0.25f),
+                                selectedLabelColor = TelemetryEmerald,
+                            ),
+                            modifier = Modifier.testTag("settings_mode_simple"),
+                        )
+                        FilterChip(
+                            selected = !settings.simpleModeEnabled,
+                            onClick = { onSetSimpleMode(false) },
+                            label = { Text("Pro / Engineering") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AmberWarning.copy(alpha = 0.25f),
+                                selectedLabelColor = AmberWarning,
+                            ),
+                            modifier = Modifier.testTag("settings_mode_pro"),
+                        )
+                    }
+                }
+            }
         }
 
         // Units Toggle
@@ -162,6 +217,93 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("unit_chip_${unit.name}"),
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Display, Full-Screen & Lock Screen Options
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("settings_display_lock_card"),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("DISPLAY, FULL-SCREEN & LOCK", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Text(
+                        "Configure immersive full-screen telemetry, keep-awake, read-only lock-screen display, and touch-lock protection for mounts & track use.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GunmetalMuted,
+                    )
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Immersive Full-Screen Mode", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text("Hides system status/nav bars and app navigation chrome.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
+                        }
+                        Switch(
+                            checked = settings.immersiveFullScreen,
+                            onCheckedChange = onSetImmersiveFullScreen,
+                            modifier = Modifier.testTag("switch_immersive_fullscreen"),
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Keep Screen Awake", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text("Prevents screen sleep while monitoring live gauges.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
+                        }
+                        Switch(
+                            checked = settings.keepScreenAwake,
+                            onCheckedChange = onSetKeepScreenAwake,
+                            modifier = Modifier.testTag("switch_keep_awake"),
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Show Over Lock Screen", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text("Read-only telemetry visible above Android keyguard. Never bypasses device unlock.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
+                        }
+                        Switch(
+                            checked = settings.showOverLockScreen,
+                            onCheckedChange = onSetShowOverLockScreen,
+                            modifier = Modifier.testTag("switch_show_over_lock"),
+                        )
+                    }
+
+                    Text("Hold-to-Unlock Duration", style = MaterialTheme.typography.labelMedium, color = SteelSilver)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        com.example.openobd.domain.display.HoldToUnlockPreset.entries.forEach { preset ->
+                            val sel = com.example.openobd.domain.display.HoldToUnlockPreset.fromMs(settings.touchLockHoldMs) == preset
+                            FilterChip(
+                                selected = sel,
+                                onClick = { onSetTouchLockHoldMs(preset.durationMs) },
+                                label = { Text(preset.label, maxLines = 1, softWrap = false) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficialCyan,
+                                    selectedLabelColor = ObsidianBlack,
+                                    containerColor = ElevatedPanel,
+                                    labelColor = SteelSilver,
+                                ),
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onLockScreenNow,
+                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_lock_now_button"),
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Lock Touch Screen Now", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -373,6 +515,55 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Save Default Endpoint", color = SteelSilver)
+                    }
+                }
+            }
+        }
+
+        // Default USB Serial Baud Rate
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HairlineDivider),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("USB ELM327 SERIAL BAUD RATE", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Text(
+                        "Keep on Auto for FTDI, CH340, CP210x, PL2303 & CDC-ACM cables unless your adapter requires a fixed speed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GunmetalMuted,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.example.openobd.domain.transport.UsbElmCatalog.BAUD_OPTIONS.forEach { baud ->
+                            val selected = settings.usbBaudRate == baud
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetUsbBaudRate(baud) },
+                                label = {
+                                    Text(
+                                        com.example.openobd.domain.transport.UsbElmCatalog.formatBaudOption(baud),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = OfficialCyan.copy(alpha = 0.25f),
+                                    selectedLabelColor = OfficialCyan,
+                                    containerColor = ElevatedPanel,
+                                    labelColor = SteelSilver,
+                                ),
+                                modifier = Modifier.testTag("settings_usb_baud_$baud"),
+                            )
+                        }
                     }
                 }
             }

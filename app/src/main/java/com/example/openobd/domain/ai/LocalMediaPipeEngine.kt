@@ -231,6 +231,7 @@ class LocalMediaPipeEngine(
                     backend = backend,
                 )
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _runtimeStatus.value = _runtimeStatus.value.copy(
                     phase = if (llmInference != null) LocalEnginePhase.READY else LocalEnginePhase.FAILED,
                     lastError = t.localizedMessage ?: t.javaClass.simpleName,
@@ -379,6 +380,7 @@ class LocalMediaPipeEngine(
                     break
                 }
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 closeUnsafe()
                 val detail = t.localizedMessage ?: t.javaClass.simpleName
                 failures.add("${attempt.shortLabel}: $detail")

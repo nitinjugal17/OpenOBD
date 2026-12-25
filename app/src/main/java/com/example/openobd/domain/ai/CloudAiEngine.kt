@@ -80,6 +80,7 @@ class CloudAiEngine(
                 CloudAiProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(cfg, key, request)
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             AiDiagnosticResult.Error(
                 message = "Cloud request failed: ${t.localizedMessage ?: t.javaClass.simpleName}",
                 backend = backend,
@@ -163,6 +164,7 @@ class CloudAiEngine(
                 PartScanUiState.Error("Gemini could not identify a clear component in this photo. Try closer lighting or add a short note.")
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             PartScanUiState.Error("Photo analysis failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
         }
     }
@@ -199,6 +201,7 @@ class CloudAiEngine(
                 DtcAiAdvisorState.Error("Could not parse AI repair advice for ${context.code}. Try again.")
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             DtcAiAdvisorState.Error("AI lookup failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
         }
     }
@@ -307,6 +310,7 @@ class CloudAiEngine(
                 OfficialVerificationState.Success(report)
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             OfficialVerificationState.Error("Verification failed: ${t.localizedMessage ?: t.javaClass.simpleName}")
         }
     }

@@ -113,9 +113,9 @@ class BleObdTransport(
                 return
             }
 
+            val nChar = resolved.second
             writeChar = resolved.first
-            notifyChar = resolved.second
-            val nChar = notifyChar!!
+            notifyChar = nChar
 
             gatt.setCharacteristicNotification(nChar, true)
             val cccd = nChar.getDescriptor(CCCD_UUID)

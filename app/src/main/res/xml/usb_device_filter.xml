@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FTDI (OBDLink SX/EX, Vgate vLinker, KKL, FT232R ELM327) -->
+    <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x0403:0x6001 FT232R -->
+    <usb-device vendor-id="1027" product-id="24592" /> <!-- 0x0403:0x6010 FT2232H -->
+    <usb-device vendor-id="1027" product-id="24593" /> <!-- 0x0403:0x6011 FT4232H -->
+    <usb-device vendor-id="1027" product-id="24596" /> <!-- 0x0403:0x6014 FT232H -->
+    <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x0403:0x6015 FT231X -->
+    <usb-device vendor-id="1027" product-id="60512" /> <!-- 0x0403:0xEC60 FTDI clone -->
+    <usb-device vendor-id="1027" product-id="64032" /> <!-- 0x0403:0xFA20 OBDLink -->
+    <usb-device vendor-id="1027" product-id="64036" /> <!-- 0x0403:0xFA24 ScanTool OBDLink -->
+
+    <!-- Silicon Labs CP210x (CP2102/CP2104/CP2102N/CP2105/CP2108 ELM327 USB) -->
+    <usb-device vendor-id="4292" product-id="60000" /> <!-- 0x10C4:0xEA60 -->
+    <usb-device vendor-id="4292" product-id="60001" /> <!-- 0x10C4:0xEA61 -->
+    <usb-device vendor-id="4292" product-id="60003" /> <!-- 0x10C4:0xEA63 -->
+    <usb-device vendor-id="4292" product-id="60016" /> <!-- 0x10C4:0xEA70 -->
+    <usb-device vendor-id="4292" product-id="60017" /> <!-- 0x10C4:0xEA71 -->
+    <usb-device vendor-id="4292" product-id="60032" /> <!-- 0x10C4:0xEA80 -->
+
+    <!-- WCH CH340 / CH341 / CH343 / CH9102 (Budget ELM327 USB & USB-C) -->
+    <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x1A86:0x7523 CH340/CH341 -->
+    <usb-device vendor-id="6790" product-id="29986" /> <!-- 0x1A86:0x7522 CH340K -->
+    <usb-device vendor-id="6790" product-id="21795" /> <!-- 0x1A86:0x5523 CH341A -->
+    <usb-device vendor-id="6790" product-id="21970" /> <!-- 0x1A86:0x55D2 CH342 -->
+    <usb-device vendor-id="6790" product-id="21971" /> <!-- 0x1A86:0x55D3 CH343 -->
+    <usb-device vendor-id="6790" product-id="21972" /> <!-- 0x1A86:0x55D4 CH9102/CH343 -->
+    <usb-device vendor-id="6790" product-id="21973" /> <!-- 0x1A86:0x55D5 CH344 -->
+    <usb-device vendor-id="6790" product-id="58659" /> <!-- 0x1A86:0xE523 CH330 -->
+
+    <!-- Prolific PL2303 & PL2303G -->
+    <usb-device vendor-id="1659" product-id="8963" /> <!-- 0x067B:0x2303 -->
+    <usb-device vendor-id="1659" product-id="9123" /> <!-- 0x067B:0x23A3 PL2303GC -->
+    <usb-device vendor-id="1659" product-id="9139" /> <!-- 0x067B:0x23B3 PL2303GB -->
+    <usb-device vendor-id="1659" product-id="9155" /> <!-- 0x067B:0x23C3 PL2303GT -->
+    <usb-device vendor-id="1659" product-id="9171" /> <!-- 0x067B:0x23D3 PL2303GL -->
+    <usb-device vendor-id="1659" product-id="9187" /> <!-- 0x067B:0x23E3 PL2303GE -->
+    <usb-device vendor-id="1659" product-id="9203" /> <!-- 0x067B:0x23F3 PL2303GS -->
+
+    <!-- Native USB CDC-ACM (STM32 VCP, CANable/slcan, ESP32-S3, Pico, Microchip) -->
+    <usb-device vendor-id="1155" product-id="22336" /> <!-- 0x0483:0x5740 STM32 VCP -->
+    <usb-device vendor-id="5840" product-id="4478" /> <!-- 0x16D0:0x117E CANable slcan -->
+    <usb-device vendor-id="44368" product-id="24772" /> <!-- 0xAD50:0x60C4 CANtact/slcan -->
+    <usb-device vendor-id="12346" product-id="4097" /> <!-- 0x303A:0x1001 ESP32-S3 -->
+    <usb-device vendor-id="11914" product-id="10" /> <!-- 0x2E8A:0x000A RP2040 -->
+    <usb-device vendor-id="1240" product-id="10" /> <!-- 0x04D8:0x000A Microchip CDC -->
+    <usb-device class="2" subclass="2" /> <!-- Generic CDC-ACM Abstract Control Model -->
+</resources>

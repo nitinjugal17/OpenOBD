@@ -40,10 +40,13 @@ object UnifiedVehicleLibraryBridge {
     ): UnifiedVehicleMatches {
         val norm = vehicleLabel.trim().lowercase(Locale.US)
         val isHonda = norm.contains("honda") || norm.contains("acura")
-        val tokens = norm.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val rawTokens = norm.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val nonYearTokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }
+        val tokens = nonYearTokens.ifEmpty { rawTokens }
         if (tokens.isEmpty()) {
             return UnifiedVehicleMatches(vehicleLabel, isHonda, emptyList(), emptyList(), emptyList(), emptyList())
         }
+        val primaryMakeToken = tokens.firstOrNull().orEmpty()
 
         // Expand search tokens via Caruspex's obdb_aliases.csv (e.g. Audi-A3-e-tron <-> Audi A3)
         val expandedAliasRepos = obdbAliases.filter { a ->
@@ -63,8 +66,11 @@ object UnifiedVehicleLibraryBridge {
 
         val dbcHits = dbcEntries.mapNotNull { entry ->
             val hay = "${entry.make} ${entry.title} ${entry.name}".lowercase(Locale.US)
-            val hits = tokens.count { hay.contains(it) }
-            if (hits == 0) null else entry to (hits * 100 + if (hay.contains(tokens.first())) 15 else 0)
+            val hayWords = hay.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
+            val hits = tokens.count { tok -> tok in hayWords || (tok.length >= 4 && hay.contains(tok)) }
+            val makeHit = primaryMakeToken.isNotEmpty() && (primaryMakeToken in hayWords || hay.contains(primaryMakeToken))
+            if (hits == 0 || (!makeHit && hits == 1 && nonYearTokens.size >= 2)) null
+            else entry to (hits * 100 + if (makeHit) 25 else 0)
         }
             .sortedWith(compareByDescending<Pair<DbcIndexEntry, Int>> { it.second }.thenByDescending { it.first.sigCount })
             .take(maxPerLibrary)

@@ -42,7 +42,9 @@ object CanFrameParser {
      * Parses an ELM327 CAN monitor line (with ATH1/ATS0 or spaced bytes) into a structured CanFrame.
      */
     fun parseMonitorLine(rawLine: String, previousById: Map<String, CanFrame>): CanFrame? {
-        val compact = rawLine.trim().uppercase().replace(Regex("[^0-9A-F]"), "")
+        val trimmed = rawLine.trim().uppercase(Locale.US)
+        if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' || it in 'A'..'F' || it == ' ' || it == '\t' }) return null
+        val compact = trimmed.replace(Regex("[\\s]+"), "")
         if (compact.length < 5) return null
         val match = when {
             compact.length >= 10 && extPattern.matches(compact) && compact.length % 2 == 0 -> {
@@ -119,7 +121,7 @@ object DoipProtocolHelper {
 
     /** Formats a DoIP diagnostic message header + UDS payload preview. */
     fun buildDiagnosticMessageHex(sourceAddr: Int, targetAddr: Int, udsHex: String): String {
-        val clean = udsHex.uppercase().replace(Regex("[^0-9A-F]"), "")
+        val clean = udsHex.uppercase(Locale.US).replace(Regex("[^0-9A-F]"), "")
         val payloadLen = 4 + clean.length / 2
         return String.format(
             Locale.US,
@@ -144,10 +146,11 @@ object DoipProtocolHelper {
                     val buf = ByteArray(256)
                     val resp = DatagramPacket(buf, buf.size)
                     socket.receive(resp)
-                    val hex = buf.take(resp.length).joinToString("") { "%02X".format(it) }
+                    val hex = buf.take(resp.length).joinToString("") { "%02X".format(Locale.US, it) }
                     true to "DoIP gateway responded from ${resp.address.hostAddress}: $hex"
                 }
             }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 false to "No DoIP gateway reachable at $targetIp:$DEFAULT_PORT (${err.javaClass.simpleName}: ${err.message ?: "timeout"})."
             }
         }
@@ -165,13 +168,14 @@ object DoipProtocolHelper {
                     val buf = ByteArray(64)
                     val read = socket.getInputStream().read(buf)
                     if (read > 0) {
-                        val hex = buf.take(read).joinToString("") { "%02X".format(it) }
+                        val hex = buf.take(read).joinToString("") { "%02X".format(Locale.US, it) }
                         true to "TCP DoIP routing response ($read B): $hex"
                     } else {
                         false to "TCP connected to $targetIp:$port, but gateway returned 0 bytes."
                     }
                 }
             }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 false to "TCP DoIP connection failed ($targetIp:$port): ${err.message ?: err.javaClass.simpleName}"
             }
         }

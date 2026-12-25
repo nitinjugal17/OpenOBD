@@ -58,7 +58,7 @@ object BatteryProtocolParser {
     ): LiveBatteryReading? {
         if (bytes.isEmpty()) return null
 
-        val hex = bytes.joinToString(" ") { "%02X".format(it) }
+        val hex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
 
         // 1. Standard BLE Battery Service 0x2A19 (single byte 0..100%)
         if (isStandardBatteryLevelChar && bytes.size == 1) {

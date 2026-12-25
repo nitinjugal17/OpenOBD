@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%20–%2017%20(API%2024–37)-10D88A?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-00D1FF?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit%20Tests-192%20passing-10D88A?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit%20Tests-241%20passing-10D88A?style=flat-square)
 ![Lint](https://img.shields.io/badge/Android%20Lint-0%20errors-10D88A?style=flat-square)
 
 [Features](#-feature-suite) · [Screenshots](#-screenshots) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Specs](#-documentation) · [GitHub CI & Releases](#-github-ci--releases)
@@ -40,13 +40,15 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
       <ul>
         <li><strong>BLE GATT, Classic SPP & Wi-Fi TCP</strong> — auto-tags KONNWEI, KDIAG, ELM327, V-LINK, VEEPEAK & CARISTA adapters (15 s battery-safe BLE timeout).</li>
         <li><strong>Virtual ELM327 v1.5 Simulator</strong> — genuine hex frames for Lean Leak, Overheat, Thermostat Open, Weak Alternator, Idle Misfire, MAF Fault & Diesel DPF Soot scenarios.</li>
-        <li><strong>Full-Vehicle Multi-ECU Scan</strong> — sweeps ECM, TCM, ABS/ESP, SRS, EPS, HVAC, BMS, BCM & IPC via Modes <code>03/07/0A</code> and UDS <code>0x19 02 09</code> with health scoring.</li>
+        <li><strong>One-Click 14-Stage Master Diagnosis</strong> — runs VIN, OBD-II, Multi-ECU UDS + Kali CaringCaribou, Honda HDS 36K, OBDb v3 PIDs, <code>opendbc</code> passive CAN, Caruspex recalls/triage, DPF, Battery, TPMS, EGT/Dyno/Drag/G-G, Acoustics, Wiring/5V Continuity, and Manuals RAG / External AI from a single tap with prioritized action plan &amp; Share export.</li>
+        <li><strong>Full-Vehicle Multi-ECU Scan</strong> — brand UDS profiles (<code>ISO</code>, <code>Maruti Suzuki</code>, <code>Hyundai/Kia</code>, <code>Toyota/Lexus</code>, <code>Mahindra/Tata</code> covering <code>0x7E0</code>/<code>0x760</code>/<code>0x720</code>/<code>0x7A0</code>) + strictly read-only Kali Linux <strong>CaringCaribou</strong> script export &amp; health scoring.</li>
         <li><strong>All-Units Sensor Decoder</strong> — queries Mode 01 pages <code>0100–01C0</code> + read-only UDS <code>0x22</code> DIDs, surfacing raw undecoded hex candidates.</li>
         <li><strong>Offline DTC Database</strong> — 180 searchable SAE J2012 & OEM P1xxx codes across 12 makes with code-anatomy decoder & bookmarks, plus one-tap jump to the 36,000-code Honda HDS suite.</li>
         <li><strong>Honda / Acura HDS Suite (100% Offline)</strong> — bundled <code>hondascan.db</code> (<code>HDS 3.105.12</code>, 4.40 MB gzipped): 36,000 DTCs, 35,397 help texts, 182 systems, 118 CAN rules, 25,833 signals, 3,607 converters, 16,031 ECU patterns & 1,984 DIAG-H bit mappings (<code>GPL-3.0-or-later</code>).</li>
         <li><strong>OBDb Signal Catalog (Offline + Live GitHub Sync)</strong> — bundled 940-vehicle catalog (<code>17 KB</code> gz) & 17-vehicle starter pack (<code>8,243</code> signals, <code>223 KB</code> gz) with ETag delta sync, year-override discovery, JSON validation & local import (<code>CC BY-SA 4.0</code>).</li>
-        <li><strong>commaai/opendbc CAN DBC Library (Offline + Live Sniffer)</strong> — all 92 vehicle DBCs (<code>5,612</code> messages, <code>43,414</code> signals, <code>783 KB</code> gz) decoding raw <code>CanFrame</code> traffic live inside the CAN Sniffer with cross-links to Honda HDS, OBDb & Caruspex (<code>MIT</code>).</li>
+        <li><strong>commaai/opendbc + TKD01 SLCAN / candump</strong> — all 92 DBCs (Honda/Acura 15, Toyota/Lexus 10, Hyundai/Kia 7, MG 1; custom <code>.dbc</code> for Suzuki/Mahindra/Tata) decoding passive SLCAN (<code>t</code>/<code>T</code>), SocketCAN <code>candump</code>, and ELM327 <code>ATMA</code> frames by domain (<code>Steering</code>, <code>Wheel Spd</code>, <code>Radar</code>, <code>Body</code>) with zero diagnostic TX requests.</li>
         <li><strong>Caruspex Intelligence Hub (Offline, 1.20 MB)</strong> — <code>572</code> brands, <code>8,751</code> vehicle generations, <code>16,121</code> severity-rated DTCs + 3-bucket triage, <code>12,949</code> RDW/NHTSA safety recalls, <code>35</code> brand ECU maps, <code>35</code> EV/brand Torque PID packs (<code>454</code> equations), ISO 3779 VIN & JDM frame decoder, <code>253</code> OBD socket locations & <code>198</code> English service reset guides (<code>MIT</code> + upstream data licenses).</li>
+        <li><strong>Race Engineer DTC Analyzer (AI + All 4 Offline Libs)</strong> — explains any fault code in plain motorsport pit-radio terminology (<code>BOX NOW</code> / <code>SHORT-SHIFT</code> / <code>LOG & FINISH</code>), ranks precise fixes with pass specs & tools, correlates paired DTCs + live telemetry + PDF manuals + Honda HDS + Caruspex + OBDb PIDs + opendbc CAN IDs, and optionally upgrades via Gemini/OpenAI/local Gemma.</li>
         <li><strong>Diesel DPF & Regen Suite</strong> — soot load, oil ash vs. 70 g limit, ΔP, inlet/outlet EGT, AdBlue %, safety-locked stationary regen & adaptation reset.</li>
       </ul>
     </td>
@@ -59,6 +61,9 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
         <li><strong>Virtual & Simulated Drum Dyno</strong> — real-time MAF/RPM & BMEP torque curves, SAE J1349 correction, CSV export & vector US Letter PDF dyno sheets.</li>
         <li><strong>GPS + OBD Drag Timing</strong> — up to 10 Hz GNSS fusion, 1-ft rollout, slope %, 0–60/100 km/h, 60 ft, 1/8 mi & 1/4 mi slips + JSON/CSV export.</li>
         <li><strong>G-Force & EGT Monitors</strong> — linear accelerometer friction circle, peak polygon envelope, exhaust thermal arc & oscilloscope trend charts.</li>
+        <li><strong>One-Screen Performance Wall (Zero-Scroll)</strong> — unites Dyno WHP/TQ, G-G friction circle, live EGT &amp; turbine, Noise/Acoustics 7-band FFT &amp; 15 auxiliary tiles (<code>MAF</code>, <code>LOAD</code>, <code>TPS</code>, <code>IAT</code>, Drag, TPMS, Batt, DPF, DTCs) with <code>ALL</code> / <code>DYNO + G</code> / <code>EGT + NVH</code> modes.</li>
+        <li><strong>Full-Screen, Keep-Awake &amp; Lock Screen Options</strong> — immersive edge-to-edge full-screen toggle, read-only show-over-lock-screen telemetry (<code>setShowWhenLocked</code>, never dismisses keyguard), and configurable radial Hold-to-Unlock touch lock (<code>1.0s</code> / <code>1.5s</code> / <code>2.5s</code>).</li>
+        <li><strong>Vehicle 360° Hub &amp; Zero-Key External AI Handoff</strong> — unites all 10 data sources in tandem (auto-enriching VIN-decoded model across HDS, OBDb, Caruspex, opendbc &amp; Manuals), builds privacy-masked prompts for ChatGPT / Perplexity / Claude / Gemini / Google / NHTSA, and imports structured results back via Share Sheet (<code>ACTION_SEND</code>), clipboard, or paste with Room v5 offline persistence.</li>
       </ul>
     </td>
   </tr>
@@ -218,6 +223,21 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
   </tr>
 </table>
 
+### AI + All-Local-Libs Race Engineer DTC Analyzer
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/27_race_engineer_verdict.png" alt="Race Engineer Pit-Wall Verdict" /><br />
+      <sub><b>Plain Motorsport Verdict &amp; Correlation</b><br />Pit-wall flag · Active DTCs · Live LTFT/STFT</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/28_race_engineer_fixes.png" alt="Race Engineer Ranked Precise Fixes and Offline Dossier" /><br />
+      <sub><b>Ranked Fixes &amp; Offline Lib Dossier</b><br />Pass specs · Interactive checklist · HDS/OBDb/DBC</sub>
+    </td>
+  </tr>
+</table>
+
 ### AI Mechanic, Manuals & Encrypted Settings
 
 <table>
@@ -258,7 +278,7 @@ flowchart LR
 | Layer | Highlights |
 | --- | --- |
 | **UI** | Material 3 Compose, adaptive `NavigationBar` / `NavigationRail`, `WindowInsets.safeDrawing`, custom Canvas gauges & charts |
-| **Domain** | Pure-Kotlin engines covered by 192 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
+| **Domain** | Pure-Kotlin engines covered by 241 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
 | **Data** | Room v4 (`openobd_ai.db`), `EncryptedSharedPreferences` with per-provider isolated API keys, SAF/Photo Picker (no broad storage permissions) |
 | **Hardware** | BLE GATT (with `GATT_SUCCESS`, stale-callback & indication handling), Classic BT SPP, Wi-Fi TCP, `LocationManager` GPS, `AudioRecord` FFT |
 
@@ -315,7 +335,7 @@ Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Si
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 192 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
+| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 241 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
 | [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | Git tag `v*.*.*` | Decodes signing secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), tests, builds signed `.apk` & `.aab`, publishes GitHub Release |
 
 See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete setup guide for GitHub Secrets, branching, PR checks, and cutting releases.

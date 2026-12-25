@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -78,6 +79,7 @@ import com.example.openobd.domain.transport.ConnectionState
 import com.example.openobd.domain.transport.ObdDevice
 import com.example.openobd.domain.transport.SimulatorScenario
 import com.example.openobd.domain.transport.TransportType
+import com.example.openobd.domain.transport.UsbElmCatalog
 import com.example.openobd.ui.components.EmptyStateCard
 import com.example.openobd.ui.components.SectionHeader
 import com.example.openobd.ui.components.StatusPill
@@ -111,10 +113,17 @@ fun ScannerScreen(
     onStartSimulator: (SimulatorScenario) -> Unit,
     onSelectScenario: (SimulatorScenario) -> Unit,
     modifier: Modifier = Modifier,
+    usbBaudRate: Int = UsbElmCatalog.BAUD_AUTO,
+    usbHostSupported: Boolean = true,
+    onRefreshUsb: () -> Unit = {},
+    onSelectUsbBaudRate: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     var wifiHost by remember(defaultWifiHost) { mutableStateOf(defaultWifiHost) }
     var wifiPort by remember(defaultWifiPort) { mutableStateOf(defaultWifiPort.toString()) }
+    var showWifiOptions by remember { mutableStateOf(false) }
+    var showUsbOptions by remember { mutableStateOf(false) }
+    var showDemoOptions by remember { mutableStateOf(false) }
 
     val requiredPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -170,6 +179,17 @@ fun ScannerScreen(
                     ConnectionState.DISCONNECTED -> "OFFLINE" to GunmetalMuted
                 }
                 StatusPill(label = badgeLabel, color = badgeColor)
+            }
+        }
+
+        // Always show explicit vehicle link health banner when not actively receiving live PIDs
+        if (!connection.linkHealth.status.isHealthyLive) {
+            item {
+                com.example.openobd.ui.components.VehicleLinkStatusBanner(
+                    health = connection.linkHealth,
+                    onActionClick = if (!isScanning) onStartScan else null,
+                    actionLabel = "Scan",
+                )
             }
         }
 
@@ -257,114 +277,11 @@ fun ScannerScreen(
             }
         }
 
-        // Virtual ELM327 Simulator Card (instant test mode)
-        item {
-            Surface(
-                color = CarbonSurface,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.6f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(CrimsonContainer.copy(alpha = 0.65f), CarbonSurface)
-                            )
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(CrimsonRedline.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DirectionsCar,
-                                contentDescription = null,
-                                tint = CrimsonRedline,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VIRTUAL ELM327 SIMULATOR",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = PureWhite,
-                            )
-                            Text(
-                                text = "Test live PID hex frames, anomalies, DTC clear & AI fixes without a car.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SteelSilver,
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SimulatorScenario.entries.forEach { scenario ->
-                            val selected = connection.simulatorScenario == scenario
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectScenario(scenario) },
-                                label = {
-                                    Text(
-                                        text = scenario.displayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CrimsonRedline,
-                                    selectedLabelColor = PureWhite,
-                                    containerColor = ElevatedPanel,
-                                    labelColor = SteelSilver,
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = HairlineDivider,
-                                    selectedBorderColor = CrimsonRedline,
-                                ),
-                                modifier = Modifier.testTag("scenario_chip_${scenario.name}"),
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = { onStartSimulator(connection.simulatorScenario) },
-                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline, contentColor = PureWhite),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("start_simulator_button"),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Launch Simulator (${connection.simulatorScenario.displayName})",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Bluetooth Scan Action & Permission Card
+        // Bluetooth Scan Action & Permission Card (Primary Action First!)
         item {
             SectionHeader(
-                title = "Bluetooth & BLE Adapters",
-                subtitle = "Tags KONNWEI, KDIAG, OBDII, ELM327, V-LINK, VEEPEAK & CARISTA",
+                title = "Connect Your Car",
+                subtitle = "Tap Scan to find Bluetooth / BLE OBD-II adapters (KONNWEI, ELM327, V-LINK, Veepeak)",
                 trailing = {
                     val pulse = rememberInfiniteTransition(label = "scan_pulse")
                     val scale by pulse.animateFloat(
@@ -384,6 +301,7 @@ fun ScannerScreen(
                                 permissionsGranted = true
                                 onStartScan()
                             } else {
+                                onRefreshUsb()
                                 permLauncher.launch(requiredPermissions)
                             }
                         },
@@ -466,7 +384,7 @@ fun ScannerScreen(
                 EmptyStateCard(
                     icon = Icons.Filled.Bluetooth,
                     title = if (isScanning) "Scanning BLE & Classic BT…" else "No Adapters Discovered Yet",
-                    description = "Plug your Konnwei or ELM327 adapter into the OBD-II port with ignition ON, then tap Scan — or connect via Wi-Fi TCP or the Virtual Simulator above.",
+                    description = "Plug in a Bluetooth/BLE adapter, a USB OTG ELM327 cable, Wi-Fi TCP, or try Demo Mode below.",
                     accent = OfficialCyan,
                 )
             }
@@ -480,14 +398,105 @@ fun ScannerScreen(
             }
         }
 
-        // Wi-Fi OBD-II TCP Section
+        // USB OTG Serial Adapter Section (FTDI, CH340/CH341, CP210x, PL2303, CDC-ACM)
+        item {
+            val usbCount = devices.count { it.transportType == TransportType.USB }
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (usbCount > 0) TelemetryEmerald.copy(alpha = 0.55f) else HairlineDivider,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showUsbOptions = !showUsbOptions }
+                            .testTag("scanner_usb_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "USB Cable (OTG)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                            Text(
+                                text = when {
+                                    !usbHostSupported -> "USB OTG host not advertised on this device"
+                                    usbCount > 0 -> "$usbCount USB adapter(s) ready · Baud: ${UsbElmCatalog.formatBaudOption(usbBaudRate)}"
+                                    else -> "FTDI, CH340, CP210x, PL2303, CDC-ACM · Baud: ${UsbElmCatalog.formatBaudOption(usbBaudRate)}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (usbCount > 0) TelemetryEmerald else GunmetalMuted,
+                            )
+                        }
+                        Icon(
+                            Icons.Filled.Usb,
+                            contentDescription = "USB OTG",
+                            tint = if (usbCount > 0) TelemetryEmerald else OfficialCyan,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    AnimatedVisibility(visible = showUsbOptions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Baud Rate (Auto probes 38400 → 115200 → 9600 → 57600 → 230400 → 500000):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SteelSilver,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                UsbElmCatalog.BAUD_OPTIONS.forEach { baud ->
+                                    val selected = usbBaudRate == baud
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectUsbBaudRate(baud) },
+                                        label = { Text(UsbElmCatalog.formatBaudOption(baud), style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = OfficialCyan.copy(alpha = 0.25f),
+                                            selectedLabelColor = OfficialCyan,
+                                            containerColor = ElevatedPanel,
+                                            labelColor = SteelSilver,
+                                        ),
+                                        modifier = Modifier.testTag("usb_baud_chip_$baud"),
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onRefreshUsb,
+                                border = BorderStroke(1.dp, OfficialCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("usb_refresh_button"),
+                            ) {
+                                Icon(Icons.Filled.Usb, null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Refresh USB Adapters", color = OfficialCyan)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Wi-Fi OBD-II TCP Section (Compact Collapsible)
         item {
             Spacer(Modifier.height(4.dp))
-            SectionHeader(
-                title = "Wi-Fi OBD-II (TCP)",
-                subtitle = "Connect directly to Wi-Fi ELM327 adapters (default 192.168.0.10:35000)",
-            )
-            Spacer(Modifier.height(8.dp))
             Surface(
                 color = CarbonSurface,
                 shape = RoundedCornerShape(16.dp),
@@ -499,40 +508,133 @@ fun ScannerScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = wifiHost,
-                            onValueChange = { wifiHost = it },
-                            label = { Text("IP Address") },
-                            singleLine = true,
-                            colors = openObdTextFieldColors(),
-                            modifier = Modifier
-                                .weight(1.7f)
-                                .testTag("wifi_host_input"),
-                        )
-                        OutlinedTextField(
-                            value = wifiPort,
-                            onValueChange = { wifiPort = it.filter(Char::isDigit) },
-                            label = { Text("Port") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            colors = openObdTextFieldColors(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("wifi_port_input"),
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onConnectWifi(wifiHost, wifiPort) },
-                        border = BorderStroke(1.dp, OfficialCyan),
-                        shape = RoundedCornerShape(10.dp),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("wifi_connect_button"),
+                            .clickable { showWifiOptions = !showWifiOptions }
+                            .testTag("scanner_wifi_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(Icons.Filled.Wifi, null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Connect Wi-Fi OBD-II Socket", color = OfficialCyan)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Wi-Fi Adapter (Optional)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PureWhite)
+                            Text("Default: $wifiHost:$wifiPort · tap to ${if (showWifiOptions) "hide" else "configure"}", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
+                        }
+                        Icon(Icons.Filled.Wifi, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    }
+                    AnimatedVisibility(visible = showWifiOptions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = wifiHost,
+                                    onValueChange = { wifiHost = it },
+                                    label = { Text("IP Address") },
+                                    singleLine = true,
+                                    colors = openObdTextFieldColors(),
+                                    modifier = Modifier
+                                        .weight(1.7f)
+                                        .testTag("wifi_host_input"),
+                                )
+                                OutlinedTextField(
+                                    value = wifiPort,
+                                    onValueChange = { wifiPort = it.filter(Char::isDigit) },
+                                    label = { Text("Port") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = openObdTextFieldColors(),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("wifi_port_input"),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onConnectWifi(wifiHost, wifiPort) },
+                                border = BorderStroke(1.dp, OfficialCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("wifi_connect_button"),
+                            ) {
+                                Icon(Icons.Filled.Wifi, null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Connect Wi-Fi Adapter", color = OfficialCyan)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quiet Collapsible Demo / Simulator Card (moved below real adapters!)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HairlineDivider),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDemoOptions = !showDemoOptions }
+                            .testTag("scanner_demo_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("No adapter? Try Demo Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PureWhite)
+                            Text("Explore gauges & checks without plugging into a car.", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
+                        }
+                        OutlinedButton(
+                            onClick = { onStartSimulator(connection.simulatorScenario) },
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("start_simulator_button"),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, null, tint = OfficialCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Demo", color = OfficialCyan)
+                        }
+                    }
+                    AnimatedVisibility(visible = showDemoOptions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Choose a sample car scenario:", style = MaterialTheme.typography.labelSmall, color = SteelSilver)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                SimulatorScenario.entries.forEach { scenario ->
+                                    val selected = connection.simulatorScenario == scenario
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectScenario(scenario) },
+                                        label = { Text(scenario.displayName, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = OfficialCyan.copy(alpha = 0.25f),
+                                            selectedLabelColor = OfficialCyan,
+                                            containerColor = ElevatedPanel,
+                                            labelColor = SteelSilver,
+                                        ),
+                                        modifier = Modifier.testTag("scenario_chip_${scenario.name}"),
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onStartSimulator(connection.simulatorScenario) },
+                                colors = ButtonDefaults.buttonColors(containerColor = OfficialCyan, contentColor = ObsidianBlack),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Start Demo (${connection.simulatorScenario.displayName})", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -584,7 +686,9 @@ private fun DeviceRowCard(
             ) {
                 Icon(
                     imageVector = when {
+                        isActive && device.transportType == TransportType.USB -> Icons.Filled.Usb
                         isActive -> Icons.Filled.BluetoothConnected
+                        device.transportType == TransportType.USB -> Icons.Filled.Usb
                         device.transportType == TransportType.WIFI -> Icons.Filled.Wifi
                         else -> Icons.Filled.Bluetooth
                     },
@@ -629,6 +733,13 @@ private fun DeviceRowCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = OfficialCyan,
                     )
+                    device.usbChipset?.let { chip ->
+                        Text(
+                            text = chip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TelemetryEmerald,
+                        )
+                    }
                     device.rssi?.let {
                         Text(
                             text = "${it} dBm",

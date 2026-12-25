@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -131,6 +131,7 @@ fun AiMechanicScreen(
     onShareReport: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenManuals: () -> Unit,
+    onOpenExternalAi: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -253,6 +254,24 @@ fun AiMechanicScreen(
                         labelColor = GunmetalMuted,
                     ),
                 )
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenExternalAi,
+                    leadingIcon = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.OpenInNew,
+                            null,
+                            modifier = Modifier.size(15.dp),
+                            tint = TelemetryEmerald,
+                        )
+                    },
+                    label = { Text("External AI", style = MaterialTheme.typography.labelSmall, color = TelemetryEmerald) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = ElevatedPanel,
+                        labelColor = TelemetryEmerald,
+                    ),
+                    modifier = Modifier.testTag("ai_open_external_ai_chip"),
+                )
             }
         }
 
@@ -265,6 +284,48 @@ fun AiMechanicScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (aiState.activeBackend == ActiveAiBackend.UNAVAILABLE) {
+                item {
+                    Surface(
+                        color = AmberContainer.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_no_key_external_handoff_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "NO AI API KEY OR LOCAL MODEL CONNECTED",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                                color = AmberWarning,
+                            )
+                            Text(
+                                text = "Use Vehicle 360° External AI Handoff to copy your full grounded dossier to ChatGPT, Perplexity, Claude, Gemini Web, or Google Search — then Share or Paste the answer back offline.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SteelSilver,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = onOpenExternalAi,
+                                    colors = ButtonDefaults.buttonColors(containerColor = TelemetryEmerald),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Search External AI", color = ObsidianBlack, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenSettings,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Text("AI Settings", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (messages.isEmpty()) {
                 item {
                     EmptyStateCard(
@@ -709,7 +770,7 @@ private fun ChatMessageCard(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Filled.OpenInNew, null, tint = OfficialCyan, modifier = Modifier.size(15.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = OfficialCyan, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Verify OEM Manual for ${part.partName}", color = OfficialCyan, style = MaterialTheme.typography.labelSmall)
                         }

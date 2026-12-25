@@ -63,6 +63,7 @@ class AndroidGForceSensorTracker(context: Context) {
 
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
+            if (event.values.size < 3) return
             val nowMs = System.currentTimeMillis()
             val dtNs = event.timestamp - lastEventTsNs
             if (lastEventTsNs > 0L && dtNs > 1_000_000L) {

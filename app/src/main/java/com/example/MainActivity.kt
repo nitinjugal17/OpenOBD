@@ -21,14 +21,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Badge
@@ -100,7 +100,7 @@ private data class NavDestination(
 )
 
 private val navItems = listOf(
-    NavDestination(AppTab.SCANNER, R.string.nav_scanner, Icons.Filled.BluetoothSearching, Icons.Outlined.BluetoothSearching),
+    NavDestination(AppTab.SCANNER, R.string.nav_scanner, Icons.AutoMirrored.Filled.BluetoothSearching, Icons.AutoMirrored.Outlined.BluetoothSearching),
     NavDestination(AppTab.DASHBOARD, R.string.nav_dashboard, Icons.Filled.Speed, Icons.Outlined.Speed),
     NavDestination(AppTab.AI_MECHANIC, R.string.nav_ai, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
     NavDestination(AppTab.MANUALS, R.string.nav_manuals, Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
@@ -117,6 +117,8 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(ObsidianBlack.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianBlack.toArgb()),
         )
+        handleIncomingShareIntent(intent)
+        handleIncomingUsbIntent(intent)
         setContent {
             OpenObdTheme {
                 OpenObdAppShell(viewModel)
@@ -124,9 +126,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+        handleIncomingUsbIntent(intent)
+    }
+
+    private fun handleIncomingUsbIntent(intent: Intent?) {
+        if (intent?.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            val usbDev: android.hardware.usb.UsbDevice? =
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(
+                        android.hardware.usb.UsbManager.EXTRA_DEVICE,
+                        android.hardware.usb.UsbDevice::class.java,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
+                }
+            viewModel.handleUsbDeviceAttached(usbDev?.deviceName)
+            intent.action = Intent.ACTION_MAIN
+        }
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(64_000)
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(80)
+            if (shared.isNotBlank()) {
+                val sourceHint = subject.take(28).ifBlank { "Shared AI Reply" }
+                viewModel.handleIncomingSharedText(shared, sourceHint)
+                // Consume so configuration changes do not re-import the same share payload
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.action = Intent.ACTION_MAIN
+            }
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         viewModel.trimLocalModelMemory(level)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val s = viewModel.settings.value
+            val locked = viewModel.isScreenLocked.value
+            com.example.openobd.ui.components.applyActivityDisplayFlags(
+                activity = this,
+                immersiveFullScreen = s.immersiveFullScreen,
+                keepScreenAwake = s.keepScreenAwake || locked,
+                showOverLockScreen = s.showOverLockScreen,
+            )
+        }
     }
 }
 
@@ -189,6 +243,28 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val caruspexInitialTab by vm.caruspexInitialTab.collectAsStateWithLifecycle()
     val caruspexInitialQuery by vm.caruspexInitialQuery.collectAsStateWithLifecycle()
     val caruspexInitialBrand by vm.caruspexInitialBrand.collectAsStateWithLifecycle()
+    val isMotorsportDtcOpen by vm.isMotorsportDtcOpen.collectAsStateWithLifecycle()
+    val motorsportDtcInitialCode by vm.motorsportDtcInitialCode.collectAsStateWithLifecycle()
+    val motorsportDtcReport by vm.motorsportDtcReport.collectAsStateWithLifecycle()
+    val isAnalyzingMotorsportDtc by vm.isAnalyzingMotorsportDtc.collectAsStateWithLifecycle()
+    val motorsportAiState by vm.motorsportAiState.collectAsStateWithLifecycle()
+    val isPerfHubOpen by vm.isPerfHubOpen.collectAsStateWithLifecycle()
+    val isScreenLocked by vm.isScreenLocked.collectAsStateWithLifecycle()
+    val isVehicle360Open by vm.isVehicle360Open.collectAsStateWithLifecycle()
+    val vehicle360InitialTab by vm.vehicle360InitialTab.collectAsStateWithLifecycle()
+    val vehicle360FocusDtc by vm.vehicle360FocusDtc.collectAsStateWithLifecycle()
+    val vehicle360Dossier by vm.vehicle360Dossier.collectAsStateWithLifecycle()
+    val isBuildingVehicle360 by vm.isBuildingVehicle360.collectAsStateWithLifecycle()
+    val isOneClickDiagOpen by vm.isOneClickDiagOpen.collectAsStateWithLifecycle()
+    val isToolHubOpen by vm.isToolHubOpen.collectAsStateWithLifecycle()
+    val dashboardCustomizerRequest by vm.dashboardCustomizerRequest.collectAsStateWithLifecycle()
+    val oneClickReport by vm.oneClickReport.collectAsStateWithLifecycle()
+    val oneClickExtAiContext by vm.oneClickExtAiContext.collectAsStateWithLifecycle()
+    val externalAiDraftText by vm.externalAiDraftText.collectAsStateWithLifecycle()
+    val externalAiDraftSourceApp by vm.externalAiDraftSourceApp.collectAsStateWithLifecycle()
+    val externalAiDraftParsed by vm.externalAiDraftParsed.collectAsStateWithLifecycle()
+    val externalAiDraftError by vm.externalAiDraftError.collectAsStateWithLifecycle()
+    val savedExternalAiResults by vm.savedExternalAiResults.collectAsStateWithLifecycle()
     val customScreens by vm.customScreens.collectAsStateWithLifecycle()
     val isRecordingScreen by vm.isRecordingScreen.collectAsStateWithLifecycle()
     val recordedFramesCount by vm.recordedFramesCount.collectAsStateWithLifecycle()
@@ -262,6 +338,9 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
 
     val ecuDbPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importEcuDatabaseUri(uri)
+    }
+    val candumpLogPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importCandumpLogUri(uri)
     }
     val poFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importPoCatalogUri(uri)
@@ -397,7 +476,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     }
 
     val openExternalUrl: (String) -> Unit = { url ->
-        if (url.startsWith("https://") || url.startsWith("http://")) {
+        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
             }
@@ -420,8 +499,15 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             .fillMaxSize()
             .background(ObsidianBlack)
     ) {
-        val useRail = maxWidth >= 600.dp
+        val useRail = maxWidth >= 600.dp && !settings.immersiveFullScreen
+        val showBottomBar = !useRail && !settings.immersiveFullScreen
         val showRailLabels = maxHeight >= 400.dp
+
+        com.example.openobd.ui.components.DisplayWindowEffect(
+            immersiveFullScreen = settings.immersiveFullScreen,
+            keepScreenAwake = settings.keepScreenAwake || isScreenLocked,
+            showOverLockScreen = settings.showOverLockScreen,
+        )
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -429,7 +515,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (showBottomBar) {
                     NavigationBar(
                         containerColor = CarbonSurface,
                         windowInsets = WindowInsets.navigationBars,
@@ -531,6 +617,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             connection = connection,
                             defaultWifiHost = settings.wifiHost,
                             defaultWifiPort = settings.wifiPort,
+                            usbBaudRate = settings.usbBaudRate,
+                            usbHostSupported = vm.isUsbHostSupported,
+                            onRefreshUsb = { vm.refreshUsbDevices(announce = true) },
+                            onSelectUsbBaudRate = vm::setUsbBaudRate,
                             onStartScan = vm::startScan,
                             onStopScan = vm::stopScan,
                             onConnectDevice = vm::connectToDevice,
@@ -604,6 +694,18 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onOpenObdbBrowser = vm::openObdbBrowser,
                             onOpenOpendbc = { vm.openOpendbc() },
                             onOpenCaruspex = { vm.openCaruspex(brand = vehicleProfile.make, query = vehicleProfile.model) },
+                            onOpenMotorsportDtc = { vm.openMotorsportDtcAnalyzer() },
+                            onOpenPerfHub = vm::openPerfHub,
+                            onOpenVehicle360 = { vm.openVehicle360() },
+                            onOpenOneClickDiag = { vm.openOneClickDiagnosis() },
+                            simpleMode = settings.simpleModeEnabled,
+                            onToggleSimpleMode = vm::toggleSimpleMode,
+                            onOpenToolHub = vm::openToolHub,
+                            openCustomizerRequestCount = dashboardCustomizerRequest,
+                            onOpenCustomizerRequestConsumed = vm::consumeDashboardCustomizerRequest,
+                            isFullScreen = settings.immersiveFullScreen,
+                            onToggleFullScreen = vm::toggleImmersiveFullScreen,
+                            onLockScreen = vm::lockScreen,
                             activeCustomAlerts = activeCustomAlerts,
                             alertMasterMute = settings.alertConfig.masterMute,
                             alertVisualPulse = settings.alertConfig.visualPulseEnabled,
@@ -658,6 +760,12 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onShareReport = shareReport,
                             onOpenSettings = { vm.selectTab(AppTab.SETTINGS) },
                             onOpenManuals = { vm.selectTab(AppTab.MANUALS) },
+                            onOpenExternalAi = {
+                                vm.openVehicle360(
+                                    tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+                                    focusDtc = dtcs.firstOrNull()?.code.orEmpty(),
+                                )
+                            },
                         )
                         AppTab.MANUALS -> ManualsScreen(
                             vehicleProfile = vehicleProfile,
@@ -689,6 +797,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onSetLocalModelMaxTokens = vm::setLocalModelMaxTokens,
                             onWarmUpLocalModel = vm::warmUpLocalModel,
                             onUnloadLocalModel = vm::unloadLocalModel,
+                            onSetSimpleMode = vm::setSimpleModeEnabled,
                             onSetUnitSystem = vm::setUnitSystem,
                             onUpdateProvider = vm::updateCloudProvider,
                             onSaveCloudCredentials = vm::saveCloudCredentials,
@@ -698,6 +807,12 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onImportLocalModel = vm::importLocalModelUri,
                             onClearLocalModel = vm::clearLocalModel,
                             onSaveWifiDefaults = vm::setWifiDefaults,
+                            onSetUsbBaudRate = vm::setUsbBaudRate,
+                            onSetImmersiveFullScreen = vm::setImmersiveFullScreen,
+                            onSetKeepScreenAwake = vm::setKeepScreenAwake,
+                            onSetShowOverLockScreen = vm::setShowOverLockScreen,
+                            onSetTouchLockHoldMs = vm::setTouchLockHoldMs,
+                            onLockScreenNow = vm::lockScreen,
                         )
                     }
                 }
@@ -932,9 +1047,29 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
         }
 
         if (isFullScanOpen) {
+            val scanProfile by vm.selectedScanProfile.collectAsStateWithLifecycle()
+            val clipboardManager = context.getSystemService(android.content.ClipboardManager::class.java)
             FullVehicleScanScreen(
                 report = fullScanReport,
                 isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                selectedProfile = scanProfile,
+                onSelectProfile = vm::selectScanProfile,
+                onCopyText = { lbl, txt ->
+                    clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText(lbl, txt))
+                    vm.showUiMessage("Copied $lbl commands")
+                },
+                onShareScript = { subj, body ->
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, subj)
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(sendIntent, subj)) }
+                },
+                onOpenHondaHds = {
+                    vm.closeFullScanScreen()
+                    vm.openHondaSuite()
+                },
                 onStartScan = vm::startFullVehicleScan,
                 onLogToHistory = vm::logFullScanToHistory,
                 onShareReport = shareFullScanReport,
@@ -991,6 +1126,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                         brand = vehicleProfile.make,
                     )
                 },
+                onOpenMotorsportDtc = { q -> vm.openMotorsportDtcAnalyzer(q) },
                 onToggleBookmark = vm::toggleDtcBookmark,
                 onShareEntry = shareDtcEntry,
                 onAskAi = vm::askAiFromWorkbench,
@@ -1153,7 +1289,279 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                     vm.closeCaruspex()
                     vm.askAiFromWorkbench(prompt, topic)
                 },
+                onOpenRaceEngineer = { code -> vm.openMotorsportDtcAnalyzer(code) },
                 onClose = vm::closeCaruspex,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isMotorsportDtcOpen) {
+            val vehicleText = "${vehicleProfile.make} ${vehicleProfile.model}".trim()
+            com.example.openobd.ui.dtc.MotorsportDtcAnalyzerScreen(
+                initialCode = motorsportDtcInitialCode,
+                initialVehicleLabel = vehicleText,
+                activeDtcs = dtcs,
+                report = motorsportDtcReport,
+                isAnalyzingOffline = isAnalyzingMotorsportDtc,
+                aiState = motorsportAiState,
+                activeAiBackend = aiState.activeBackend,
+                onAnalyzeOffline = vm::analyzeMotorsportDtcOffline,
+                onEnhanceWithAi = vm::enhanceMotorsportDtcWithAi,
+                onOpenAiSettings = {
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openAiSettingsFromDtcDatabase()
+                },
+                onOpenHondaSuite = { code ->
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openHondaSuite(code)
+                },
+                onOpenCaruspex = { code ->
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openCaruspex(
+                        tab = com.example.openobd.ui.caruspex.CaruspexTab.DTC_SAFETY,
+                        query = code,
+                        brand = vehicleProfile.make,
+                    )
+                },
+                onOpenObdbBrowser = {
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openObdbBrowser()
+                },
+                onOpenOpendbc = {
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openOpendbc(makeFilter = vehicleProfile.make)
+                },
+                onOpenExternalAi = { code ->
+                    vm.closeMotorsportDtcAnalyzer()
+                    vm.openVehicle360(
+                        tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+                        focusDtc = code,
+                    )
+                },
+                onShareReport = { body ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Race Engineer Report")
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, "Share Race Engineer Report")) }
+                },
+                onClose = vm::closeMotorsportDtcAnalyzer,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isToolHubOpen) {
+            com.example.openobd.ui.components.ToolHubScreen(
+                simpleMode = settings.simpleModeEnabled,
+                isMetric = settings.unitSystem == com.example.openobd.domain.anomaly.UnitSystem.METRIC,
+                isFullScreen = settings.immersiveFullScreen,
+                onToggleSimpleMode = vm::toggleSimpleMode,
+                onToggleUnits = {
+                    val next = if (settings.unitSystem == com.example.openobd.domain.anomaly.UnitSystem.METRIC) {
+                        com.example.openobd.domain.anomaly.UnitSystem.IMPERIAL
+                    } else {
+                        com.example.openobd.domain.anomaly.UnitSystem.METRIC
+                    }
+                    vm.setUnitSystem(next)
+                },
+                onToggleFullScreen = vm::toggleImmersiveFullScreen,
+                onLockScreen = vm::lockScreen,
+                onOpenCustomizer = vm::openDashboardCustomizer,
+                onShareReport = { shareReport() },
+                onOpenOneClickDiag = { vm.openOneClickDiagnosis() },
+                onOpenFaultCodes = { vm.openMotorsportDtcAnalyzer() },
+                onOpenVehicle360 = { vm.openVehicle360() },
+                onOpenCockpit = vm::openCockpitScreen,
+                onOpenBattery = vm::openBatteryTester,
+                onOpenTpms = vm::openTpmsScreen,
+                onOpenWiring = vm::openWiringScreen,
+                onOpenDpf = vm::openDpfScreen,
+                onOpenPartCamera = vm::openPartCamera,
+                onOpenAlerts = vm::openAlertsScreen,
+                onOpenPerfWall = vm::openPerfHub,
+                onOpenDyno = vm::openDynoScreen,
+                onOpenDrag = vm::openDragSuite,
+                onOpenGForce = vm::openGForceScreen,
+                onOpenEgt = vm::openEgtScreen,
+                onOpenAcoustics = vm::openAcousticScreen,
+                onOpenHondaSuite = { vm.openHondaSuite() },
+                onOpenObdb = vm::openObdbBrowser,
+                onOpenOpendbc = { vm.openOpendbc() },
+                onOpenCaruspex = { vm.openCaruspex(brand = vehicleProfile.make, query = vehicleProfile.model) },
+                onOpenFullScan = vm::openFullScanScreen,
+                onOpenAllSensors = vm::openAllSensorsScreen,
+                onOpenTerminal = vm::openTerminal,
+                onOpenProSuite = vm::openProSuite,
+                onClose = vm::closeToolHub,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isOneClickDiagOpen) {
+            val navigateFromDiag: (com.example.openobd.domain.intelligence.Vehicle360ToolTarget, String) -> Unit = { target, arg ->
+                vm.closeOneClickDiagnosis()
+                when (target) {
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.HONDA_HDS -> vm.openHondaSuite(arg)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.OBDB_BROWSER -> vm.openObdbBrowser()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.OPENDBC -> vm.openOpendbc(dbcName = arg, makeFilter = vehicleProfile.make)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_VEHICLES -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES, query = arg, brand = vehicleProfile.make)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_DTC_SAFETY -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.DTC_SAFETY, query = arg, brand = vehicleProfile.make)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_RECALLS -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.RECALLS, brand = arg.ifBlank { vehicleProfile.make })
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_ECUS -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.EV_ECUS, brand = arg.ifBlank { vehicleProfile.make })
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_SERVICE -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.SERVICE, brand = arg.ifBlank { vehicleProfile.make })
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.RACE_ENGINEER_DTC -> vm.openMotorsportDtcAnalyzer(arg)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.PERF_WALL -> vm.openPerfHub()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DYNO -> vm.openDynoScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DRAG -> vm.openDragSuite()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.GFORCE -> vm.openGForceScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EGT -> vm.openEgtScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.ACOUSTICS -> vm.openAcousticScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.BATTERY -> vm.openBatteryTester()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.TPMS -> vm.openTpmsScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DPF -> vm.openDpfScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.FULL_SCAN -> vm.openFullScanScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.MANUALS -> vm.selectTab(AppTab.MANUALS)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.WIRING -> vm.openWiringScreen()
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.AI_MECHANIC -> vm.selectTab(AppTab.AI_MECHANIC)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI, arg)
+                }
+            }
+            com.example.openobd.ui.intelligence.OneClickDiagnosisScreen(
+                report = oneClickReport,
+                isObdConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+                isSimulator = connection.activeDevice?.transportType == com.example.openobd.domain.transport.TransportType.SIMULATOR,
+                vehicleLabel = vehicleProfile.displayTitle(),
+                linkHealth = connection.linkHealth,
+                simpleMode = settings.simpleModeEnabled,
+                onRunFullDiagnosis = vm::startOneClickDiagnosis,
+                onCancelDiagnosis = vm::cancelOneClickDiagnosis,
+                onNavigateTool = navigateFromDiag,
+                onSendAllToExternalAi = { rep ->
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("OpenOBD AI 14-Stage Report", rep.buildExternalAiContextBlock()))
+                    vm.sendOneClickReportToExternalAi(rep)
+                },
+                onOpenVehicle360 = {
+                    vm.closeOneClickDiagnosis()
+                    vm.openVehicle360()
+                },
+                onShareReport = { rep ->
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI — 14-Stage Diagnosis (${rep.vehicleLabel})")
+                        putExtra(Intent.EXTRA_TEXT, rep.buildShareReport())
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(sendIntent, "Share 14-Stage Diagnosis Report")) }
+                },
+                onClose = vm::closeOneClickDiagnosis,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isVehicle360Open) {
+            val clipboardManager = context.getSystemService(android.content.ClipboardManager::class.java)
+            val copyToClipboard: (String, String) -> Unit = { label, text ->
+                clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+            }
+            com.example.openobd.ui.intelligence.Vehicle360Screen(
+                dossier = vehicle360Dossier,
+                isBuilding = isBuildingVehicle360,
+                initialTab = vehicle360InitialTab,
+                initialFocusDtc = vehicle360FocusDtc,
+                activeAiBackend = aiState.activeBackend,
+                hasLiveEcuVin = ecuInfo?.vinInfo != null,
+                externalAiDraftText = externalAiDraftText,
+                externalAiDraftSourceApp = externalAiDraftSourceApp,
+                externalAiDraftParsed = externalAiDraftParsed,
+                externalAiDraftError = externalAiDraftError,
+                savedExternalAiResults = savedExternalAiResults,
+                extraContextBlock = oneClickExtAiContext,
+                onRefreshDossier = vm::refreshVehicle360Dossier,
+                onSyncVinToProfile = { vm.syncVinToVehicleProfile(silent = false) },
+                onNavigateTool = { target, arg ->
+                    vm.closeVehicle360()
+                    when (target) {
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.HONDA_HDS -> vm.openHondaSuite(arg)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.OBDB_BROWSER -> vm.openObdbBrowser()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.OPENDBC -> vm.openOpendbc(dbcName = arg, makeFilter = vehicleProfile.make)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_VEHICLES -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES, query = arg, brand = vehicleProfile.make)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_DTC_SAFETY -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.DTC_SAFETY, query = arg, brand = vehicleProfile.make)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_RECALLS -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.RECALLS, brand = arg.ifBlank { vehicleProfile.make })
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_ECUS -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.EV_ECUS, brand = arg.ifBlank { vehicleProfile.make })
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.CARUSPEX_SERVICE -> vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.SERVICE, brand = arg.ifBlank { vehicleProfile.make })
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.RACE_ENGINEER_DTC -> vm.openMotorsportDtcAnalyzer(arg)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.PERF_WALL -> vm.openPerfHub()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DYNO -> vm.openDynoScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DRAG -> vm.openDragSuite()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.GFORCE -> vm.openGForceScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EGT -> vm.openEgtScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.ACOUSTICS -> vm.openAcousticScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.BATTERY -> vm.openBatteryTester()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.TPMS -> vm.openTpmsScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.DPF -> vm.openDpfScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.FULL_SCAN -> vm.openFullScanScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.MANUALS -> vm.selectTab(AppTab.MANUALS)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.WIRING -> vm.openWiringScreen()
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.AI_MECHANIC -> vm.selectTab(AppTab.AI_MECHANIC)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI, arg)
+                    }
+                },
+                onDraftTextChange = vm::updateExternalAiDraftText,
+                onDraftSourceChange = vm::updateExternalAiDraftSource,
+                onParseDraft = vm::parseExternalAiDraft,
+                onClearDraft = vm::clearExternalAiDraft,
+                onSaveDraftResult = vm::saveExternalAiDraftResult,
+                onToggleSavedChecklist = vm::toggleExternalAiChecklist,
+                onDeleteSavedResult = vm::deleteExternalAiResult,
+                onLaunchExternalAi = { target, fullPrompt, conciseQuery ->
+                    copyToClipboard("OpenOBD AI Grounded Prompt", fullPrompt)
+                    if (target == com.example.openobd.domain.ai.ExternalAiTarget.SHARE_SHEET) {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Vehicle 360° Prompt")
+                            putExtra(Intent.EXTRA_TEXT, fullPrompt)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(sendIntent, "Send Prompt to AI App")) }
+                    } else {
+                        val url = target.buildLaunchUrl(fullPrompt, conciseQuery)
+                        val opened = (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) &&
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                            }.isSuccess
+                        vm.showUiMessage(
+                            if (opened) "Full dossier copied! Paste in ${target.displayName} if truncated."
+                            else "Full dossier copied — no browser found for ${target.displayName}."
+                        )
+                    }
+                },
+                onCopyPrompt = { prompt ->
+                    copyToClipboard("OpenOBD AI Grounded Prompt", prompt)
+                    vm.showUiMessage("Full grounded prompt copied (${prompt.length} chars)")
+                },
+                onShareText = { subject, body ->
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(sendIntent, subject)) }
+                },
+                onOpenUrl = { url ->
+                    if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                    }
+                },
+                onShowMessage = vm::showUiMessage,
+                onClose = vm::closeVehicle360,
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing),
@@ -1207,6 +1615,14 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onClearCanFrames = vm::clearCanFrames,
                 onExportCanFrames = { asJson ->
                     shareExportedPair(vm.exportCanFramesUri(asJson), if (asJson) "application/json" else "text/csv")
+                },
+                onImportCandumpText = vm::importCandumpLogText,
+                onPickCandumpFile = { candumpLogPicker.launch(arrayOf("text/plain", "application/octet-stream", "*/*")) },
+                onReplayDbcSample = vm::replayDbcSampleFrames,
+                onCopyText = { lbl, txt ->
+                    val clipboardManager = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText(lbl, txt))
+                    vm.showUiMessage("Copied $lbl")
                 },
                 onProbeDoipUdp = vm::probeDoipUdp,
                 onProbeDoipTcp = vm::probeDoipTcp,
@@ -1439,6 +1855,93 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isPerfHubOpen) {
+            com.example.openobd.ui.performance.PerformanceOneScreenHub(
+                connection = connection,
+                snapshot = snapshot,
+                unitSystem = settings.unitSystem,
+                livePowerSamples = livePowerSamples,
+                livePowerPeak = livePowerPeak,
+                gForceUiState = gForceUiState,
+                egtUiState = egtUiState,
+                acousticUiState = acousticUiState,
+                dragState = dragState,
+                fuelEconomy = fuelEconomy,
+                tpmsUiState = tpmsUiState,
+                batterySohPct = savedBatteryTests.firstOrNull()?.sohPct,
+                dpfSnapshot = dpfSnapshot,
+                dtcCount = dtcs.size,
+                maxRpm = settings.dashboardLayout.maxRpm,
+                redlineRpm = settings.dashboardLayout.redlineRpm,
+                isFullScreen = settings.immersiveFullScreen,
+                onToggleFullScreen = vm::toggleImmersiveFullScreen,
+                onLockScreen = vm::lockScreen,
+                onOpenDyno = {
+                    vm.closePerfHub()
+                    vm.openDynoScreen()
+                },
+                onOpenGForce = {
+                    vm.closePerfHub()
+                    vm.openGForceScreen()
+                },
+                onOpenEgt = {
+                    vm.closePerfHub()
+                    vm.openEgtScreen()
+                },
+                onOpenAcoustics = {
+                    vm.closePerfHub()
+                    vm.openAcousticScreen()
+                },
+                onOpenDrag = {
+                    vm.closePerfHub()
+                    vm.openDragSuite()
+                },
+                onOpenTpms = {
+                    vm.closePerfHub()
+                    vm.openTpmsScreen()
+                },
+                onOpenBattery = {
+                    vm.closePerfHub()
+                    vm.openBatteryTester()
+                },
+                onOpenDpf = {
+                    vm.closePerfHub()
+                    vm.openDpfScreen()
+                },
+                onOpenRaceEngineer = {
+                    vm.closePerfHub()
+                    vm.openMotorsportDtcAnalyzer()
+                },
+                onClose = vm::closePerfHub,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (settings.immersiveFullScreen && !isScreenLocked) {
+            com.example.openobd.ui.components.FloatingFullScreenExitPill(
+                onLockTouch = vm::lockScreen,
+                onExitFullScreen = { vm.setImmersiveFullScreen(false) },
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 14.dp)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isScreenLocked) {
+            com.example.openobd.ui.components.ScreenLockOverlay(
+                holdDurationMs = settings.touchLockHoldMs,
+                onUnlock = vm::unlockScreen,
+                onBlockedActionHint = {
+                    val sec = String.format(java.util.Locale.US, "%.1fs", settings.touchLockHoldMs / 1000f)
+                    vm.showUiMessage("Touch locked — hold the bottom pill $sec to unlock")
+                },
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

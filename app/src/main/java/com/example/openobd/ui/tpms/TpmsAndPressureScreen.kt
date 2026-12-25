@@ -510,22 +510,26 @@ private fun LiveTpmsTab(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WheelCard(
-                            rec = recByPos[TirePosition.FL]!!,
-                            reading = state.readings[TirePosition.FL],
-                            unitSystem = unitSystem,
-                            modifier = Modifier.weight(1f),
-                        )
+                        recByPos[TirePosition.FL]?.let { rec ->
+                            WheelCard(
+                                rec = rec,
+                                reading = state.readings[TirePosition.FL],
+                                unitSystem = unitSystem,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } ?: Spacer(modifier = Modifier.weight(1f))
                         ChassisTopDownGlyph(
                             recByPos = recByPos,
                             modifier = Modifier.width(74.dp).height(132.dp),
                         )
-                        WheelCard(
-                            rec = recByPos[TirePosition.FR]!!,
-                            reading = state.readings[TirePosition.FR],
-                            unitSystem = unitSystem,
-                            modifier = Modifier.weight(1f),
-                        )
+                        recByPos[TirePosition.FR]?.let { rec ->
+                            WheelCard(
+                                rec = rec,
+                                reading = state.readings[TirePosition.FR],
+                                unitSystem = unitSystem,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } ?: Spacer(modifier = Modifier.weight(1f))
                     }
                     // Rear Row
                     Row(
@@ -533,12 +537,14 @@ private fun LiveTpmsTab(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WheelCard(
-                            rec = recByPos[TirePosition.RL]!!,
-                            reading = state.readings[TirePosition.RL],
-                            unitSystem = unitSystem,
-                            modifier = Modifier.weight(1f),
-                        )
+                        recByPos[TirePosition.RL]?.let { rec ->
+                            WheelCard(
+                                rec = rec,
+                                reading = state.readings[TirePosition.RL],
+                                unitSystem = unitSystem,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } ?: Spacer(modifier = Modifier.weight(1f))
                         Column(
                             modifier = Modifier.width(74.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -546,12 +552,14 @@ private fun LiveTpmsTab(
                             Text("FRONT ↑", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
                             Text("REAR ↓", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
                         }
-                        WheelCard(
-                            rec = recByPos[TirePosition.RR]!!,
-                            reading = state.readings[TirePosition.RR],
-                            unitSystem = unitSystem,
-                            modifier = Modifier.weight(1f),
-                        )
+                        recByPos[TirePosition.RR]?.let { rec ->
+                            WheelCard(
+                                rec = rec,
+                                reading = state.readings[TirePosition.RR],
+                                unitSystem = unitSystem,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } ?: Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }

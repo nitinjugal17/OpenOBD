@@ -34,6 +34,7 @@ data class UserSettings(
     val unitSystem: UnitSystem = UnitSystem.METRIC,
     val wifiHost: String = WifiObdTransport.DEFAULT_HOST,
     val wifiPort: Int = WifiObdTransport.DEFAULT_PORT,
+    val usbBaudRate: Int = com.example.openobd.domain.transport.UsbElmCatalog.BAUD_AUTO,
     val checkOfficialSourcesDefault: Boolean = true,
     val searchManualsDefault: Boolean = true,
     val isKeyStorageEncrypted: Boolean = true,
@@ -42,6 +43,11 @@ data class UserSettings(
     val selectedLanguageCode: String = "en",
     val customScreensJson: String = "",
     val alertConfig: TelemetryAlertConfig = TelemetryAlertConfig.DEFAULT,
+    val immersiveFullScreen: Boolean = false,
+    val keepScreenAwake: Boolean = false,
+    val showOverLockScreen: Boolean = false,
+    val touchLockHoldMs: Int = 1500,
+    val simpleModeEnabled: Boolean = true,
 ) {
     fun toCloudAiConfig() = CloudAiConfig(
         provider = cloudProvider,
@@ -113,6 +119,7 @@ class SettingsRepository(context: Context) {
             wifiHost = prefs.getString(KEY_WIFI_HOST, WifiObdTransport.DEFAULT_HOST)
                 .orEmpty().ifBlank { WifiObdTransport.DEFAULT_HOST },
             wifiPort = prefs.getInt(KEY_WIFI_PORT, WifiObdTransport.DEFAULT_PORT),
+            usbBaudRate = prefs.getInt(KEY_USB_BAUD_RATE, com.example.openobd.domain.transport.UsbElmCatalog.BAUD_AUTO),
             checkOfficialSourcesDefault = prefs.getBoolean(KEY_CHECK_OFFICIAL, true),
             searchManualsDefault = prefs.getBoolean(KEY_SEARCH_MANUALS, true),
             isKeyStorageEncrypted = encryptedOk,
@@ -121,6 +128,11 @@ class SettingsRepository(context: Context) {
             selectedLanguageCode = prefs.getString(KEY_LANGUAGE_CODE, "en").orEmpty().ifBlank { "en" },
             customScreensJson = prefs.getString(KEY_CUSTOM_SCREENS, "").orEmpty(),
             alertConfig = TelemetryAlertConfigCodec.decode(prefs.getString(KEY_ALERT_CONFIG, null)),
+            immersiveFullScreen = prefs.getBoolean(KEY_IMMERSIVE_FULLSCREEN, false),
+            keepScreenAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
+            showOverLockScreen = prefs.getBoolean(KEY_SHOW_OVER_LOCKSCREEN, false),
+            touchLockHoldMs = prefs.getInt(KEY_TOUCH_LOCK_HOLD_MS, 1500).coerceIn(1000, 3000),
+            simpleModeEnabled = prefs.getBoolean(KEY_SIMPLE_MODE, true),
         )
     }
 
@@ -249,6 +261,16 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(wifiHost = cleanHost, wifiPort = cleanPort)
     }
 
+    fun setUsbBaudRate(baudRate: Int) {
+        val safe = if (baudRate <= 0) {
+            com.example.openobd.domain.transport.UsbElmCatalog.BAUD_AUTO
+        } else {
+            baudRate
+        }
+        prefs.edit { putInt(KEY_USB_BAUD_RATE, safe) }
+        _settings.value = _settings.value.copy(usbBaudRate = safe)
+    }
+
     fun setCheckOfficialSourcesDefault(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CHECK_OFFICIAL, enabled) }
         _settings.value = _settings.value.copy(checkOfficialSourcesDefault = enabled)
@@ -279,7 +301,7 @@ class SettingsRepository(context: Context) {
     }
 
     fun setLanguageCode(code: String) {
-        val clean = code.trim().lowercase().ifBlank { "en" }
+        val clean = code.trim().lowercase(java.util.Locale.US).ifBlank { "en" }
         prefs.edit { putString(KEY_LANGUAGE_CODE, clean) }
         _settings.value = _settings.value.copy(selectedLanguageCode = clean)
     }
@@ -292,6 +314,32 @@ class SettingsRepository(context: Context) {
     fun updateAlertConfig(config: TelemetryAlertConfig) {
         prefs.edit { putString(KEY_ALERT_CONFIG, TelemetryAlertConfigCodec.encode(config)) }
         _settings.value = _settings.value.copy(alertConfig = config)
+    }
+
+    fun setImmersiveFullScreen(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_IMMERSIVE_FULLSCREEN, enabled) }
+        _settings.value = _settings.value.copy(immersiveFullScreen = enabled)
+    }
+
+    fun setKeepScreenAwake(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_KEEP_SCREEN_AWAKE, enabled) }
+        _settings.value = _settings.value.copy(keepScreenAwake = enabled)
+    }
+
+    fun setShowOverLockScreen(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SHOW_OVER_LOCKSCREEN, enabled) }
+        _settings.value = _settings.value.copy(showOverLockScreen = enabled)
+    }
+
+    fun setTouchLockHoldMs(holdMs: Int) {
+        val safe = holdMs.coerceIn(1000, 3000)
+        prefs.edit { putInt(KEY_TOUCH_LOCK_HOLD_MS, safe) }
+        _settings.value = _settings.value.copy(touchLockHoldMs = safe)
+    }
+
+    fun setSimpleModeEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SIMPLE_MODE, enabled) }
+        _settings.value = _settings.value.copy(simpleModeEnabled = enabled)
     }
 
     companion object {
@@ -312,6 +360,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_UNIT_SYSTEM = "unit_system"
         private const val KEY_WIFI_HOST = "wifi_host"
         private const val KEY_WIFI_PORT = "wifi_port"
+        private const val KEY_USB_BAUD_RATE = "usb_baud_rate"
         private const val KEY_CHECK_OFFICIAL = "check_official_sources"
         private const val KEY_SEARCH_MANUALS = "search_manuals"
         private const val KEY_DASHBOARD_LAYOUT = "dashboard_layout_json"
@@ -319,5 +368,10 @@ class SettingsRepository(context: Context) {
         private const val KEY_LANGUAGE_CODE = "selected_language_code"
         private const val KEY_CUSTOM_SCREENS = "custom_ecu_screens_json"
         private const val KEY_ALERT_CONFIG = "telemetry_alert_config_json"
+        private const val KEY_IMMERSIVE_FULLSCREEN = "immersive_full_screen"
+        private const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
+        private const val KEY_SHOW_OVER_LOCKSCREEN = "show_over_lock_screen"
+        private const val KEY_TOUCH_LOCK_HOLD_MS = "touch_lock_hold_ms"
+        private const val KEY_SIMPLE_MODE = "simple_mode_enabled"
     }
 }

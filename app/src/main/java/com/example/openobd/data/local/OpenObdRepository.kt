@@ -1,5 +1,7 @@
 package com.example.openobd.data.local
 
+import com.example.openobd.domain.ai.ExternalAiParsedResult
+import com.example.openobd.domain.ai.ExternalAiSavedResult
 import com.example.openobd.domain.ai.PartIdentificationResult
 import com.example.openobd.domain.ai.RepairChecklistStep
 import com.example.openobd.domain.anomaly.AnomalyAlert
@@ -114,6 +116,35 @@ class OpenObdRepository(private val dao: OpenObdDao) {
         }
     }
 
+    val externalAiResults: Flow<List<ExternalAiSavedResult>> = dao.observeExternalAiResults().map { rows ->
+        rows.map { r ->
+            val parsed = runCatching {
+                json.decodeFromString<ExternalAiParsedResult>(r.structuredJson)
+            }.getOrDefault(
+                ExternalAiParsedResult(
+                    parseFormat = r.parseFormat,
+                    headline = r.headline,
+                    summary = r.rawResponse.take(500),
+                    sourceApp = r.sourceApp,
+                )
+            )
+            ExternalAiSavedResult(
+                id = r.id,
+                timestampMs = r.timestampMs,
+                vehicleLabel = r.vehicleLabel,
+                vinPrefix = r.vinPrefix,
+                dtcCode = r.dtcCode,
+                searchMode = r.searchMode,
+                sourceApp = r.sourceApp,
+                userQuery = r.userQuery,
+                rawResponse = r.rawResponse,
+                parsed = parsed,
+                checkedSteps = decodeList<Int>(r.checkedStepsJson).toSet(),
+                pinnedToVehicle = r.pinnedToVehicle,
+            )
+        }
+    }
+
     val vehicleProfile: Flow<VehicleProfile> = dao.observeVehicleProfile().map { entity ->
         if (entity == null) VehicleProfile()
         else VehicleProfile(
@@ -172,7 +203,7 @@ class OpenObdRepository(private val dao: OpenObdDao) {
                 make = profile.make.trim(),
                 model = profile.model.trim(),
                 engine = profile.engine.trim(),
-                vin = profile.vin.trim().uppercase(),
+                vin = profile.vin.trim().uppercase(java.util.Locale.US),
                 notes = profile.notes.trim(),
             )
         )
@@ -360,6 +391,44 @@ class OpenObdRepository(private val dao: OpenObdDao) {
 
     suspend fun deleteBatteryTest(testId: Long) = dao.deleteBatteryTest(testId)
     suspend fun clearBatteryTests() = dao.clearBatteryTests()
+
+    suspend fun saveExternalAiResult(
+        vehicleLabel: String,
+        vinPrefix: String,
+        dtcCode: String,
+        searchMode: String,
+        sourceApp: String,
+        userQuery: String,
+        rawResponse: String,
+        parsed: ExternalAiParsedResult,
+        pinnedToVehicle: Boolean = true,
+    ): Long {
+        return dao.insertExternalAiResult(
+            ExternalAiResultEntity(
+                timestampMs = System.currentTimeMillis(),
+                vehicleLabel = vehicleLabel.trim(),
+                vinPrefix = vinPrefix.trim().uppercase(java.util.Locale.US),
+                dtcCode = dtcCode.trim().uppercase(java.util.Locale.US),
+                searchMode = searchMode,
+                sourceApp = sourceApp.ifBlank { "External AI" },
+                userQuery = userQuery.trim(),
+                rawResponse = rawResponse.trim(),
+                structuredJson = json.encodeToString(parsed),
+                parseFormat = parsed.parseFormat,
+                verdict = parsed.verdict.name,
+                headline = parsed.headline.take(140),
+                checkedStepsJson = "[]",
+                pinnedToVehicle = pinnedToVehicle,
+            )
+        )
+    }
+
+    suspend fun updateExternalAiChecklist(id: Long, checkedSteps: Set<Int>) {
+        dao.updateExternalAiChecklist(id, json.encodeToString(checkedSteps.sorted()))
+    }
+
+    suspend fun deleteExternalAiResult(id: Long) = dao.deleteExternalAiResult(id)
+    suspend fun clearExternalAiResults() = dao.clearExternalAiResults()
 
     fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
 

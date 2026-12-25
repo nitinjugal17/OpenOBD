@@ -486,8 +486,9 @@ private fun LiveObdFeedbackCard(
             ) {
                 cues.forEach { cue ->
                     val c = wireStatusColor(cue.status)
-                    val delta = if (hasBaseline && cue.rawValue != null && baselineMap[cue.id] != null) {
-                        cue.rawValue - baselineMap[cue.id]!!
+                    val baseVal = baselineMap[cue.id]
+                    val delta = if (hasBaseline && cue.rawValue != null && baseVal != null) {
+                        cue.rawValue - baseVal
                     } else null
                     Surface(
                         color = CarbonSurface,

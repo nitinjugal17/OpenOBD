@@ -141,6 +141,13 @@ data class ConnectionUiState(
     val lastRawFrame: String = "",
     val errorMessage: String? = null,
     val simulatorScenario: SimulatorScenario = SimulatorScenario.LEAN_VACUUM_LEAK,
+    val consecutiveEmptyPolls: Int = 0,
+    val lastLiveDataAtMs: Long? = null,
+    val discoveryFailed: Boolean = false,
+    val discoveryFailureDetail: String? = null,
+    val linkWasLost: Boolean = false,
+    val linkHealth: com.example.openobd.domain.transport.VehicleLinkHealth =
+        com.example.openobd.domain.transport.VehicleLinkHealth.disconnected(),
 )
 
 data class AiUiState(
@@ -436,6 +443,61 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private val _caruspexInitialBrand = MutableStateFlow("")
     val caruspexInitialBrand: StateFlow<String> = _caruspexInitialBrand.asStateFlow()
 
+    // --- AI + All-Local-Libs Motorsport Race Engineer DTC Analyzer ---
+    private val _isMotorsportDtcOpen = MutableStateFlow(false)
+    val isMotorsportDtcOpen: StateFlow<Boolean> = _isMotorsportDtcOpen.asStateFlow()
+    private val _motorsportDtcInitialCode = MutableStateFlow("")
+    val motorsportDtcInitialCode: StateFlow<String> = _motorsportDtcInitialCode.asStateFlow()
+    private val _motorsportDtcReport = MutableStateFlow<com.example.openobd.domain.dtc.MotorsportDtcReport?>(null)
+    val motorsportDtcReport: StateFlow<com.example.openobd.domain.dtc.MotorsportDtcReport?> = _motorsportDtcReport.asStateFlow()
+    private val _isAnalyzingMotorsportDtc = MutableStateFlow(false)
+    val isAnalyzingMotorsportDtc: StateFlow<Boolean> = _isAnalyzingMotorsportDtc.asStateFlow()
+    private val _motorsportAiState = MutableStateFlow<com.example.openobd.domain.dtc.MotorsportAiState>(
+        com.example.openobd.domain.dtc.MotorsportAiState.Idle
+    )
+    val motorsportAiState: StateFlow<com.example.openobd.domain.dtc.MotorsportAiState> = _motorsportAiState.asStateFlow()
+
+    // --- Unified One-Screen Performance Hub & Global Touch-Lock State ---
+    private val _isPerfHubOpen = MutableStateFlow(false)
+    val isPerfHubOpen: StateFlow<Boolean> = _isPerfHubOpen.asStateFlow()
+    private val _isScreenLocked = MutableStateFlow(false)
+    val isScreenLocked: StateFlow<Boolean> = _isScreenLocked.asStateFlow()
+
+    // --- Vehicle 360° Tandem Intelligence Hub & External AI Handoff/Import ---
+    val savedExternalAiResults: StateFlow<List<com.example.openobd.domain.ai.ExternalAiSavedResult>> =
+        repository.externalAiResults.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _isVehicle360Open = MutableStateFlow(false)
+    val isVehicle360Open: StateFlow<Boolean> = _isVehicle360Open.asStateFlow()
+    private val _vehicle360InitialTab = MutableStateFlow(com.example.openobd.ui.intelligence.Vehicle360Tab.OVERVIEW)
+    val vehicle360InitialTab: StateFlow<com.example.openobd.ui.intelligence.Vehicle360Tab> = _vehicle360InitialTab.asStateFlow()
+    private val _vehicle360FocusDtc = MutableStateFlow("")
+    val vehicle360FocusDtc: StateFlow<String> = _vehicle360FocusDtc.asStateFlow()
+    private val _vehicle360Dossier = MutableStateFlow<com.example.openobd.domain.intelligence.Vehicle360Dossier?>(null)
+    val vehicle360Dossier: StateFlow<com.example.openobd.domain.intelligence.Vehicle360Dossier?> = _vehicle360Dossier.asStateFlow()
+    private val _isBuildingVehicle360 = MutableStateFlow(false)
+    val isBuildingVehicle360: StateFlow<Boolean> = _isBuildingVehicle360.asStateFlow()
+    private val _externalAiDraftText = MutableStateFlow("")
+    val externalAiDraftText: StateFlow<String> = _externalAiDraftText.asStateFlow()
+    private val _externalAiDraftSourceApp = MutableStateFlow("ChatGPT")
+    val externalAiDraftSourceApp: StateFlow<String> = _externalAiDraftSourceApp.asStateFlow()
+    private val _externalAiDraftParsed = MutableStateFlow<com.example.openobd.domain.ai.ExternalAiParsedResult?>(null)
+    val externalAiDraftParsed: StateFlow<com.example.openobd.domain.ai.ExternalAiParsedResult?> = _externalAiDraftParsed.asStateFlow()
+    private val _externalAiDraftError = MutableStateFlow<String?>(null)
+    val externalAiDraftError: StateFlow<String?> = _externalAiDraftError.asStateFlow()
+
+    // --- One-Click 14-Stage All-Libs Master Diagnosis State ---
+    private val _isOneClickDiagOpen = MutableStateFlow(false)
+    val isOneClickDiagOpen: StateFlow<Boolean> = _isOneClickDiagOpen.asStateFlow()
+    private val _isToolHubOpen = MutableStateFlow(false)
+    val isToolHubOpen: StateFlow<Boolean> = _isToolHubOpen.asStateFlow()
+    private val _dashboardCustomizerRequest = MutableStateFlow(0)
+    val dashboardCustomizerRequest: StateFlow<Int> = _dashboardCustomizerRequest.asStateFlow()
+    private val _oneClickReport = MutableStateFlow<com.example.openobd.domain.intelligence.OneClickDiagnosisReport?>(null)
+    val oneClickReport: StateFlow<com.example.openobd.domain.intelligence.OneClickDiagnosisReport?> = _oneClickReport.asStateFlow()
+    private val _oneClickExtAiContext = MutableStateFlow("")
+    val oneClickExtAiContext: StateFlow<String> = _oneClickExtAiContext.asStateFlow()
+    private var oneClickDiagJob: Job? = null
+
     private val _customScreens = MutableStateFlow<List<CustomParameterScreen>>(
         CustomScreenCodec.decodeScreens(settingsRepository.settings.value.customScreensJson)
     )
@@ -595,6 +657,32 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     val uiMessages = _uiMessages.asSharedFlow()
 
     init {
+        scanner.setOnUsbDeviceDetachedListener { detachedPath ->
+            handleUsbDeviceDetached(detachedPath)
+        }
+        viewModelScope.launch {
+            scanner.discoveryFailed.collect { failed ->
+                val msg = scanner.statusMessage.value
+                updateConnectionState(
+                    _connectionState.value.copy(
+                        discoveryFailed = failed,
+                        discoveryFailureDetail = if (failed) msg else null,
+                    )
+                )
+            }
+        }
+        viewModelScope.launch {
+            scanner.statusMessage.collect { msg ->
+                if (scanner.discoveryFailed.value) {
+                    updateConnectionState(
+                        _connectionState.value.copy(
+                            discoveryFailed = true,
+                            discoveryFailureDetail = msg,
+                        )
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             protocolEngine.initStepLog.collect { log ->
                 _connectionState.value = _connectionState.value.copy(initLog = log)
@@ -771,6 +859,57 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun startScan() = scanner.startScan()
     fun stopScan() = scanner.stopScan()
 
+    val isUsbHostSupported: Boolean get() = scanner.isUsbHostSupported
+
+    fun refreshUsbDevices(announce: Boolean = true) {
+        val found = scanner.refreshUsbDevices()
+        if (announce) {
+            _uiMessages.tryEmit(
+                if (found.isEmpty()) "No compatible USB ELM327/serial adapter detected. Check OTG cable & adapter power."
+                else "Found ${found.size} USB serial adapter(s) — tap to connect."
+            )
+        }
+    }
+
+    fun setUsbBaudRate(baudRate: Int) {
+        settingsRepository.setUsbBaudRate(baudRate)
+        val label = com.example.openobd.domain.transport.UsbElmCatalog.formatBaudOption(baudRate)
+        _uiMessages.tryEmit("USB baud rate set to $label${if (baudRate > 0) " bps" else " (38400→500000 probe)"}")
+    }
+
+    fun handleUsbDeviceAttached(deviceName: String?) {
+        val found = scanner.refreshUsbDevices()
+        val match = if (deviceName != null) found.firstOrNull { it.id == "usb:$deviceName" } else found.firstOrNull()
+        val liveReal = _connectionState.value.linkHealth.isRealVehicleConnected &&
+            _connectionState.value.state == ConnectionState.CONNECTED
+        if (!liveReal) {
+            _currentTab.value = AppTab.SCANNER
+        }
+        _uiMessages.tryEmit(
+            if (match != null) "USB adapter plugged in: ${match.name} — tap to connect."
+            else "USB device attached — check Scanner → USB Cable (OTG)."
+        )
+    }
+
+    fun handleUsbDeviceDetached(deviceName: String) {
+        val active = _connectionState.value.activeDevice
+        if (active?.id == "usb:$deviceName" && _connectionState.value.state != ConnectionState.DISCONNECTED) {
+            val droppedName = active.name
+            updateConnectionState(
+                _connectionState.value.copy(
+                    state = ConnectionState.DISCONNECTED,
+                    linkWasLost = true,
+                    errorMessage = "USB adapter '$droppedName' was unplugged. Reconnect the OTG cable to resume live data.",
+                    consecutiveEmptyPolls = 0,
+                    lastLiveDataAtMs = null,
+                )
+            )
+            disconnectInternal()
+            clearVehicleSessionTelemetry()
+            _uiMessages.tryEmit("USB adapter unplugged ($droppedName)")
+        }
+    }
+
     fun addAndConnectWifi(host: String, portText: String) {
         val port = portText.toIntOrNull() ?: WifiObdTransport.DEFAULT_PORT
         settingsRepository.setWifiEndpoint(host, port)
@@ -814,26 +953,111 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun connectToDevice(device: ObdDevice) {
-        scanner.stopScan()
-        disconnectInternal()
+    private fun updateConnectionState(next: ConnectionUiState) {
+        val health = com.example.openobd.domain.transport.VehicleLinkStatusResolver.resolve(
+            state = next.state,
+            transportType = next.activeDevice?.transportType,
+            activeDeviceName = next.activeDevice?.name,
+            errorMessage = next.errorMessage,
+            scanStatusMessage = next.discoveryFailureDetail ?: scanner.statusMessage.value,
+            discoveryFailed = next.discoveryFailed,
+            linkWasLost = next.linkWasLost,
+            consecutiveEmptyPolls = next.consecutiveEmptyPolls,
+            hasLiveData = next.lastLiveDataAtMs != null,
+        )
+        _connectionState.value = next.copy(linkHealth = health)
+    }
 
-        val transport: ObdTransport = when (device.transportType) {
-            TransportType.BLE -> BleObdTransport(scanner.bluetoothAdapter, device, getApplication())
-            TransportType.SPP -> SppObdTransport(scanner.bluetoothAdapter, device)
-            TransportType.WIFI -> {
-                val parts = device.address.split(":")
-                val host = parts.getOrNull(0) ?: settings.value.wifiHost
-                val port = parts.getOrNull(1)?.toIntOrNull() ?: settings.value.wifiPort
-                WifiObdTransport(device, host, port)
-            }
-            TransportType.SIMULATOR -> SimulatedElm327Transport(
-                device = device,
-                scenarioProvider = { _connectionState.value.simulatorScenario },
+    private fun isRealVehicleActive(): Boolean =
+        com.example.openobd.domain.transport.VehicleLinkStatusResolver.isRealVehicleActive(
+            state = _connectionState.value.state,
+            transportType = _connectionState.value.activeDevice?.transportType,
+        )
+
+    private fun rejectSimIfRealVehicleConnected(featureLabel: String): Boolean {
+        if (isRealVehicleActive()) {
+            _uiMessages.tryEmit("Real vehicle connected — $featureLabel simulation is turned off. Disconnect first to run simulation.")
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Stops every subsystem simulation and clears leftover synthetic/demo readings so
+     * connecting a real vehicle always presents 100% actual connected vehicle data.
+     */
+    private fun stopAllSubsystemSimulations() {
+        tpmsSimJob?.cancel()
+        tpmsSimJob = null
+        if (_tpmsUiState.value.connectionStatus == com.example.openobd.domain.tpms.TpmsConnectionStatus.SIMULATING) {
+            _tpmsUiState.value = _tpmsUiState.value.copy(
+                connectionStatus = com.example.openobd.domain.tpms.TpmsConnectionStatus.DISCONNECTED,
+                readings = emptyMap(),
+                statusMessage = "Real vehicle connected — TPMS simulation turned off.",
             )
         }
 
-        activeTransport = transport
+        dragSimJob?.cancel()
+        dragSimJob = null
+
+        if (gForceSimJob?.isActive == true || _gForceUiState.value.isSimulating) {
+            gForceSimJob?.cancel()
+            gForceSimJob = null
+            _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false)
+            if (_isGForceOpen.value) gForceTracker.start()
+        }
+
+        if (egtSimJob?.isActive == true || _egtUiState.value.isSimulating) {
+            egtSimJob?.cancel()
+            egtSimJob = null
+            egtCalculator.reset()
+            _egtUiState.value = _egtUiState.value.copy(
+                isSimulating = false,
+                latest = null,
+                history = emptyList(),
+                peaks = com.example.openobd.domain.egt.EgtPeakSummary(),
+                statusHint = "Real vehicle connected — EGT simulation turned off, awaiting live vehicle PIDs.",
+            )
+        }
+
+        if (acousticSimJob?.isActive == true || _acousticUiState.value.isSimulating) {
+            acousticSimJob?.cancel()
+            acousticSimJob = null
+            _acousticUiState.value = _acousticUiState.value.copy(
+                isSimulating = false,
+                report = if (_acousticUiState.value.report?.isSimulated == true) null else _acousticUiState.value.report,
+                zoneSummaries = if (_acousticUiState.value.report?.isSimulated == true) emptyList() else _acousticUiState.value.zoneSummaries,
+                findings = if (_acousticUiState.value.report?.isSimulated == true) emptyList() else _acousticUiState.value.findings,
+                latestFrame = if (_acousticUiState.value.latestFrame?.isSimulated == true) null else _acousticUiState.value.latestFrame,
+                statusMessage = "Real vehicle connected — acoustic simulation turned off.",
+            )
+        }
+
+        if (_batteryUiState.value.connectionStatus == com.example.openobd.domain.battery.BatteryConnectionStatus.SIMULATING) {
+            stopBatterySyntheticFeed()
+            _batteryUiState.value = _batteryUiState.value.copy(
+                connectionStatus = com.example.openobd.domain.battery.BatteryConnectionStatus.DISCONNECTED,
+                connectedDeviceName = "",
+                connectedDeviceAddress = "",
+                liveWaveform = emptyList(),
+                healthResult = null,
+                crankingResult = null,
+                chargingResult = null,
+                statusMessage = "Real vehicle connected — battery simulation turned off. Use OBD Feed or real BLE clamp.",
+            )
+        }
+    }
+
+    private fun clearVehicleSessionTelemetry() {
+        _snapshot.value = null
+        _dtcs.value = emptyList()
+        _anomalies.value = emptyList()
+        _ecuInfo.value = null
+        _fullScanReport.value = null
+        _oneClickReport.value = null
+        _oneClickExtAiContext.value = ""
+        _vehicle360Dossier.value = null
+        _canFrames.value = emptyList()
         anomalyDetector.reset()
         rollingTrendBuffer.reset()
         _rollingTrends.value = emptyList()
@@ -848,24 +1072,121 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _dpfSnapshot.value = null
         _dpfCleanupReport.value = null
         _dpfCleanupSteps.value = emptyList()
+    }
+
+    fun connectToDevice(device: ObdDevice) {
+        scanner.stopScan()
+        disconnectInternal()
+
+        val isRealVehicle = device.transportType != TransportType.SIMULATOR
+        if (isRealVehicle) {
+            stopAllSubsystemSimulations()
+        }
+
+        val transport: ObdTransport = when (device.transportType) {
+            TransportType.BLE -> BleObdTransport(scanner.bluetoothAdapter, device, getApplication())
+            TransportType.SPP -> SppObdTransport(scanner.bluetoothAdapter, device)
+            TransportType.WIFI -> {
+                val parts = device.address.split(":")
+                val host = parts.getOrNull(0) ?: settings.value.wifiHost
+                val port = parts.getOrNull(1)?.toIntOrNull() ?: settings.value.wifiPort
+                WifiObdTransport(device, host, port)
+            }
+            TransportType.USB -> {
+                val usbDev = scanner.findUsbDevice(device)
+                if (usbDev == null) {
+                    val msg = "USB adapter disconnected or not found. Replug the OTG cable and refresh."
+                    updateConnectionState(
+                        _connectionState.value.copy(
+                            activeDevice = device,
+                            state = ConnectionState.ERROR,
+                            errorMessage = msg,
+                            linkWasLost = false,
+                        )
+                    )
+                    _uiMessages.tryEmit(msg)
+                    return
+                }
+                val ifClasses = (0 until usbDev.interfaceCount).map { usbDev.getInterface(it).interfaceClass }
+                val profile = com.example.openobd.domain.transport.UsbElmCatalog.identify(
+                    vendorId = usbDev.vendorId,
+                    productId = usbDev.productId,
+                    deviceClass = usbDev.deviceClass,
+                    interfaceClasses = ifClasses,
+                    productName = runCatching { usbDev.productName }.getOrNull(),
+                    manufacturerName = runCatching { usbDev.manufacturerName }.getOrNull(),
+                )
+                if (profile == null) {
+                    val msg = "Unsupported USB serial chipset for ${device.name}."
+                    updateConnectionState(
+                        _connectionState.value.copy(
+                            activeDevice = device,
+                            state = ConnectionState.ERROR,
+                            errorMessage = msg,
+                            linkWasLost = false,
+                        )
+                    )
+                    _uiMessages.tryEmit(msg)
+                    return
+                }
+                com.example.openobd.data.transport.UsbObdTransport(
+                    context = getApplication(),
+                    usbManager = scanner.usbManager,
+                    usbDevice = usbDev,
+                    profile = profile,
+                    device = device,
+                    preferredBaudRate = settings.value.usbBaudRate,
+                )
+            }
+            TransportType.SIMULATOR -> SimulatedElm327Transport(
+                device = device,
+                scenarioProvider = { _connectionState.value.simulatorScenario },
+            )
+        }
+
+        activeTransport = transport
+        clearVehicleSessionTelemetry()
         if (device.transportType == TransportType.SIMULATOR &&
             _connectionState.value.simulatorScenario == SimulatorScenario.THERMOSTAT_STUCK
         ) {
             anomalyDetector.setSimulatedRuntimeOverride(9L * 60L * 1000L)
         }
 
-        _connectionState.value = _connectionState.value.copy(
-            activeDevice = device,
-            state = ConnectionState.CONNECTING,
-            errorMessage = null,
-            initReport = null,
-            initLog = emptyList(),
+        updateConnectionState(
+            _connectionState.value.copy(
+                activeDevice = device,
+                state = ConnectionState.CONNECTING,
+                errorMessage = null,
+                initReport = null,
+                initLog = emptyList(),
+                consecutiveEmptyPolls = 0,
+                lastLiveDataAtMs = null,
+                discoveryFailed = false,
+                discoveryFailureDetail = null,
+                linkWasLost = false,
+            )
         )
 
         transportStateJob = viewModelScope.launch {
             transport.connectionState.collect { st ->
-                if (st == ConnectionState.DISCONNECTED && _connectionState.value.state == ConnectionState.CONNECTED) {
-                    _connectionState.value = _connectionState.value.copy(state = ConnectionState.DISCONNECTED)
+                if (activeTransport === transport &&
+                    st == ConnectionState.DISCONNECTED &&
+                    _connectionState.value.state == ConnectionState.CONNECTED
+                ) {
+                    val droppedName = device.name
+                    updateConnectionState(
+                        _connectionState.value.copy(
+                            state = ConnectionState.DISCONNECTED,
+                            linkWasLost = true,
+                            errorMessage = "Link dropped unexpectedly from $droppedName. Verify adapter power, range & ignition ON, then reconnect.",
+                            consecutiveEmptyPolls = 0,
+                            lastLiveDataAtMs = null,
+                        )
+                    )
+                    // Do not cancel the currently executing transportStateJob before cleanup finishes.
+                    disconnectInternal(cancelTransportStateJob = false)
+                    clearVehicleSessionTelemetry()
+                    _uiMessages.tryEmit("Vehicle link lost ($droppedName)")
                 }
             }
         }
@@ -873,12 +1194,17 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             try {
                 transport.connect()
-                _connectionState.value = _connectionState.value.copy(state = ConnectionState.INITIALIZING)
+                updateConnectionState(_connectionState.value.copy(state = ConnectionState.INITIALIZING))
                 protocolEngine.attachTransport(transport)
                 val report = protocolEngine.initialize()
-                _connectionState.value = _connectionState.value.copy(
-                    state = ConnectionState.CONNECTED,
-                    initReport = report,
+                updateConnectionState(
+                    _connectionState.value.copy(
+                        state = ConnectionState.CONNECTED,
+                        initReport = report,
+                        errorMessage = null,
+                        linkWasLost = false,
+                        consecutiveEmptyPolls = 0,
+                    )
                 )
                 _currentTab.value = AppTab.DASHBOARD
                 _lockState.value = _lockState.value.copy(
@@ -889,45 +1215,65 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 refreshDtcs(saveToHistory = false)
                 scanDeepEcuInfo(autoSyncProfile = true)
                 startPolling(report.supportedPids)
-                _uiMessages.tryEmit("Connected to ${device.name}")
+                _uiMessages.tryEmit(
+                    when {
+                        transport is com.example.openobd.data.transport.UsbObdTransport ->
+                            "Connected via USB ${device.usbChipset ?: "Serial"} @ ${transport.negotiatedBaudRate ?: "auto"} baud — simulations turned off."
+                        isRealVehicle -> "Connected to real vehicle via ${device.name} — simulations turned off."
+                        else -> "Connected to ${device.name}"
+                    }
+                )
             } catch (t: Throwable) {
                 disconnectInternal()
-                val msg = t.localizedMessage ?: "Connection failed"
-                _connectionState.value = _connectionState.value.copy(
-                    state = ConnectionState.ERROR,
-                    errorMessage = msg,
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                val rawMsg = t.localizedMessage ?: "Connection failed"
+                val friendly = com.example.openobd.domain.transport.VehicleLinkStatusResolver.describeConnectionError(rawMsg, device.name)
+                updateConnectionState(
+                    _connectionState.value.copy(
+                        state = ConnectionState.ERROR,
+                        errorMessage = friendly,
+                        linkWasLost = false,
+                        consecutiveEmptyPolls = 0,
+                        lastLiveDataAtMs = null,
+                    )
                 )
-                _uiMessages.tryEmit("Connection failed: $msg")
+                _uiMessages.tryEmit("Connection failed: $friendly")
             }
         }
     }
 
     fun disconnect() {
         disconnectInternal()
-        _ecuInfo.value = null
-        _dpfSnapshot.value = null
-        _dpfCleanupReport.value = null
-        _dpfCleanupSteps.value = emptyList()
+        clearVehicleSessionTelemetry()
         _cleanupReport.value = null
         _cleanupProgress.value = emptyList()
         _lockState.value = VehicleLockState()
-        _connectionState.value = _connectionState.value.copy(
-            activeDevice = null,
-            state = ConnectionState.DISCONNECTED,
-            initReport = null,
+        updateConnectionState(
+            _connectionState.value.copy(
+                activeDevice = null,
+                state = ConnectionState.DISCONNECTED,
+                initReport = null,
+                errorMessage = null,
+                linkWasLost = false,
+                consecutiveEmptyPolls = 0,
+                lastLiveDataAtMs = null,
+            )
         )
         _uiMessages.tryEmit("Disconnected from adapter")
     }
 
-    private fun disconnectInternal() {
+    private fun disconnectInternal(
+        cancelPollingJob: Boolean = true,
+        cancelTransportStateJob: Boolean = true,
+    ) {
         canSnifferJob?.cancel()
         canSnifferJob = null
         _isSniffingCan.value = false
         telemetryAlertEvaluator.reset()
         _activeCustomAlerts.value = emptyList()
-        pollingJob?.cancel()
+        if (cancelPollingJob) pollingJob?.cancel()
         pollingJob = null
-        transportStateJob?.cancel()
+        if (cancelTransportStateJob) transportStateJob?.cancel()
         transportStateJob = null
         val t = activeTransport
         activeTransport = null
@@ -946,7 +1292,54 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     delay(300L)
                     continue
                 }
-                val snap = protocolEngine.pollSnapshot(supportedPids)
+                val snap = try {
+                    protocolEngine.pollSnapshot(supportedPids)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (_connectionState.value.state != ConnectionState.CONNECTED) break
+                    val droppedName = _connectionState.value.activeDevice?.name.orEmpty()
+                    val reason = com.example.openobd.domain.transport.VehicleLinkStatusResolver.describeConnectionError(
+                        e.localizedMessage ?: "Polling error",
+                        droppedName,
+                    )
+                    updateConnectionState(
+                        _connectionState.value.copy(
+                            state = ConnectionState.DISCONNECTED,
+                            linkWasLost = true,
+                            errorMessage = reason,
+                            consecutiveEmptyPolls = 0,
+                            lastLiveDataAtMs = null,
+                        )
+                    )
+                    // Do not cancel the currently executing pollingJob before cleanup finishes.
+                    disconnectInternal(cancelPollingJob = false)
+                    clearVehicleSessionTelemetry()
+                    _uiMessages.tryEmit("Vehicle disconnected: $reason")
+                    break
+                }
+                if (!isSim) {
+                    val emptySnap = com.example.openobd.domain.transport.VehicleLinkStatusResolver.isEmptyVehicleSnapshot(snap)
+                    if (emptySnap) {
+                        val nextEmpty = _connectionState.value.consecutiveEmptyPolls + 1
+                        val prevHealth = _connectionState.value.linkHealth.status
+                        updateConnectionState(_connectionState.value.copy(consecutiveEmptyPolls = nextEmpty))
+                        if (prevHealth != com.example.openobd.domain.transport.VehicleLinkStatus.VEHICLE_UNAVAILABLE &&
+                            nextEmpty >= com.example.openobd.domain.transport.VehicleLinkStatusResolver.DEFAULT_UNRESPONSIVE_POLL_THRESHOLD
+                        ) {
+                            _uiMessages.tryEmit("Vehicle unavailable — ECU stopped responding. Check ignition ON.")
+                        }
+                        delay(700L)
+                        continue
+                    } else if (_connectionState.value.consecutiveEmptyPolls > 0 || _connectionState.value.lastLiveDataAtMs == null) {
+                        updateConnectionState(
+                            _connectionState.value.copy(
+                                consecutiveEmptyPolls = 0,
+                                lastLiveDataAtMs = System.currentTimeMillis(),
+                            )
+                        )
+                    }
+                }
                 val alerts = anomalyDetector.ingest(snap)
                 _snapshot.value = snap
                 _anomalies.value = alerts
@@ -960,7 +1353,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 )
                 _livePowerSamples.value = nextPower
                 _livePowerPeak.value = com.example.openobd.domain.dyno.LivePowerEstimator.computePeaks(nextPower)
-                if (_isEgtScreenOpen.value && !_egtUiState.value.isSimulating) {
+                if ((_isEgtScreenOpen.value || _isPerfHubOpen.value) && !_egtUiState.value.isSimulating) {
                     val nowMs = System.currentTimeMillis()
                     val bundle = if (nowMs - egtLastBundlePollMs >= 1_200L) {
                         egtLastBundlePollMs = nowMs
@@ -1081,6 +1474,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Pro Engineering Suite Controls ---
     fun openProSuite() {
+        _isToolHubOpen.value = false
         _isProSuiteOpen.value = true
         viewModelScope.launch(Dispatchers.IO) {
             val (docs, graphics) = EcuDatabaseEngine.loadStoredDatabase(getApplication())
@@ -1095,11 +1489,15 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Offline Honda / Acura HDS Suite Controls ---
     fun openHondaSuite(initialQuery: String = "") {
-        _hondaSuiteInitialQuery.value = initialQuery.trim().uppercase()
+        _hondaSuiteInitialQuery.value = initialQuery.trim().uppercase(java.util.Locale.US)
+        _isToolHubOpen.value = false
         _isDtcDatabaseOpen.value = false
         _isObdbOpen.value = false
         _isOpendbcOpen.value = false
         _isCaruspexOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isVehicle360Open.value = false
+        _isOneClickDiagOpen.value = false
         _isHondaSuiteOpen.value = true
     }
 
@@ -1109,9 +1507,13 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Offline OBDb Signal Catalog Controls ---
     fun openObdbBrowser() {
+        _isToolHubOpen.value = false
         _isHondaSuiteOpen.value = false
         _isOpendbcOpen.value = false
         _isCaruspexOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isVehicle360Open.value = false
+        _isOneClickDiagOpen.value = false
         _isObdbOpen.value = true
         viewModelScope.launch {
             if (_opendbcEntries.value.isEmpty()) {
@@ -1128,9 +1530,13 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun openOpendbc(dbcName: String = "", makeFilter: String = "") {
         _opendbcInitialName.value = dbcName.trim()
         _opendbcInitialMake.value = makeFilter.trim()
+        _isToolHubOpen.value = false
         _isHondaSuiteOpen.value = false
         _isObdbOpen.value = false
         _isCaruspexOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isVehicle360Open.value = false
+        _isOneClickDiagOpen.value = false
         _isOpendbcOpen.value = true
         viewModelScope.launch {
             if (_opendbcEntries.value.isEmpty()) {
@@ -1158,14 +1564,478 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _caruspexInitialTab.value = tab
         _caruspexInitialQuery.value = query.trim()
         _caruspexInitialBrand.value = brand.trim()
+        _isToolHubOpen.value = false
         _isHondaSuiteOpen.value = false
         _isObdbOpen.value = false
         _isOpendbcOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isVehicle360Open.value = false
+        _isOneClickDiagOpen.value = false
         _isCaruspexOpen.value = true
     }
 
     fun closeCaruspex() {
         _isCaruspexOpen.value = false
+    }
+
+    // --- Motorsport Race Engineer DTC Analyzer Controls ---
+    fun openMotorsportDtcAnalyzer(initialCode: String = "") {
+        _motorsportDtcInitialCode.value = initialCode.trim().uppercase(java.util.Locale.US)
+        _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isHondaSuiteOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = false
+        _isVehicle360Open.value = false
+        _isOneClickDiagOpen.value = false
+        _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Idle
+        if (initialCode.isNotBlank()) {
+            _motorsportDtcReport.value = null
+        }
+        _isMotorsportDtcOpen.value = true
+    }
+
+    fun closeMotorsportDtcAnalyzer() {
+        _isMotorsportDtcOpen.value = false
+    }
+
+    // --- One-Screen Performance Hub, Full-Screen & Touch-Lock Controls ---
+    fun openPerfHub() {
+        _isToolHubOpen.value = false
+        _isPerfHubOpen.value = true
+    }
+
+    fun closePerfHub() {
+        _isPerfHubOpen.value = false
+    }
+
+    // --- Vehicle 360° Hub & External AI Handoff/Import Controls ---
+    fun openVehicle360(
+        tab: com.example.openobd.ui.intelligence.Vehicle360Tab = com.example.openobd.ui.intelligence.Vehicle360Tab.OVERVIEW,
+        focusDtc: String = "",
+        preserveOneClickContext: Boolean = false,
+    ) {
+        _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isHondaSuiteOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isPerfHubOpen.value = false
+        _isOneClickDiagOpen.value = false
+        if (!preserveOneClickContext) {
+            _oneClickExtAiContext.value = ""
+        }
+        _vehicle360InitialTab.value = tab
+        if (focusDtc.isNotBlank()) _vehicle360FocusDtc.value = focusDtc.trim().uppercase(java.util.Locale.US)
+        _isVehicle360Open.value = true
+        refreshVehicle360Dossier()
+    }
+
+    // --- One-Click 14-Stage All-Libs Master Diagnosis Controls ---
+    fun openOneClickDiagnosis(autoStart: Boolean = false) {
+        _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isHondaSuiteOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
+        _isCaruspexOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isVehicle360Open.value = false
+        _isPerfHubOpen.value = false
+        _isOneClickDiagOpen.value = true
+        if (autoStart || _oneClickReport.value == null) {
+            if (_oneClickReport.value?.isRunning != true) {
+                startOneClickDiagnosis()
+            }
+        }
+    }
+
+    fun closeOneClickDiagnosis() {
+        _isOneClickDiagOpen.value = false
+    }
+
+    fun cancelOneClickDiagnosis() {
+        oneClickDiagJob?.cancel()
+        oneClickDiagJob = null
+        _oneClickReport.value = _oneClickReport.value?.copy(isRunning = false, currentStageTitle = "Stopped by user")
+        _uiMessages.tryEmit("One-Click Diagnosis stopped.")
+    }
+
+    fun sendOneClickReportToExternalAi(report: com.example.openobd.domain.intelligence.OneClickDiagnosisReport) {
+        _oneClickExtAiContext.value = report.buildExternalAiContextBlock()
+        openVehicle360(
+            tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+            focusDtc = report.matchedDtcCodes.firstOrNull().orEmpty(),
+            preserveOneClickContext = true,
+        )
+        _uiMessages.tryEmit("Loaded full 14-stage report into External AI prompt (no API key needed).")
+    }
+
+    fun startOneClickDiagnosis() {
+        if (oneClickDiagJob?.isActive == true) return
+        oneClickDiagJob = viewModelScope.launch {
+            val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+            val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+            val prevPaused = _isPollingPausedForTerminal.value
+            if (isConnected) {
+                _isPollingPausedForTerminal.value = true
+            }
+            try {
+                if (isConnected) delay(160L)
+                val manualChunks = runCatching { repository.getAllManualChunks() }.getOrDefault(emptyList())
+                val protocolStr = _ecuInfo.value?.protocolName
+                    ?: _connectionState.value.initReport?.protocolDescription
+                    ?: "AUTO"
+                val supported = _connectionState.value.initReport?.supportedPids ?: emptySet()
+                val input = com.example.openobd.domain.intelligence.OneClickDiagnosisInput(
+                    vehicleProfile = vehicleProfile.value,
+                    isObdConnected = isConnected,
+                    isSimulator = isSim,
+                    protocolName = protocolStr,
+                    supportedPids = supported,
+                    currentSnapshot = _snapshot.value,
+                    currentDtcs = _dtcs.value,
+                    currentEcuInfo = _ecuInfo.value,
+                    currentFullScanReport = _fullScanReport.value,
+                    selectedScanProfile = _selectedScanProfile.value,
+                    currentDpfSnapshot = _dpfSnapshot.value,
+                    latestBatteryTest = savedBatteryTests.value.firstOrNull(),
+                    obdBatterySnapshot = _batteryUiState.value.obdBatterySnapshot,
+                    tpmsUiState = _tpmsUiState.value,
+                    egtUiState = _egtUiState.value,
+                    egtFuelType = _egtUiState.value.fuelType,
+                    dynoPeakWhp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0.0 },
+                    dynoPeakTqNm = _livePowerPeak.value.peakWheelTorqueNm.takeIf { it > 0.0 },
+                    dragBestZeroTo100Sec = _dragState.value.splits.zeroTo100KmhSec,
+                    dragBestQuarterSec = _dragState.value.splits.quarterMileSec,
+                    gForcePeakG = _gForceUiState.value.peaks.maxCombinedG.takeIf { it > 0f }?.toDouble(),
+                    acousticSplDb = _acousticUiState.value.latestFrame?.estimatedSplDb,
+                    acousticDomFreqHz = _acousticUiState.value.latestFrame?.dominantFreqHz,
+                    acousticZoneCount = _acousticUiState.value.zoneSummaries.size,
+                    acousticFindings = _acousticUiState.value.findings,
+                    savedDmmValues = _wiringUiState.value.dmmValues,
+                    continuityStepReadings = _wiringUiState.value.continuity.stepReadings,
+                    continuityBranchReadings = _wiringUiState.value.continuity.branchReadings,
+                    capturedCanFrames = _canFrames.value,
+                    manualChunks = manualChunks,
+                    savedExternalAiResults = savedExternalAiResults.value,
+                    anomalyTitles = _anomalies.value.map { it.title },
+                )
+                val finalReport = withContext(Dispatchers.IO) {
+                    com.example.openobd.domain.intelligence.OneClickDiagnosisEngine.runFullDiagnosis(
+                        input = input,
+                        protocolEngine = if (isConnected) protocolEngine else null,
+                        caruspexRepository = caruspexRepository,
+                        hondaDatabaseStore = hondaDatabaseStore,
+                        obdbRepository = obdbRepository,
+                        opendbcRepository = opendbcRepository,
+                        onProgress = { progress ->
+                            _oneClickReport.value = progress
+                        },
+                    )
+                }
+                _oneClickReport.value = finalReport
+                finalReport.refreshedEcuInfo?.let { _ecuInfo.value = it }
+                finalReport.refreshedDtcs?.let { if (it.isNotEmpty() || isConnected) _dtcs.value = it }
+                finalReport.refreshedFullScanReport?.let { _fullScanReport.value = it }
+                finalReport.refreshedDpfSnapshot?.let { _dpfSnapshot.value = it }
+                _oneClickExtAiContext.value = finalReport.buildExternalAiContextBlock()
+                _uiMessages.tryEmit("14-Stage Master Diagnosis done: ${finalReport.masterScore}/100 (${finalReport.pitWallFlag.label})")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _oneClickReport.value = _oneClickReport.value?.copy(isRunning = false)
+                _uiMessages.tryEmit("One-Click Diagnosis error: ${e.localizedMessage ?: "unknown error"}")
+            } finally {
+                if (isConnected) {
+                    _isPollingPausedForTerminal.value = prevPaused
+                }
+                oneClickDiagJob = null
+            }
+        }
+    }
+
+    fun closeVehicle360() {
+        _isVehicle360Open.value = false
+    }
+
+    fun refreshVehicle360Dossier() {
+        viewModelScope.launch {
+            _isBuildingVehicle360.value = true
+            try {
+                val prof = vehicleProfile.value
+                val ecuVin = _ecuInfo.value?.vinInfo?.vin.orEmpty()
+                val effectiveVin = prof.vin.ifBlank { ecuVin }
+                val effectiveLabel = listOf(prof.year, prof.make, prof.model)
+                    .filter { it.isNotBlank() }.joinToString(" ").trim()
+                val manualChunks = runCatching { repository.getAllManualChunks() }.getOrDefault(emptyList())
+                val snap = _snapshot.value
+                val anoms = _anomalies.value
+                val tpmsValues = _tpmsUiState.value.readings.values
+                val tpmsAvg = tpmsValues.map { it.pressurePsi }.average().takeIf { !it.isNaN() }
+                val tpmsLow = tpmsValues.count { it.isLeaking || it.isFastLeak || it.pressurePsi < 28.0 }
+                val toolSnap = com.example.openobd.domain.intelligence.Vehicle360ToolSnapshot(
+                    isObdConnected = _connectionState.value.state == ConnectionState.CONNECTED,
+                    isSimulator = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR,
+                    rpm = snap?.rpm,
+                    speedKmh = snap?.speedKmh,
+                    coolantTempC = snap?.coolantTempC,
+                    voltageV = snap?.voltageV,
+                    stftPercent = snap?.stftPercent,
+                    ltftPercent = snap?.ltftPercent,
+                    mafGramsPerSec = snap?.mafGramsPerSec,
+                    instantLPer100km = _fuelEconomy.value.instantLPer100km,
+                    anomalyCount = anoms.size,
+                    anomalySummary = anoms.take(3).joinToString("; ") { it.title },
+                    dynoPeakWhp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0.0 },
+                    dynoPeakTqNm = _livePowerPeak.value.peakWheelTorqueNm.takeIf { it > 0.0 },
+                    dragBestZeroTo100Sec = _dragState.value.splits.zeroTo100KmhSec,
+                    dragBestQuarterSec = _dragState.value.splits.quarterMileSec,
+                    gForcePeakG = _gForceUiState.value.peaks.maxCombinedG.takeIf { it > 0f }?.toDouble(),
+                    egtPeakC = _egtUiState.value.latest?.egtC,
+                    egtBoostPsi = _egtUiState.value.latest?.boostPsi,
+                    acousticSplDb = _acousticUiState.value.latestFrame?.estimatedSplDb,
+                    acousticFindingsCount = _acousticUiState.value.findings.size,
+                    batterySohPct = savedBatteryTests.value.firstOrNull()?.sohPct,
+                    batteryVerdict = savedBatteryTests.value.firstOrNull()?.overallVerdict?.label.orEmpty(),
+                    tpmsAvgPsi = tpmsAvg,
+                    tpmsLowCount = tpmsLow,
+                    dpfSootPct = _dpfSnapshot.value?.sootLoadPct,
+                    dpfAshGrams = _dpfSnapshot.value?.ashMassGrams,
+                    fullScanModulesCount = _fullScanReport.value?.modules?.size ?: 0,
+                    fullScanHealthScore = _fullScanReport.value?.let { rep -> rep.healthScore.takeIf { rep.modules.isNotEmpty() } },
+                )
+                val dossier = com.example.openobd.domain.intelligence.Vehicle360Synthesizer.buildDossier(
+                    input = com.example.openobd.domain.intelligence.Vehicle360BundleInput(
+                        vehicleLabel = effectiveLabel,
+                        vin = effectiveVin,
+                        activeDtcs = _dtcs.value,
+                        manualChunks = manualChunks,
+                        liveToolSnapshot = toolSnap,
+                        savedExternalAi = savedExternalAiResults.value,
+                    ),
+                    caruspexRepository = caruspexRepository,
+                    hondaDatabaseStore = hondaDatabaseStore,
+                    obdbRepository = obdbRepository,
+                    opendbcRepository = opendbcRepository,
+                )
+                _vehicle360Dossier.value = dossier
+            } finally {
+                _isBuildingVehicle360.value = false
+            }
+        }
+    }
+
+    fun updateExternalAiDraftText(text: String) {
+        _externalAiDraftText.value = text
+        _externalAiDraftError.value = null
+    }
+
+    fun updateExternalAiDraftSource(source: String) {
+        _externalAiDraftSourceApp.value = source
+    }
+
+    fun parseExternalAiDraft(queryHint: String = "", vehicleLabel: String = "", sourceApp: String = "") {
+        val src = sourceApp.ifBlank { _externalAiDraftSourceApp.value }
+        val res = com.example.openobd.domain.ai.ExternalAiResultParser.parse(
+            rawText = _externalAiDraftText.value,
+            queryHint = queryHint,
+            vehicleLabel = vehicleLabel.ifBlank { vehicleProfile.value.displayTitle() },
+            sourceAppHint = src,
+        )
+        res.onSuccess {
+            _externalAiDraftParsed.value = it
+            _externalAiDraftError.value = null
+        }.onFailure { err ->
+            _externalAiDraftParsed.value = null
+            _externalAiDraftError.value = err.message ?: "Could not parse pasted text."
+        }
+    }
+
+    fun clearExternalAiDraft() {
+        _externalAiDraftText.value = ""
+        _externalAiDraftParsed.value = null
+        _externalAiDraftError.value = null
+    }
+
+    fun saveExternalAiDraftResult(
+        vehicleLabel: String,
+        vinMasked: String,
+        dtcCode: String,
+        mode: com.example.openobd.domain.ai.ExternalAiSearchMode,
+        query: String,
+    ) {
+        val parsed = _externalAiDraftParsed.value ?: return
+        val raw = _externalAiDraftText.value
+        viewModelScope.launch {
+            repository.saveExternalAiResult(
+                vehicleLabel = vehicleLabel,
+                vinPrefix = vinMasked,
+                dtcCode = dtcCode,
+                searchMode = mode.name,
+                sourceApp = parsed.sourceApp.ifBlank { _externalAiDraftSourceApp.value },
+                userQuery = query,
+                rawResponse = raw,
+                parsed = parsed,
+            )
+            clearExternalAiDraft()
+            _uiMessages.tryEmit("Saved External AI result offline to Vehicle 360° Dossier")
+            refreshVehicle360Dossier()
+        }
+    }
+
+    fun toggleExternalAiChecklist(id: Long, checkedSteps: Set<Int>) {
+        viewModelScope.launch {
+            repository.updateExternalAiChecklist(id, checkedSteps)
+        }
+    }
+
+    fun deleteExternalAiResult(id: Long) {
+        viewModelScope.launch {
+            repository.deleteExternalAiResult(id)
+            _uiMessages.tryEmit("Deleted saved External AI result")
+            refreshVehicle360Dossier()
+        }
+    }
+
+    fun handleIncomingSharedText(sharedText: String, sourceHint: String = "Shared AI Reply") {
+        val cleaned = sharedText.trim()
+        if (cleaned.length < 10) return
+        _externalAiDraftText.value = cleaned
+        _externalAiDraftSourceApp.value = sourceHint
+        val parsed = com.example.openobd.domain.ai.ExternalAiResultParser.parse(
+            rawText = cleaned,
+            vehicleLabel = vehicleProfile.value.displayTitle(),
+            sourceAppHint = sourceHint,
+        )
+        parsed.onSuccess {
+            _externalAiDraftParsed.value = it
+            _externalAiDraftError.value = null
+        }.onFailure { err ->
+            _externalAiDraftParsed.value = null
+            _externalAiDraftError.value = err.message
+        }
+        openVehicle360(
+            tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+            focusDtc = parsed.getOrNull()?.mentionedDtcs?.firstOrNull().orEmpty(),
+        )
+        _uiMessages.tryEmit("Imported shared reply — review & tap Save to Dossier")
+    }
+
+    fun toggleImmersiveFullScreen() {
+        val next = !settingsRepository.settings.value.immersiveFullScreen
+        settingsRepository.setImmersiveFullScreen(next)
+        _uiMessages.tryEmit(if (next) "Full-Screen ON — swipe from edge or tap EXIT FS" else "Full-Screen OFF")
+    }
+
+    fun setImmersiveFullScreen(enabled: Boolean) {
+        settingsRepository.setImmersiveFullScreen(enabled)
+    }
+
+    fun setKeepScreenAwake(enabled: Boolean) {
+        settingsRepository.setKeepScreenAwake(enabled)
+    }
+
+    fun toggleSimpleMode() {
+        val next = !settingsRepository.settings.value.simpleModeEnabled
+        settingsRepository.setSimpleModeEnabled(next)
+        _uiMessages.tryEmit(
+            if (next) "Simple Mode ON — clean layout, plain English, Pro tools inside Tools menu."
+            else "Pro Mode ON — showing all engineering shortcuts & technical details."
+        )
+    }
+
+    fun setSimpleModeEnabled(enabled: Boolean) {
+        settingsRepository.setSimpleModeEnabled(enabled)
+    }
+
+    fun openToolHub() {
+        _isToolHubOpen.value = true
+    }
+
+    fun closeToolHub() {
+        _isToolHubOpen.value = false
+    }
+
+    fun openDashboardCustomizer() {
+        _isToolHubOpen.value = false
+        _currentTab.value = AppTab.DASHBOARD
+        _dashboardCustomizerRequest.value += 1
+    }
+
+    fun consumeDashboardCustomizerRequest() {
+        _dashboardCustomizerRequest.value = 0
+    }
+
+    fun setShowOverLockScreen(enabled: Boolean) {
+        settingsRepository.setShowOverLockScreen(enabled)
+    }
+
+    fun setTouchLockHoldMs(holdMs: Int) {
+        settingsRepository.setTouchLockHoldMs(holdMs)
+    }
+
+    fun lockScreen() {
+        _isScreenLocked.value = true
+        val sec = String.format(java.util.Locale.US, "%.1fs", settingsRepository.settings.value.touchLockHoldMs / 1000f)
+        _uiMessages.tryEmit("Touch locked — hold the lock pill $sec to unlock")
+    }
+
+    fun unlockScreen() {
+        _isScreenLocked.value = false
+        _uiMessages.tryEmit("Screen unlocked")
+    }
+
+    fun analyzeMotorsportDtcOffline(
+        code: String,
+        vehicleLabel: String,
+        milFlashing: Boolean,
+        redWarning: Boolean,
+    ) {
+        viewModelScope.launch {
+            _isAnalyzingMotorsportDtc.value = true
+            _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Idle
+            val chunks = runCatching { repository.getAllManualChunks() }.getOrDefault(emptyList())
+            val report = com.example.openobd.domain.dtc.MotorsportDtcAnalyst.analyzeOffline(
+                rawCode = code,
+                vehicleLabel = vehicleLabel,
+                activeDtcs = _dtcs.value,
+                snapshot = _snapshot.value,
+                manualChunks = chunks,
+                isMilFlashing = milFlashing,
+                hasRedWarningLight = redWarning,
+                caruspexRepository = caruspexRepository,
+                hondaDatabaseStore = hondaDatabaseStore,
+                obdbRepository = obdbRepository,
+                opendbcRepository = opendbcRepository,
+            )
+            _motorsportDtcReport.value = report
+            _isAnalyzingMotorsportDtc.value = false
+        }
+    }
+
+    fun enhanceMotorsportDtcWithAi() {
+        val base = _motorsportDtcReport.value ?: return
+        if (_motorsportAiState.value is com.example.openobd.domain.dtc.MotorsportAiState.Loading) return
+        viewModelScope.launch {
+            _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Loading("Synthesizing pit-wall fix plan…")
+            val (updated, state) = com.example.openobd.domain.dtc.MotorsportAiEnhancer.enhance(
+                baseReport = base,
+                router = aiRouter,
+                vehicleProfile = vehicleProfile.value,
+                unitSystem = settingsRepository.settings.value.unitSystem,
+                activeDtcs = _dtcs.value,
+                snapshot = _snapshot.value,
+                onStatus = { s ->
+                    _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Loading(s)
+                },
+            )
+            _motorsportDtcReport.value = updated
+            _motorsportAiState.value = state
+        }
     }
 
     fun attachSnifferDbc(name: String) {
@@ -1334,6 +2204,70 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun clearCanFrames() {
         _canFrames.value = emptyList()
         _canStats.value = CanCaptureStats()
+    }
+
+    fun importCandumpLogText(rawText: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dbc = _activeSnifferDbc.value
+            val summary = com.example.openobd.domain.pro.SlcanAndCandumpParser.importLogText(rawText, dbc)
+            if (summary.frames.isEmpty()) {
+                _uiMessages.tryEmit("No valid SLCAN, candump, or ELM327 CAN lines found.")
+                return@launch
+            }
+            _canFrames.value = summary.frames
+            _canStats.value = CanCaptureStats(
+                totalFrames = summary.frames.size,
+                uniqueIds = summary.frames.map { it.arbId }.distinct().size,
+                framesPerSec = 0.0,
+            )
+            val srcNote = buildList {
+                if (summary.slcanCount > 0) add("${summary.slcanCount} SLCAN")
+                if (summary.candumpCount > 0) add("${summary.candumpCount} candump")
+                if (summary.elmCount > 0) add("${summary.elmCount} ELM")
+            }.joinToString(" + ")
+            val dbcNote = if (dbc != null) " · ${summary.decodedCount} decoded via ${dbc.name}" else ""
+            _uiMessages.tryEmit("Imported ${summary.frames.size} frame(s) ($srcNote)$dbcNote")
+        }
+    }
+
+    fun importCandumpLogUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText().take(400_000)
+                }.orEmpty()
+            }.getOrDefault("")
+            if (text.isBlank()) {
+                _uiMessages.tryEmit("Could not read selected CAN log file.")
+            } else {
+                importCandumpLogText(text)
+            }
+        }
+    }
+
+    fun replayDbcSampleFrames() {
+        viewModelScope.launch(Dispatchers.IO) {
+            var dbc = _activeSnifferDbc.value
+            if (dbc == null) {
+                val hint = "${vehicleProfile.value.make} ${vehicleProfile.value.model}".ifBlank { "Honda Civic" }
+                val entry = opendbcRepository.findMatchingEntries(hint, limit = 1).firstOrNull()
+                    ?: opendbcRepository.loadIndex().entries.firstOrNull { it.name.contains("honda_civic", ignoreCase = true) }
+                    ?: opendbcRepository.loadIndex().entries.firstOrNull()
+                if (entry != null) {
+                    dbc = opendbcRepository.loadDbc(entry.name)
+                    if (dbc != null) {
+                        _activeSnifferDbc.value = dbc
+                        opendbcRepository.setActiveSnifferDbc(dbc.name)
+                    }
+                }
+            }
+            val loaded = dbc ?: run {
+                _uiMessages.tryEmit("No opendbc DBC available — attach one first.")
+                return@launch
+            }
+            val sampleLog = com.example.openobd.domain.pro.SlcanAndCandumpParser.buildSampleCandumpForDbc(loaded, maxMessages = 10)
+            importCandumpLogText(sampleLog)
+        }
     }
 
     fun exportCanFramesUri(asJson: Boolean): Pair<Uri, String>? {
@@ -1596,6 +2530,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     )
                 }
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 if (!silent) {
                     _uiMessages.tryEmit("DPF scan failed: ${t.localizedMessage ?: "adapter error"}")
                 }
@@ -1643,6 +2578,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 _snapshot.value = freshSnap
                 _uiMessages.tryEmit(report.summary)
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit("DPF regen error: ${t.localizedMessage ?: "adapter error"}")
             } finally {
                 _isPollingPausedForTerminal.value = prevPaused
@@ -1674,6 +2610,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 ok = success
                 _uiMessages.tryEmit(msg)
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit("DPF reset failed: ${t.localizedMessage ?: "adapter error"}")
             } finally {
                 _isPollingPausedForTerminal.value = prevPaused
@@ -1686,7 +2623,20 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     // --- Automated Full-Vehicle Multi-ECU DTC Scan ---
+    private val _selectedScanProfile = MutableStateFlow(com.example.openobd.domain.obd.EcuScanProfile.STANDARD_ISO)
+    val selectedScanProfile: StateFlow<com.example.openobd.domain.obd.EcuScanProfile> = _selectedScanProfile.asStateFlow()
+
+    fun selectScanProfile(profile: com.example.openobd.domain.obd.EcuScanProfile) {
+        _selectedScanProfile.value = profile
+    }
+
     fun openFullScanScreen() {
+        val suggested = com.example.openobd.domain.obd.EcuScanProfile.suggestForVehicle(vehicleProfile.value.displayTitle())
+        if (_selectedScanProfile.value == com.example.openobd.domain.obd.EcuScanProfile.STANDARD_ISO &&
+            suggested != com.example.openobd.domain.obd.EcuScanProfile.STANDARD_ISO
+        ) {
+            _selectedScanProfile.value = suggested
+        }
         _isEcuScreenOpen.value = false
         _isFullScanOpen.value = true
     }
@@ -1701,13 +2651,14 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             return
         }
         if (_fullScanReport.value?.isScanning == true) return
+        val activeProfile = _selectedScanProfile.value
         viewModelScope.launch {
             val prevPaused = _isPollingPausedForTerminal.value
             _isPollingPausedForTerminal.value = true
             _isBusyDtc.value = true
             try {
                 delay(180L) // allow active poll frame to drain cleanly
-                val vehicleLabel = vehicleProfile.value.displayTitle()
+                val vehicleLabel = "${vehicleProfile.value.displayTitle()} (${activeProfile.shortLabel})"
                 val protocol = _ecuInfo.value?.protocolName
                     ?: _connectionState.value.initReport?.protocolDescription
                     ?: "AUTO"
@@ -1715,6 +2666,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     protocolEngine.runFullVehicleDtcScan(
                         vehicleLabel = vehicleLabel,
                         protocolName = protocol,
+                        modules = activeProfile.modules,
                         onProgress = { progress ->
                             _fullScanReport.value = progress
                         },
@@ -1728,8 +2680,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     ?.map { it.dtc }
                     .orEmpty()
                 _dtcs.value = ecmDtcs
-                _uiMessages.tryEmit("Full scan complete: ${report.allFindings.size} fault(s) across ${report.respondingCount} ECUs")
+                _uiMessages.tryEmit("Full scan (${activeProfile.shortLabel}) complete: ${report.allFindings.size} fault(s) across ${report.respondingCount}/${activeProfile.modules.size} ECUs")
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _fullScanReport.value = _fullScanReport.value?.copy(isScanning = false)
                 _uiMessages.tryEmit("Full scan failed: ${t.localizedMessage ?: "adapter error"}")
             } finally {
@@ -1802,6 +2755,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 )
             } catch (t: Throwable) {
                 _allSensorsReport.value = _allSensorsReport.value?.copy(isScanning = false)
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit("Sensor scan failed: ${t.localizedMessage ?: "bus error"}")
             } finally {
                 _isPollingPausedForTerminal.value = prevPaused
@@ -1912,6 +2866,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     pairedTx = tx,
                 )
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 appendTerminalEntry(TerminalEntryKind.ERROR, "Command failed: ${e.message ?: "bus error"}", pairedTx = cmd)
             } finally {
                 _isPollingPausedForTerminal.value = prevPaused
@@ -2192,6 +3147,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startBatterySimulation() {
+        if (rejectSimIfRealVehicleConnected("Battery")) return
         batteryClient.disconnect()
         stopBatterySyntheticFeed()
         batteryStartMs = System.currentTimeMillis()
@@ -2677,6 +3633,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startTpmsSimulation() {
+        if (rejectSimIfRealVehicleConnected("TPMS")) return
         tpmsClient.disconnect()
         tpmsSimJob?.cancel()
         _tpmsUiState.value = _tpmsUiState.value.copy(
@@ -3155,20 +4112,26 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun syncVinToVehicleProfile(silent: Boolean = false) {
-        val vin = _ecuInfo.value?.vinInfo ?: return
+        val ecu = _ecuInfo.value ?: return
+        val vin = ecu.vinInfo ?: return
+        val fuelLabel = ecu.fuelTypeLabel
         val current = vehicleProfile.value
-        val updated = current.copy(
-            vin = vin.vin,
-            make = if (current.make.isBlank()) vin.manufacturer else current.make,
-            year = if (current.year.isBlank() && vin.modelYear != null) vin.modelYear else current.year,
-            engine = if (current.engine.isBlank() && _ecuInfo.value?.fuelTypeLabel != null) {
-                _ecuInfo.value!!.fuelTypeLabel!!
-            } else current.engine,
-        )
         viewModelScope.launch {
+            val cpx = runCatching { caruspexRepository.decodeVin(vin.vin) }.getOrNull()
+            val updated = current.copy(
+                vin = vin.vin,
+                make = current.make.ifBlank { cpx?.matchedGeneration?.brand ?: vin.manufacturer },
+                model = current.model.ifBlank { cpx?.matchedGeneration?.model.orEmpty() },
+                year = if (current.year.isBlank()) {
+                    cpx?.modelYear?.toString() ?: vin.modelYear.orEmpty()
+                } else current.year,
+                engine = if (current.engine.isBlank() && fuelLabel != null) fuelLabel else current.engine,
+            )
             repository.saveVehicleProfile(updated)
+            if (_isVehicle360Open.value) refreshVehicle360Dossier()
             if (!silent) {
-                _uiMessages.tryEmit("Synced VIN & OEM details to Vehicle Profile")
+                val label = listOf(updated.year, updated.make, updated.model).filter { it.isNotBlank() }.joinToString(" ")
+                _uiMessages.tryEmit("Synced $label & VIN across all tools")
             }
         }
     }
@@ -3377,6 +4340,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 _uiMessages.tryEmit("Indexed ${payload.title} (${payload.pageCount} pages, ${payload.chunks.size} sections)")
             } catch (t: Throwable) {
                 _manualImportStatus.value = null
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit(t.localizedMessage ?: "Manual import failed")
             }
         }
@@ -3444,6 +4408,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 )
                 _partScanState.value = result
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _partScanState.value = com.example.openobd.domain.ai.PartScanUiState.Error(
                     t.localizedMessage ?: "Failed to process captured photo"
                 )
@@ -3474,6 +4439,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 }
                 sendAiMessage(prompt.trim(), startNewSession = true, badge = "Part Scan")
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit(t.localizedMessage ?: "Failed to process captured photo")
             }
         }
@@ -3490,6 +4456,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 _aiState.value = _aiState.value.copy(pendingImage = attachment, errorText = null)
                 _uiMessages.tryEmit("Part photo attached — tap Send to identify & guide repair")
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit(t.localizedMessage ?: "Failed to attach photo")
             }
         }
@@ -3558,7 +4525,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 if (manualDocuments.value.isNotEmpty()) add("Manuals")
             }.joinToString(" · ").ifEmpty { "General" }
 
-            val sessionId = if (startNewSession || _activeSessionId.value == null) {
+            val existingSessionId = _activeSessionId.value
+            val sessionId = if (startNewSession || existingSessionId == null) {
                 repository.createChatSession(
                     title = promptText.take(48),
                     vehicleLabel = vehicleProfile.value.displayTitle(),
@@ -3566,7 +4534,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     contextBadge = ctxBadge,
                 ).also { _activeSessionId.value = it }
             } else {
-                _activeSessionId.value!!
+                existingSessionId
             }
 
             repository.appendMessage(
@@ -3785,6 +4753,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             if (_isGForceOpen.value) gForceTracker.start()
             return
         }
+        if (rejectSimIfRealVehicleConnected("G-Force")) return
         gForceTracker.stop()
         _gForceUiState.value = _gForceUiState.value.copy(
             isSimulating = true,
@@ -4148,6 +5117,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             )
             return
         }
+        if (rejectSimIfRealVehicleConnected("Acoustic")) return
         acousticManager.stopCapture()
         _acousticUiState.value = _acousticUiState.value.copy(
             isCapturing = false,
@@ -4336,6 +5306,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             )
             return
         }
+        if (rejectSimIfRealVehicleConnected("EGT")) return
         _egtUiState.value = _egtUiState.value.copy(
             isSimulating = true,
             statusHint = "Safety Simulation Mode active — synthetic boost pull & thermal sweep.",
@@ -4761,6 +5732,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 _uiMessages.tryEmit("Offline model ready: $displayName (${DeviceAiHardwareProbe.formatBytes(actualSize)})")
             } catch (t: Throwable) {
                 _modelImportStatus.value = null
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 _uiMessages.tryEmit(t.localizedMessage ?: "Model import failed")
             }
         }
@@ -5112,6 +6084,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     override fun onCleared() {
         super.onCleared()
         dragSimJob?.cancel()
+        oneClickDiagJob?.cancel()
         batteryFeedJob?.cancel()
         batteryTestJob?.cancel()
         batteryClient.disconnect()
@@ -5123,7 +6096,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         acousticSimJob?.cancel()
         acousticManager.release()
         gpsTracker.stopTracking()
-        scanner.stopScan()
+        scanner.release()
         disconnectInternal()
         protocolEngine.release()
         hondaDatabaseStore.close()

@@ -141,6 +141,129 @@ data class FullVehicleScanReport(
     }
 }
 
+enum class EcuScanProfile(
+    val label: String,
+    val shortLabel: String,
+    val summary: String,
+    val canBitrateKbps: Int = 500,
+    val modules: List<EcuModuleTarget>,
+) {
+    STANDARD_ISO(
+        label = "Standard ISO 14229",
+        shortLabel = "ISO",
+        summary = "Generic 11-bit UDS sweep (ECM 7E0, TCM 7E1, ABS 7E2, SRS 7E3, EPS 7E4, BCM 7C0, IPC 720)",
+        modules = MultiEcuScannerCatalog.DEFAULT_MODULES,
+    ),
+    MARUTI_SUZUKI_INDIA(
+        label = "Maruti Suzuki (UDS)",
+        shortLabel = "Suzuki",
+        summary = "Standard UDS addressing for Swift, Baleno, Fronx, Dzire, Brezza & Grand Vitara (0x7E0, 0x760, 0x720, 0x7A0)",
+        modules = listOf(
+            EcuModuleTarget("ECM", "Engine Control (ECM)", "Powertrain", "7E0", "7E8", supportsObdModes = true),
+            EcuModuleTarget("TCM", "AMT / AT Transmission", "Powertrain", "7E1", "7E9", supportsObdModes = false),
+            EcuModuleTarget("ABS", "ABS / ESP Module", "Chassis", "760", "768", supportsObdModes = false),
+            EcuModuleTarget("IPC", "Instrument Cluster", "Body", "720", "728", supportsObdModes = false),
+            EcuModuleTarget("BCM", "Body Control Module", "Body", "7A0", "7A8", supportsObdModes = false),
+            EcuModuleTarget("AUX", "Secondary OBD Unit", "Other", "7E2", "7EA", supportsObdModes = false),
+        ),
+    ),
+    HYUNDAI_KIA_UDS(
+        label = "Hyundai / Kia (UDS)",
+        shortLabel = "Hyundai",
+        summary = "Combines standard UDS (0x7E0/760/720/7A0) with Caruspex Hyundai/Kia ECUs (ESC 7D1, MDPS 7D4, SRS 7D2, BMS 7E4)",
+        modules = listOf(
+            EcuModuleTarget("ECM", "Engine Control (ECM)", "Powertrain", "7E0", "7E8", supportsObdModes = true),
+            EcuModuleTarget("TCM", "Transmission (TCM)", "Powertrain", "7E1", "7E9", supportsObdModes = false),
+            EcuModuleTarget("ABS", "ABS / Brakes (Std)", "Chassis", "760", "768", supportsObdModes = false),
+            EcuModuleTarget("ESC", "Brakes & ESC (H/K)", "Chassis", "7D1", "7D9", supportsObdModes = false),
+            EcuModuleTarget("MDPS", "Power Steering (MDPS)", "Chassis", "7D4", "7DC", supportsObdModes = false),
+            EcuModuleTarget("SRS", "Airbag / SRS (H/K)", "Safety", "7D2", "7DA", supportsObdModes = false),
+            EcuModuleTarget("IPC", "Instrument Cluster", "Body", "720", "728", supportsObdModes = false),
+            EcuModuleTarget("BCM", "Body Control (BCM)", "Body", "7A0", "7A8", supportsObdModes = false),
+            EcuModuleTarget("HVAC", "Climate Control", "Comfort", "7B3", "7BB", supportsObdModes = false),
+            EcuModuleTarget("BMS", "EV / Hybrid BMS", "High Voltage", "7E4", "7EC", supportsObdModes = false),
+        ),
+    ),
+    TOYOTA_LEXUS_UDS(
+        label = "Toyota / Lexus (UDS)",
+        shortLabel = "Toyota",
+        summary = "Caruspex Toyota addressing (ECM 7E0, TCM 7E1, ABS/VSC 7B0, Airbag 780, Cluster 7C0, BCM 750)",
+        modules = listOf(
+            EcuModuleTarget("ECM", "Engine Control (ECM)", "Powertrain", "7E0", "7E8", supportsObdModes = true),
+            EcuModuleTarget("TCM", "Transmission (TCM)", "Powertrain", "7E1", "7E9", supportsObdModes = false),
+            EcuModuleTarget("ABS", "ABS / VSC Brakes", "Chassis", "7B0", "7B8", supportsObdModes = false),
+            EcuModuleTarget("SRS", "Airbag / SRS", "Safety", "780", "788", supportsObdModes = false),
+            EcuModuleTarget("IPC", "Combination Meter", "Body", "7C0", "7C8", supportsObdModes = false),
+            EcuModuleTarget("BCM", "Main Body ECU", "Body", "750", "758", supportsObdModes = false),
+        ),
+    ),
+    MAHINDRA_TATA_INDIA(
+        label = "Mahindra / Tata (UDS)",
+        shortLabel = "Mah/Tata",
+        summary = "Standard UDS addressing for Indian SUV & EV platforms (0x7E0, 0x760, 0x720, 0x7A0 + EV BMS 0x7E4)",
+        modules = listOf(
+            EcuModuleTarget("ECM", "Engine / VCU (ECM)", "Powertrain", "7E0", "7E8", supportsObdModes = true),
+            EcuModuleTarget("TCM", "Transmission (TCM)", "Powertrain", "7E1", "7E9", supportsObdModes = false),
+            EcuModuleTarget("ABS", "ABS / ESP Module", "Chassis", "760", "768", supportsObdModes = false),
+            EcuModuleTarget("IPC", "Instrument Cluster", "Body", "720", "728", supportsObdModes = false),
+            EcuModuleTarget("BCM", "Body Control (BCM)", "Body", "7A0", "7A8", supportsObdModes = false),
+            EcuModuleTarget("SRS", "Airbag / Aux", "Safety", "7E2", "7EA", supportsObdModes = false),
+            EcuModuleTarget("BMS", "EV Battery (BMS)", "High Voltage", "7E4", "7EC", supportsObdModes = false),
+        ),
+    ),
+    ;
+
+    companion object {
+        fun suggestForVehicle(vehicleLabel: String): EcuScanProfile {
+            val l = vehicleLabel.lowercase(Locale.US)
+            return when {
+                "suzuki" in l || "maruti" in l -> MARUTI_SUZUKI_INDIA
+                "hyundai" in l || "kia" in l || "genesis" in l -> HYUNDAI_KIA_UDS
+                "toyota" in l || "lexus" in l -> TOYOTA_LEXUS_UDS
+                "mahindra" in l || "tata" in l -> MAHINDRA_TATA_INDIA
+                else -> STANDARD_ISO
+            }
+        }
+    }
+}
+
+/**
+ * Generates strictly READ-ONLY Kali Linux SocketCAN + TKD01 SLCAN + CaringCaribou (`cc.py`)
+ * companion commands tailored to the active [EcuScanProfile].
+ * Never emits brute-force, security-access unlock, fuzzing, or ECU write commands.
+ */
+object CaringCaribouScriptBuilder {
+    fun buildReadOnlyScript(profile: EcuScanProfile, interfaceName: String = "can0", serialDevice: String = "/dev/ttyACM0"): String {
+        val slcanFlag = when (profile.canBitrateKbps) {
+            250 -> "-s5"
+            1000 -> "-s8"
+            else -> "-s6"
+        }
+        return buildString {
+            appendLine("# OpenOBD AI · Read-Only Kali Linux / CaringCaribou Companion (${profile.label})")
+            appendLine("# SAFETY: Strictly read-only discovery, DTC reads & DID checks. ZERO writes/fuzz/unlocks.")
+            appendLine()
+            appendLine("# 1) Bring up reflashed TKD01 / CANable via SLCAN (-o open, -c close, $slcanFlag = ${profile.canBitrateKbps} kbps)")
+            appendLine("sudo slcand -o -c $slcanFlag $serialDevice $interfaceName && sudo ip link set up $interfaceName")
+            appendLine()
+            appendLine("# 2) Passive listen-only capture -> import capture.log back into OpenOBD AI CAN Sniffer (opendbc)")
+            appendLine("candump -L $interfaceName > capture.log")
+            appendLine()
+            appendLine("# 3) CaringCaribou read-only UDS module discovery")
+            appendLine("caringcaribou -i $interfaceName uds discovery")
+            appendLine()
+            appendLine("# 4) Read DTCs & VIN (read-only) for ${profile.label}:")
+            profile.modules.forEach { m ->
+                appendLine("# ${m.id} — ${m.name}")
+                appendLine("caringcaribou -i $interfaceName uds read_dtcs 0x${m.txHeader} 0x${m.rxHeader}")
+            }
+            appendLine()
+            appendLine("# 5) Read common IDs on Engine (0x7E0 -> 0x7E8)")
+            appendLine("caringcaribou -i $interfaceName uds dump_dids 0x7E0 0x7E8")
+        }.trimEnd()
+    }
+}
+
 object MultiEcuScannerCatalog {
     val DEFAULT_MODULES: List<EcuModuleTarget> = listOf(
         EcuModuleTarget("ECM", "Engine Control Module", "Powertrain", "7E0", "7E8", supportsObdModes = true),
@@ -258,8 +381,8 @@ object DtcSeverityClassifier {
                 else -> 'U'
             }
             val second = (a ushr 4) and 0x03
-            val third = "%X".format(a and 0x0F)
-            val rest = "%02X".format(b)
+            val third = "%X".format(Locale.US, a and 0x0F)
+            val rest = "%02X".format(Locale.US, b)
             val code = "$typeChar$second$third$rest"
             val mode = when {
                 (statusByte and 0x08) != 0 -> DtcMode.STORED_03 // confirmedDTC

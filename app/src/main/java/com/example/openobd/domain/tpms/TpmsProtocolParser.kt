@@ -33,7 +33,7 @@ object TpmsProtocolParser {
         deviceAddress: String,
     ): TpmsSensorReading? {
         if (bytes.size < 6) return null
-        val hex = bytes.joinToString(" ") { "%02X".format(it) }
+        val hex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
 
         // Standard 18-byte BR/SYST/Jansite format
         if (bytes.size >= 18) {
@@ -45,7 +45,7 @@ object TpmsProtocolParser {
                 0x83, 0x04 -> TirePosition.RR
                 else -> posFromAddressHash(deviceAddress)
             }
-            val sensorId = "%02X%02X%02X".format(bytes[1], bytes[2], bytes[3])
+            val sensorId = "%02X%02X%02X".format(java.util.Locale.US, bytes[1], bytes[2], bytes[3])
             val pLe = ((bytes[8].toInt() and 0xFF)) or
                 ((bytes[9].toInt() and 0xFF) shl 8) or
                 ((bytes[10].toInt() and 0xFF) shl 16) or

@@ -258,7 +258,8 @@ fun DynoCurveChart(
                 }
             } else {
                 val peakHpPt = activePoints.maxBy { it.wheelHp }
-                val peakTqPt = activePoints.filter { tqOf(it) != null }.maxByOrNull { tqOf(it)!! }
+                val peakTqPt = activePoints.mapNotNull { p -> tqOf(p)?.let { p to it } }
+                    .maxByOrNull { it.second }?.first
 
                 // Top Y-axis labels row
                 Row(
@@ -346,12 +347,12 @@ fun DynoCurveChart(
                                 color = CrimsonRedline.copy(alpha = 0.42f),
                                 style = Stroke(width = 1.8.dp.toPx(), pathEffect = dash, cap = StrokeCap.Round),
                             )
-                            val cmpTqPts = comparePoints.filter { tqOf(it) != null }
+                            val cmpTqPts = comparePoints.mapNotNull { p -> tqOf(p)?.let { p to it } }
                             if (cmpTqPts.size >= 2) {
                                 val cmpTqPath = Path()
-                                cmpTqPts.forEachIndexed { idx, p ->
+                                cmpTqPts.forEachIndexed { idx, (p, tqVal) ->
                                     val x = toCanvasX(xOf(p))
-                                    val y = toTorqueY(tqOf(p)!!)
+                                    val y = toTorqueY(tqVal)
                                     if (idx == 0) cmpTqPath.moveTo(x, y) else cmpTqPath.lineTo(x, y)
                                 }
                                 drawPath(
@@ -395,12 +396,12 @@ fun DynoCurveChart(
                         )
 
                         // Wheel Torque curve (Cyan)
-                        val tqPoints = activePoints.filter { tqOf(it) != null }
+                        val tqPoints = activePoints.mapNotNull { p -> tqOf(p)?.let { p to it } }
                         if (tqPoints.size >= 2) {
                             val tqPath = Path()
-                            tqPoints.forEachIndexed { idx, p ->
+                            tqPoints.forEachIndexed { idx, (p, tqVal) ->
                                 val x = toCanvasX(xOf(p))
-                                val y = toTorqueY(tqOf(p)!!)
+                                val y = toTorqueY(tqVal)
                                 if (idx == 0) tqPath.moveTo(x, y) else tqPath.lineTo(x, y)
                             }
                             drawPath(
@@ -429,9 +430,11 @@ fun DynoCurveChart(
                         drawCircle(color = CrimsonRedline, radius = 3.5.dp.toPx(), center = peakHpOffset)
 
                         peakTqPt?.let { tqPt ->
-                            val peakTqOffset = Offset(toCanvasX(xOf(tqPt)), toTorqueY(tqOf(tqPt)!!))
-                            drawCircle(color = PureWhite, radius = 5.dp.toPx(), center = peakTqOffset)
-                            drawCircle(color = OfficialCyan, radius = 3.dp.toPx(), center = peakTqOffset)
+                            tqOf(tqPt)?.let { tqVal ->
+                                val peakTqOffset = Offset(toCanvasX(xOf(tqPt)), toTorqueY(tqVal))
+                                drawCircle(color = PureWhite, radius = 5.dp.toPx(), center = peakTqOffset)
+                                drawCircle(color = OfficialCyan, radius = 3.dp.toPx(), center = peakTqOffset)
+                            }
                         }
 
                         // Active scrub crosshair

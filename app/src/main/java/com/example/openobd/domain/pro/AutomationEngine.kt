@@ -119,10 +119,16 @@ object AutomationEngine {
         val results = mutableListOf<PluginStepResult>()
         for (step in plugin.steps) {
             val t0 = System.currentTimeMillis()
-            val resp = runCatching { bridge.sendCommand(step.command) }.getOrElse { "ERR: ${it.message}" }
+            val resp = try {
+                bridge.sendCommand(step.command)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
             val elapsed = System.currentTimeMillis() - t0
-            val compactResp = resp.uppercase().replace(" ", "")
-            val expected = step.expectedSubstring.uppercase().replace(" ", "")
+            val compactResp = resp.uppercase(java.util.Locale.US).replace(" ", "")
+            val expected = step.expectedSubstring.uppercase(java.util.Locale.US).replace(" ", "")
             val hasHardErr = compactResp.contains("ERROR") || compactResp.contains("NODATA") ||
                 compactResp.contains("UNABLE") || compactResp.contains("ERR:")
             val passed = !hasHardErr && (expected.isEmpty() || compactResp.contains(expected))

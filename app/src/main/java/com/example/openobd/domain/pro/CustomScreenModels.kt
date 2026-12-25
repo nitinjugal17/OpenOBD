@@ -74,7 +74,7 @@ data class CustomEcuParameter(
      */
     fun resolveFromSnapshot(snapshot: VehicleHealthSnapshot?): Double? {
         if (snapshot == null) return null
-        return when (requestHex.uppercase().trim()) {
+        return when (requestHex.uppercase(java.util.Locale.US).trim()) {
             "010C" -> snapshot.rpm
             "010D" -> snapshot.speedKmh
             "0105" -> snapshot.coolantTempC
@@ -103,12 +103,12 @@ data class CustomEcuParameter(
 
     /** Builds a preview UDS WriteDataByIdentifier (0x2E) frame for inspection in the Data Editor. */
     fun buildWritePreviewHex(targetValue: Double): String? {
-        val req = requestHex.uppercase().replace(Regex("[^0-9A-F]"), "")
+        val req = requestHex.uppercase(java.util.Locale.US).replace(Regex("[^0-9A-F]"), "")
         if (!req.startsWith("22") || req.length < 6 || factor == 0.0) return null
         val did = req.substring(2, 6)
         val rawInt = ((targetValue - offset) / factor).toInt()
         val masked = if (byteLength == 2) rawInt and 0xFFFF else rawInt and 0xFF
-        val dataHex = if (byteLength == 2) "%04X".format(masked) else "%02X".format(masked)
+        val dataHex = if (byteLength == 2) "%04X".format(java.util.Locale.US, masked) else "%02X".format(java.util.Locale.US, masked)
         return "2E$did$dataHex"
     }
 }

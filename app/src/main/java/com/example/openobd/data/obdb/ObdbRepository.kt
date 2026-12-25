@@ -290,6 +290,7 @@ class ObdbRepository private constructor(
                     },
                 )
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 val msg = "Offline mode — using cached catalog (${currentCatalog.vehicles.size} vehicles): ${e.message ?: "network unavailable"}"
                 saveErrorMetadata(rateRemaining, rateReset, msg)
                 ObdbSyncResult(
@@ -387,6 +388,7 @@ class ObdbRepository private constructor(
                 }
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             ObdbSyncResult(
                 failed = 1,
                 offlineFallback = existing != null,
