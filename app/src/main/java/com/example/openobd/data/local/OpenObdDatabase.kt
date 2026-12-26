@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DragRunEntity::class,
         BatteryTestEntity::class,
         ExternalAiResultEntity::class,
+        CustomPidEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class OpenObdDatabase : RoomDatabase() {
@@ -52,6 +53,32 @@ abstract class OpenObdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_pids` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `shortName` TEXT NOT NULL,
+                        `manufacturer` TEXT NOT NULL,
+                        `commandHex` TEXT NOT NULL,
+                        `headerHex` TEXT NOT NULL,
+                        `expectedResponseHeader` TEXT NOT NULL,
+                        `equation` TEXT NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `minValue` REAL,
+                        `maxValue` REAL,
+                        `pollingIntervalMs` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: OpenObdDatabase? = null
 
@@ -61,7 +88,7 @@ abstract class OpenObdDatabase : RoomDatabase() {
                     context.applicationContext,
                     OpenObdDatabase::class.java,
                     "openobd_ai.db",
-                ).addMigrations(MIGRATION_4_5)
+                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

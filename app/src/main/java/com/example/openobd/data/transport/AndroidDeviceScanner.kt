@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -122,22 +123,32 @@ class AndroidDeviceScanner(
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val btDevice = result.device ?: return
-            val name = result.scanRecord?.deviceName ?: btDevice.name ?: "BLE Serial Device"
-            val matched = ObdSignatures.match(name)
+            val uuids = result.scanRecord?.serviceUuids.orEmpty().map { it.uuid.toString() }
+            val rawName = result.scanRecord?.deviceName
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching { btDevice.name }.getOrNull()?.takeIf { it.isNotBlank() }
+            val matched = ObdSignatures.matchAdapter(rawName, uuids)
+            val displayName = rawName
+                ?: if (matched != null) "BLE OBD Adapter ($matched)" else "BLE Serial Device"
+            val isBonded = runCatching { btDevice.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
             upsertDevice(
                 ObdDevice(
                     id = "ble:${btDevice.address}",
-                    name = name,
+                    name = displayName,
                     address = btDevice.address,
                     transportType = TransportType.BLE,
                     rssi = result.rssi,
                     matchedSignature = matched,
-                    isBonded = btDevice.bondState == BluetoothDevice.BOND_BONDED,
+                    isBonded = isBonded,
                 )
             )
         }
 
         override fun onScanFailed(errorCode: Int) {
+            if (errorCode == ScanCallback.SCAN_FAILED_ALREADY_STARTED) {
+                bleScanActive = true
+                return
+            }
             bleScanActive = false
             _isScanning.value = classicDiscoveryActive
             if (!classicDiscoveryActive) _discoveryFailed.value = true
@@ -215,17 +226,23 @@ class AndroidDeviceScanner(
 
         _isScanning.value = true
 
+        // Warn on Android 11 and below when Location toggle is off (BLE scans return 0 results silently).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isLocationEnabled()) {
+            _statusMessage.value = "Turn on Location Services (required by Android 11 and older for Bluetooth scanning)."
+        }
+
         // 1. Query bonded Bluetooth Classic devices first
         runCatching {
             adapter.bondedDevices.orEmpty().forEach { btDevice ->
-                val name = btDevice.name ?: "Paired BT Device"
+                val name = runCatching { btDevice.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Paired BT Device"
+                val uuids = runCatching { btDevice.uuids?.map { it.uuid.toString() }.orEmpty() }.getOrDefault(emptyList())
                 upsertDevice(
                     ObdDevice(
                         id = "spp:${btDevice.address}",
                         name = name,
                         address = btDevice.address,
                         transportType = TransportType.SPP,
-                        matchedSignature = ObdSignatures.match(name),
+                        matchedSignature = ObdSignatures.matchAdapter(name, uuids),
                         isBonded = true,
                     )
                 )
@@ -299,6 +316,19 @@ class AndroidDeviceScanner(
         val adapter = bluetoothAdapter ?: return
         runCatching { adapter.bluetoothLeScanner?.stopScan(leCallback) }
         runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
+    }
+
+    private fun isLocationEnabled(): Boolean {
+        val lm = context.getSystemService(LocationManager::class.java) ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { lm.isLocationEnabled }.getOrDefault(true)
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(true)
+        }
     }
 
     companion object {

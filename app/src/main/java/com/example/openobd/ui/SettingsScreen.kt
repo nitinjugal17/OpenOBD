@@ -256,7 +256,7 @@ fun SettingsScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text("Keep Screen Awake", style = MaterialTheme.typography.titleSmall, color = PureWhite)
-                            Text("Prevents screen sleep while monitoring live gauges.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
+                            Text("On by default — prevents screen sleep whenever OpenOBD AI is open.", style = MaterialTheme.typography.bodySmall, color = GunmetalMuted)
                         }
                         Switch(
                             checked = settings.keepScreenAwake,

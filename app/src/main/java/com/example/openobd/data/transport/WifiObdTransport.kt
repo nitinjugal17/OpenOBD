@@ -43,8 +43,8 @@ class WifiObdTransport(
 
     private val _incomingData = MutableSharedFlow<String>(
         replay = 0,
-        extraBufferCapacity = 64,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     override val incomingData: Flow<String> = _incomingData.asSharedFlow()
 
@@ -56,11 +56,14 @@ class WifiObdTransport(
     @Volatile private var outputStream: OutputStream? = null
 
     override suspend fun connect() = withContext(Dispatchers.IO) {
+        if (host.isBlank()) throw IOException("Wi-Fi OBD host IP is empty")
+        if (port !in 1..65535) throw IOException("Wi-Fi OBD port must be between 1 and 65535")
         _connectionState.value = ConnectionState.CONNECTING
         val tcp = Socket()
         try {
             tcp.tcpNoDelay = true
-            tcp.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            tcp.keepAlive = true
+            tcp.connect(InetSocketAddress(host.trim(), port), connectTimeoutMs)
             socket = tcp
             inputStream = tcp.getInputStream()
             outputStream = tcp.getOutputStream()
@@ -68,7 +71,8 @@ class WifiObdTransport(
             startReaderLoop()
         } catch (t: Throwable) {
             runCatching { tcp.close() }
-            disconnect()
+            withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
+            if (t is kotlinx.coroutines.CancellationException) throw t
             _connectionState.value = ConnectionState.ERROR
             throw t
         }
@@ -86,19 +90,27 @@ class WifiObdTransport(
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         readJob?.cancel()
         readJob = null
-        runCatching { inputStream?.close() }
-        runCatching { outputStream?.close() }
-        runCatching { socket?.close() }
-        inputStream = null
-        outputStream = null
-        socket = null
+        val oldIn: InputStream?
+        val oldOut: OutputStream?
+        val oldSocket: Socket?
+        synchronized(writeLock) {
+            oldIn = inputStream
+            oldOut = outputStream
+            oldSocket = socket
+            inputStream = null
+            outputStream = null
+            socket = null
+        }
+        runCatching { oldIn?.close() }
+        runCatching { oldOut?.close() }
+        runCatching { oldSocket?.close() }
         _connectionState.value = ConnectionState.DISCONNECTED
     }
 
     private fun startReaderLoop() {
         readJob?.cancel()
         readJob = scope.launch {
-            val buffer = ByteArray(256)
+            val buffer = ByteArray(512)
             val stream = inputStream ?: return@launch
             try {
                 while (isActive) {

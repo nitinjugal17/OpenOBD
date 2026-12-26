@@ -110,4 +110,20 @@ interface OpenObdDao {
 
     @Query("DELETE FROM external_ai_results")
     suspend fun clearExternalAiResults()
+
+    // --- Custom Manufacturer OBD-II PIDs ---
+    @Query("SELECT * FROM custom_pids ORDER BY createdAtMs ASC, id ASC")
+    fun observeCustomPids(): Flow<List<CustomPidEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomPid(entity: CustomPidEntity): Long
+
+    @Query("UPDATE custom_pids SET enabled = :enabled WHERE id = :id")
+    suspend fun setCustomPidEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM custom_pids WHERE id = :id")
+    suspend fun deleteCustomPid(id: Long)
+
+    @Query("DELETE FROM custom_pids")
+    suspend fun clearCustomPids()
 }

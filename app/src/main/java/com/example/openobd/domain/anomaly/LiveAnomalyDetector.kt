@@ -35,12 +35,14 @@ class LiveAnomalyDetector(
             samples.removeFirst()
         }
 
-        // Track continuous engine runtime
-        val rpm = snapshot.rpm ?: 0.0
-        if (rpm > 400.0) {
-            if (engineStartTimestampMs == null) engineStartTimestampMs = snapshot.timestampMs
-        } else {
-            engineStartTimestampMs = null
+        // Track continuous engine runtime without resetting on a single missed RPM poll (null)
+        val rawRpm = snapshot.rpm
+        if (rawRpm != null) {
+            if (rawRpm > 400.0) {
+                if (engineStartTimestampMs == null) engineStartTimestampMs = snapshot.timestampMs
+            } else {
+                engineStartTimestampMs = null
+            }
         }
 
         // Track sustained |STFT + LTFT| > 15%
@@ -149,7 +151,7 @@ class LiveAnomalyDetector(
         trends: TelemetryTrendSummary,
     ): AnomalyAlert? {
         val voltage = latest.voltageV ?: return null
-        val rpm = latest.rpm ?: 0.0
+        val rpm = latest.rpm
         if (rpm == 0.0 && voltage < 12.1) {
             return AnomalyAlert(
                 ruleId = "BATTERY_LOW_OFF",
@@ -161,7 +163,7 @@ class LiveAnomalyDetector(
                 trendSummary = trends,
             )
         }
-        if (rpm > 600.0 && (voltage < 13.2 || voltage > 14.9)) {
+        if (rpm != null && rpm > 600.0 && (voltage < 13.2 || voltage > 14.9)) {
             val low = voltage < 13.2
             return AnomalyAlert(
                 ruleId = if (low) "CHARGING_UNDER" else "CHARGING_OVER",

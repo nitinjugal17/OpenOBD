@@ -5,8 +5,10 @@ import kotlinx.coroutines.flow.StateFlow
 object ObdSignatures {
     val KNOWN_SIGNATURES = listOf(
         "KONNWEI",
+        "KONWEI",
         "KDIAG",
         "SRS201",
+        "SK201",
         "KW901",
         "KW902",
         "KW903",
@@ -14,22 +16,58 @@ object ObdSignatures {
         "KW906",
         "OBDLINK",
         "VLINKER",
+        "VGATE",
+        "ICAR",
+        "OBDCHECK",
+        "LELINK",
+        "TONWON",
         "STN11",
         "STN21",
         "OBDII",
         "OBD2",
         "OBD",
         "ELM327",
+        "ELM",
         "V-LINK",
         "VLINK",
         "VEEPEAK",
         "CARISTA",
+        "BAFX",
+        "NEXAS",
+        "THINKDIAG",
+        "MUCAR",
+        "FOXWELL",
+        "LAUNCH",
+        "AUTEL",
+        "ANCEL",
+        "TOPDON",
+    )
+
+    val KNOWN_BLE_SERVICE_UUID_HINTS = listOf(
+        "fff0" to "BLE-FFF0",
+        "ffe0" to "BLE-FFE0",
+        "6e400001" to "NORDIC-UART",
+        "18f0" to "OBD-18F0",
+        "e7810a71" to "OBD-UART",
+        "00001101" to "SPP",
     )
 
     fun match(deviceName: String?): String? {
         if (deviceName.isNullOrBlank()) return null
         val upper = deviceName.uppercase(java.util.Locale.US)
         return KNOWN_SIGNATURES.firstOrNull { upper.contains(it) }
+    }
+
+    fun matchServiceUuids(serviceUuids: List<String>): String? {
+        if (serviceUuids.isEmpty()) return null
+        val normalized = serviceUuids.map { it.lowercase(java.util.Locale.US) }
+        return KNOWN_BLE_SERVICE_UUID_HINTS.firstOrNull { (prefix, _) ->
+            normalized.any { it.contains(prefix) }
+        }?.second
+    }
+
+    fun matchAdapter(deviceName: String?, serviceUuids: List<String> = emptyList()): String? {
+        return match(deviceName) ?: matchServiceUuids(serviceUuids)
     }
 }
 

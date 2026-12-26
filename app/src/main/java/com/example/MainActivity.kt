@@ -117,6 +117,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(ObsidianBlack.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianBlack.toArgb()),
         )
+        if (viewModel.settings.value.keepScreenAwake) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         handleIncomingShareIntent(intent)
         handleIncomingUsbIntent(intent)
         setContent {
@@ -297,6 +300,19 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val isPollingPausedForTerminal by vm.isPollingPausedForTerminal.collectAsStateWithLifecycle()
     val isRunningTerminalCommand by vm.isRunningTerminalCommand.collectAsStateWithLifecycle()
     val flashState by vm.flashState.collectAsStateWithLifecycle()
+    val isCustomPidEditorOpen by vm.isCustomPidEditorOpen.collectAsStateWithLifecycle()
+    val customPids by vm.customPids.collectAsStateWithLifecycle()
+    val customPidReadings by vm.customPidReadings.collectAsStateWithLifecycle()
+    val isCustomPidPolling by vm.isCustomPidPolling.collectAsStateWithLifecycle()
+    val customPidPollIntervalMs by vm.customPidPollIntervalMs.collectAsStateWithLifecycle()
+    val customPidBusyId by vm.customPidBusyId.collectAsStateWithLifecycle()
+    val isOilCheckOpen by vm.isOilCheckOpen.collectAsStateWithLifecycle()
+    val isProbingOilSensors by vm.isProbingOilSensors.collectAsStateWithLifecycle()
+    val oilProbeResult by vm.oilProbeResult.collectAsStateWithLifecycle()
+    val oilAssessment by vm.oilAssessment.collectAsStateWithLifecycle()
+    val isTollMonitorOpen by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
+    val tollMetrics by vm.tollMetrics.collectAsStateWithLifecycle()
+    val tollNotice by vm.tollNotice.collectAsStateWithLifecycle()
     val gpsStatus by vm.gpsStatus.collectAsStateWithLifecycle()
     val dragState by vm.dragState.collectAsStateWithLifecycle()
     val savedDragRuns by vm.savedDragRuns.collectAsStateWithLifecycle()
@@ -628,6 +644,8 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onConnectWifi = vm::addAndConnectWifi,
                             onStartSimulator = vm::startSimulator,
                             onSelectScenario = vm::setSimulatorScenario,
+                            onRetryConnection = vm::retryActiveOrLastDevice,
+                            onSwitchBtTransport = vm::switchBtTransportAndConnect,
                         )
                         AppTab.DASHBOARD -> LiveDashboardScreen(
                             connection = connection,
@@ -1395,6 +1413,9 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onOpenCaruspex = { vm.openCaruspex(brand = vehicleProfile.make, query = vehicleProfile.model) },
                 onOpenFullScan = vm::openFullScanScreen,
                 onOpenAllSensors = vm::openAllSensorsScreen,
+                onOpenCustomPids = vm::openCustomPidEditor,
+                onOpenOilCheck = vm::openOilCheck,
+                onOpenTollCheck = vm::openTollMonitor,
                 onOpenTerminal = vm::openTerminal,
                 onOpenProSuite = vm::openProSuite,
                 onClose = vm::closeToolHub,
@@ -1724,6 +1745,84 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing),
+                onOpenCustomPids = {
+                    vm.closeTerminal()
+                    vm.openCustomPidEditor()
+                },
+            )
+        }
+
+        if (isCustomPidEditorOpen) {
+            com.example.openobd.ui.custompid.CustomPidEditorScreen(
+                connection = connection,
+                pids = customPids,
+                readings = customPidReadings,
+                isPolling = isCustomPidPolling,
+                pollIntervalMs = customPidPollIntervalMs,
+                busyPidId = customPidBusyId,
+                onSetPollInterval = vm::setCustomPidPollIntervalMs,
+                onStartPolling = vm::startCustomPidPolling,
+                onStopPolling = vm::stopCustomPidPolling,
+                onPollAllOnce = vm::pollAllEnabledCustomPidsOnce,
+                onTestPidOnce = vm::testCustomPidOnce,
+                onSavePid = vm::saveCustomPid,
+                onToggleEnabled = vm::toggleCustomPidEnabled,
+                onDeletePid = vm::deleteCustomPid,
+                onAddPreset = vm::addCustomPidPreset,
+                onExportJson = vm::exportCustomPidsJson,
+                onImportJson = vm::importCustomPidsJson,
+                onClose = vm::closeCustomPidEditor,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isOilCheckOpen) {
+            com.example.openobd.ui.oil.OilCheckScreen(
+                connectionState = connection.state,
+                profile = settings.oilServiceProfile,
+                probe = oilProbeResult,
+                assessment = oilAssessment,
+                isProbing = isProbingOilSensors,
+                onRunCheck = vm::runLiveOilSensorCheck,
+                onSelectCar = vm::selectCarOilSpec,
+                onSaveCustomCar = vm::saveCustomOilCarSpec,
+                onChangeDrivingCondition = vm::updateOilDrivingCondition,
+                onUpdateOdometers = vm::updateOilOdometers,
+                onUpdateLastChangeDate = vm::updateOilLastChangeDate,
+                onMarkOilChangedToday = vm::markOilChangedToday,
+                onClose = vm::closeOilCheck,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+
+        if (isTollMonitorOpen) {
+            com.example.openobd.ui.toll.TollTimeCheckScreen(
+                session = settings.tollSessionState,
+                customCorridors = settings.customTollCorridors,
+                metrics = tollMetrics,
+                gpsStatus = gpsStatus,
+                noticeMessage = tollNotice,
+                onDismissNotice = vm::dismissTollNotice,
+                onDismissTripSummary = vm::dismissTollTripSummary,
+                onPermissionUpdated = vm::onTollLocationPermissionUpdated,
+                onStartAtGateA = vm::startTollSessionAtGateA,
+                onStopTrip = { vm.stopTollSession(completedByArrival = false) },
+                onSelectCorridor = vm::selectTollCorridor,
+                onReverseCorridor = vm::reverseActiveTollCorridor,
+                onSaveCustomCorridor = vm::saveCustomTollCorridor,
+                onDeleteCustomCorridor = vm::deleteCustomTollCorridor,
+                onUpdateSafetyBuffer = vm::updateTollSafetyBuffer,
+                onSetAutoCrossGateA = vm::setTollAutoCrossGateA,
+                onUpdateCorridorOverrides = vm::updateTollCorridorOverrides,
+                onResolveGateLabel = vm::resolveTollGateLabel,
+                onClose = vm::closeTollMonitor,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
             )
         }
 
@@ -1820,6 +1919,36 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onDisconnect = vm::disconnectTpms,
                 onUpdateLoadConfig = vm::updateTireLoadConfig,
                 onSwapWheels = vm::swapTpmsWheels,
+                onSetShowAllNearbyBle = vm::setTpmsShowAllNearby,
+                onSaveSensor = vm::addOrUpdateSavedTpmsSensor,
+                onSaveSensorFull = { addr, name, pos, id, isRx, prof, pOff, tOff, notes, enabled, prevAddr, aesKeyHex ->
+                    vm.addOrUpdateSavedTpmsSensor(
+                        address = addr,
+                        name = name,
+                        position = pos,
+                        sensorId = id,
+                        isReceiverGatt = isRx,
+                        decoderProfile = prof,
+                        pressureOffsetPsi = pOff,
+                        tempOffsetC = tOff,
+                        notes = notes,
+                        enabled = enabled,
+                        previousAddress = prevAddr,
+                        swapIfOccupied = true,
+                        aesKeyHex = aesKeyHex,
+                    )
+                },
+                onReassignSensor = vm::reassignOrSwapSavedTpmsSensor,
+                onToggleSensorEnabled = vm::toggleSavedTpmsSensorEnabled,
+                onUpdateMonitoringConfig = vm::updateTpmsMonitoringConfig,
+                onExportBackupJson = vm::exportTpmsBackupJson,
+                onImportBackupJson = vm::importTpmsBackupJson,
+                onRemoveSavedSensor = vm::removeSavedTpmsSensor,
+                onRelinkSavedSensors = vm::relinkSavedTpmsSensors,
+                vehicleProfile = vehicleProfile,
+                onSyncObdVehicleDetails = { vm.syncObdVehicleDetailsForTpms(silent = false) },
+                onSaveCarDetails = vm::saveCarDetailsFromTpms,
+                onClearDebugPackets = vm::clearTpmsDebugPackets,
                 onClose = vm::closeTpmsScreen,
                 modifier = Modifier
                     .fillMaxSize()

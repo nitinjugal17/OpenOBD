@@ -117,6 +117,8 @@ fun ScannerScreen(
     usbHostSupported: Boolean = true,
     onRefreshUsb: () -> Unit = {},
     onSelectUsbBaudRate: (Int) -> Unit = {},
+    onRetryConnection: () -> Unit = {},
+    onSwitchBtTransport: (ObdDevice) -> Unit = onConnectDevice,
 ) {
     val context = LocalContext.current
     var wifiHost by remember(defaultWifiHost) { mutableStateOf(defaultWifiHost) }
@@ -124,6 +126,7 @@ fun ScannerScreen(
     var showWifiOptions by remember { mutableStateOf(false) }
     var showUsbOptions by remember { mutableStateOf(false) }
     var showDemoOptions by remember { mutableStateOf(false) }
+    var pendingConnectDevice by remember { mutableStateOf<ObdDevice?>(null) }
 
     val requiredPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -137,13 +140,26 @@ fun ScannerScreen(
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun requestOrConnect(dev: ObdDevice) {
+        val isBt = dev.transportType == TransportType.BLE || dev.transportType == TransportType.SPP
+        if (!isBt || hasAllBtPermissions()) {
+            onConnectDevice(dev)
+        } else {
+            pendingConnectDevice = dev
+        }
+    }
+
     var permissionsGranted by remember { mutableStateOf(hasAllBtPermissions()) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         permissionsGranted = result.values.all { it }
-        if (permissionsGranted) onStartScan()
+        val pending = pendingConnectDevice
+        pendingConnectDevice = null
+        if (permissionsGranted) {
+            if (pending != null) onConnectDevice(pending) else onStartScan()
+        }
     }
 
     LazyColumn(
@@ -254,6 +270,43 @@ fun ScannerScreen(
                                 }
                             }
                         }
+                        if (connection.state == ConnectionState.ERROR) {
+                            val activeDev = connection.activeDevice
+                            val isDualModeBt = activeDev != null &&
+                                (activeDev.transportType == TransportType.BLE || activeDev.transportType == TransportType.SPP) &&
+                                Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(activeDev.address)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = onRetryConnection,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CrimsonRedline,
+                                        contentColor = PureWhite,
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("retry_connect_button"),
+                                ) {
+                                    Text("Retry")
+                                }
+                                if (isDualModeBt && activeDev != null) {
+                                    val altLabel = if (activeDev.transportType == TransportType.BLE) "Try Classic BT" else "Try BLE"
+                                    OutlinedButton(
+                                        onClick = { onSwitchBtTransport(activeDev) },
+                                        border = BorderStroke(1.dp, OfficialCyan),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("switch_bt_transport_button"),
+                                    ) {
+                                        Text(altLabel, color = OfficialCyan, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
                         if (connection.initLog.isNotEmpty()) {
                             Column(
                                 modifier = Modifier
@@ -263,11 +316,19 @@ fun ScannerScreen(
                                     .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                connection.initLog.takeLast(6).forEach { line ->
+                                connection.initLog.takeLast(8).forEach { line ->
+                                    val lineColor = when {
+                                        line.startsWith("Error", ignoreCase = true) ||
+                                            line.contains("TIMEOUT", ignoreCase = true) ||
+                                            line.contains("DISCONNECTED", ignoreCase = true) -> CrimsonRedline
+                                        line.startsWith("Warning", ignoreCase = true) ||
+                                            line.startsWith("Preflight", ignoreCase = true) -> AmberWarning
+                                        else -> TelemetryEmerald
+                                    }
                                     Text(
                                         text = line,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TelemetryEmerald,
+                                        color = lineColor,
                                     )
                                 }
                             }
@@ -393,7 +454,15 @@ fun ScannerScreen(
                 DeviceRowCard(
                     device = dev,
                     isActive = connection.activeDevice?.id == dev.id && connection.state == ConnectionState.CONNECTED,
-                    onClick = { onConnectDevice(dev) },
+                    onClick = {
+                        val isBt = dev.transportType == TransportType.BLE || dev.transportType == TransportType.SPP
+                        if (!isBt || hasAllBtPermissions()) {
+                            onConnectDevice(dev)
+                        } else {
+                            requestOrConnect(dev)
+                            permLauncher.launch(requiredPermissions)
+                        }
+                    },
                 )
             }
         }

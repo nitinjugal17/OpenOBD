@@ -64,7 +64,7 @@ class UsbObdTransport(
 
     private val _incomingData = MutableSharedFlow<String>(
         replay = 0,
-        extraBufferCapacity = 64,
+        extraBufferCapacity = 256,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     override val incomingData: Flow<String> = _incomingData.asSharedFlow()
@@ -104,9 +104,9 @@ class UsbObdTransport(
             _connectionState.value = ConnectionState.CONNECTED
             startReaderLoop()
         } catch (t: Throwable) {
-            disconnect()
-            _connectionState.value = ConnectionState.ERROR
+            withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
             if (t is CancellationException) throw t
+            _connectionState.value = ConnectionState.ERROR
             throw t
         }
     }

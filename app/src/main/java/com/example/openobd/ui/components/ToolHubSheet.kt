@@ -38,9 +38,11 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OilBarrel
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
@@ -136,14 +138,19 @@ fun ToolHubScreen(
     onOpenProSuite: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenCustomPids: () -> Unit = {},
+    onOpenOilCheck: () -> Unit = {},
+    onOpenTollCheck: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     var search by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(!simpleMode) }
 
-    val essential = remember(onOpenOneClickDiag, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
+    val essential = remember(onOpenOneClickDiag, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
         listOf(
             ToolHubItem("Full Health Check", "Checks all 14 car systems in one tap", Icons.Filled.VerifiedUser, TelemetryEmerald, { onClose(); onOpenOneClickDiag() }, "diagnose scan health all check one click"),
+            ToolHubItem("Safe Pace Guard (GPS)", "Average-speed corridor pace & rest stop planner", Icons.Filled.Shield, OfficialCyan, { onClose(); onOpenTollCheck() }, "toll pace guard gps maps gmap expressway average speed corridor rest stop gate time"),
+            ToolHubItem("Engine Oil Check (Mobil)", "Sensor health, oil life & capacity for all cars", Icons.Filled.OilBarrel, AmberWarning, { onClose(); onOpenOilCheck() }, "oil mobil mobile change service capacity quantity liter quart filter grade viscosity"),
             ToolHubItem("Fault Codes & Fixes", "Plain-English warning light explanations", Icons.Filled.Warning, AmberWarning, { onClose(); onOpenFaultCodes() }, "dtc error engine light check code fix"),
             ToolHubItem("Car Overview & AI", "Ask ChatGPT, Gemini, Claude or Perplexity", Icons.Filled.AutoAwesome, OfficialCyan, { onClose(); onOpenVehicle360() }, "ai search help 360 recall summary"),
             ToolHubItem("Simple Driving View", "Big easy-to-read gauges while driving", Icons.Filled.Dashboard, TelemetryEmerald, { onClose(); onOpenCockpit() }, "hud cockpit drive speed rpm"),
@@ -169,13 +176,14 @@ fun ToolHubScreen(
             ToolHubItem("Engine Noise Check", "Spot belt squeal, knocks & rattles", Icons.Filled.GraphicEq, OfficialCyan, { onClose(); onOpenAcoustics() }, "mic acoustic sound vibration nvh"),
         )
     }
-    val advanced = remember(onOpenHondaSuite, onOpenObdb, onOpenOpendbc, onOpenCaruspex, onOpenFullScan, onOpenAllSensors, onOpenTerminal, onOpenProSuite) {
+    val advanced = remember(onOpenHondaSuite, onOpenObdb, onOpenOpendbc, onOpenCaruspex, onOpenFullScan, onOpenAllSensors, onOpenCustomPids, onOpenTerminal, onOpenProSuite) {
         listOf(
             ToolHubItem("Full Module Scan (UDS)", "Scan Engine, ABS, Airbag & Body computers", Icons.Filled.Memory, OfficialCyan, { onClose(); onOpenFullScan() }, "uds ecu suzuki hyundai kali caringcaribou"),
             ToolHubItem("Car Specs & Recalls", "Official recalls, oil reset & VIN (Caruspex)", Icons.Filled.DirectionsCar, AmberWarning, { onClose(); onOpenCaruspex() }, "caruspex vin recall service guide oil reset"),
             ToolHubItem("Honda Dealer Tools", "36,000 Honda/Acura codes & signals (HDS)", Icons.Filled.DirectionsCar, CrimsonRedline, { onClose(); onOpenHondaSuite() }, "hds honda acura vcan 29 bit"),
             ToolHubItem("Extra Sensor Library", "Community vehicle PID packs (OBDb)", Icons.Filled.Hub, TelemetryEmerald, { onClose(); onOpenObdb() }, "obdb signalset pid github"),
             ToolHubItem("CAN Bus Signal Maps", "Raw car network decoding (opendbc)", Icons.Filled.GraphicEq, AmberWarning, { onClose(); onOpenOpendbc() }, "dbc candump slcan tkd01 passive"),
+            ToolHubItem("Custom PID Editor", "Add & poll proprietary Mode 21/22 PIDs", Icons.Filled.Tune, OfficialCyan, { onClose(); onOpenCustomPids() }, "custom pid manufacturer mode 22 21 header equation formula torque poll"),
             ToolHubItem("All Raw Sensors", "Every supported OBD-II sensor page", Icons.Filled.Sensors, SteelSilver, { onClose(); onOpenAllSensors() }, "pid hex did mode 01 22"),
             ToolHubItem("Command Terminal", "Direct ELM327 / AT commands", Icons.Filled.Terminal, SteelSilver, { onClose(); onOpenTerminal() }, "at command hex raw ecu"),
             ToolHubItem("Engineering Suite", "Custom screens, DoIP, KWP & scripting", Icons.Filled.Build, SteelSilver, { onClose(); onOpenProSuite() }, "pro doip kwp python script ecu zip"),

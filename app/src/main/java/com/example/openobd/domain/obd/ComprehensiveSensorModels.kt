@@ -435,34 +435,100 @@ object ComprehensiveSensorCatalog {
         else -> listOf("F187", "F188", "F191")
     }
 
+    private val NEGATIVE_FRAME_REGEX = Regex("""(?:^|7[0-9A-F]{2}(?:[0-9A-F]{2})?|0[0-7])7F[0-9A-F]{4}""")
+    private val ISOTP_LENGTH_LINE_REGEX = Regex("""^[0-9A-F]{3}$""")
+    private val ISOTP_FRAME_INDEX_REGEX = Regex("""(?m)^\s*[0-9A-F]+:\s*""")
+    private val ELM_STATUS_REGEX = Regex(
+        """(SEARCHING\.{0,3}|BUS\s*INIT:[^0-9A-F]{0,6}(?:\.{3})?(?:OK|ERROR)?|UNABLE\s+TO\s+CONNECT|NO\s+DATA|BUFFER\s+FULL|FB\s+ERROR|CAN\s+ERROR|DATA\s+ERROR|RX\s+ERROR|ACT\s+ALERT|LP\s+ALERT|LV\s+RESET|STOPPED|DISCONNECTED|TIMEOUT|CONNECTING|OK|\?)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun isNegativeHexLine(hex: String): Boolean {
+        return hex.startsWith("7F") || NEGATIVE_FRAME_REGEX.containsMatchIn(hex)
+    }
+
     fun isNegativeOrEmpty(rawResponse: String): Boolean {
-        val up = rawResponse.trim().uppercase(Locale.US).replace(" ", "")
-        return up.isEmpty() ||
+        val up = rawResponse.replace('\u0000', ' ').trim().uppercase(Locale.US).replace(" ", "")
+        if (up.isEmpty() ||
             up.contains("NODATA") ||
             up.contains("TIMEOUT") ||
+            up.contains("DISCONNECTED") ||
             up.contains("ERROR") ||
             up.contains("UNABLE") ||
             up.contains("STOPPED") ||
-            up == "?" ||
-            up.startsWith("7F")
+            up.contains("BUFFERFULL") ||
+            up.contains("BUSINIT") ||
+            up.contains("ACTALERT") ||
+            up.contains("LVRESET") ||
+            up == "?"
+        ) {
+            return true
+        }
+        val hexLines = up.split(Regex("[\r\n]+"))
+            .map { it.replace(Regex("[^0-9A-F]"), "") }
+            .filter { it.isNotEmpty() }
+        if (hexLines.isEmpty()) return true
+        return hexLines.all { isNegativeHexLine(it) }
     }
 
     fun extractPayloadBytes(command: String, rawResponse: String, expectedPositivePrefix: String): List<Int>? {
         if (isNegativeOrEmpty(rawResponse)) return null
-        val cleaned = rawResponse
-            .uppercase(Locale.US)
-            .replace("SEARCHING...", "")
-            .replace(Regex("[^0-9A-F]"), "")
-        val idx = cleaned.indexOf(expectedPositivePrefix.uppercase(Locale.US))
-        if (idx < 0) return null
-        val payloadHex = cleaned.substring(idx + expectedPositivePrefix.length)
-        val out = mutableListOf<Int>()
-        var i = 0
-        while (i + 1 < payloadHex.length) {
-            payloadHex.substring(i, i + 2).toIntOrNull(16)?.let(out::add)
-            i += 2
+        val target = expectedPositivePrefix.uppercase(Locale.US)
+        val normalizedRaw = ISOTP_FRAME_INDEX_REGEX.replace(
+            rawResponse.replace('\u0000', ' ').uppercase(Locale.US),
+            "",
+        )
+        val sanitized = normalizedRaw.replace(ELM_STATUS_REGEX, " ")
+        val rawLines = sanitized.split(Regex("[\r\n]+"))
+            .map { it.replace(Regex("[^0-9A-F]"), "") }
+            .filter { it.isNotEmpty() && !ISOTP_LENGTH_LINE_REGEX.matches(it) }
+        if (rawLines.isEmpty()) return null
+
+        val sortedLines = rawLines
+            .filterNot { isNegativeHexLine(it) }
+            .sortedBy { line ->
+                when {
+                    line.startsWith("7E8") || line.startsWith("18DAF110") -> 0
+                    line.startsWith(target) -> 1
+                    else -> 2
+                }
+            }
+        if (sortedLines.isEmpty()) return null
+
+        // Check single lines first so multi-ECU replies (7E8... \n 7E9...) never concatenate into one payload.
+        val candidates = if (sortedLines.size > 1 && sortedLines.none { it.startsWith("7") || it.startsWith("18DA") }) {
+            sortedLines + listOf(sortedLines.joinToString(""))
+        } else {
+            sortedLines
         }
-        return out
+
+        for (cleaned in candidates) {
+            var searchFrom = 0
+            while (searchFrom <= cleaned.length - target.length) {
+                val found = cleaned.indexOf(target, searchFrom)
+                if (found < 0) break
+                val aligned = found == 0 ||
+                    found % 2 == 0 ||
+                    (found >= 5 && cleaned.substring(found - 5, found - 2).startsWith("7")) ||
+                    (found >= 3 && cleaned.substring(found - 3, found).startsWith("7"))
+                if (aligned) {
+                    val payloadHex = cleaned.substring(found + target.length)
+                    if (payloadHex.length >= 2) {
+                        val out = mutableListOf<Int>()
+                        var i = 0
+                        while (i + 1 < payloadHex.length) {
+                            payloadHex.substring(i, i + 2).toIntOrNull(16)?.let(out::add)
+                            i += 2
+                        }
+                        return out
+                    }
+                    searchFrom = found + target.length
+                } else {
+                    searchFrom = found + 1
+                }
+            }
+        }
+        return null
     }
 
     fun decodeMode01(
@@ -472,10 +538,10 @@ object ComprehensiveSensorCatalog {
         unitSystem: UnitSystem = UnitSystem.METRIC,
         timestampMs: Long = System.currentTimeMillis(),
     ): DiscoveredSensorRecord? {
-        val cmd = "01%02X".format(pidByte)
-        val prefix = "41%02X".format(pidByte)
+        val cmd = String.format(Locale.US, "01%02X", pidByte)
+        val prefix = String.format(Locale.US, "41%02X", pidByte)
         val bytes = extractPayloadBytes(cmd, rawResponse, prefix) ?: return null
-        val payloadHex = bytes.joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
+        val payloadHex = bytes.joinToString(" ") { "%02X".format(Locale.US, it) }
         val spec = MODE_01_SPECS[pidByte]
 
         if (spec == null) {

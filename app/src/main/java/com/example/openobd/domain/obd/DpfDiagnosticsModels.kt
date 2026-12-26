@@ -259,15 +259,24 @@ object DpfDecoder {
     }
 
     private fun cleanHexAfterPrefix(rawResponse: String, prefixes: List<String>): String? {
-        val cleaned = rawResponse
-            .uppercase(java.util.Locale.US)
-            .replace("NO DATA", "")
-            .replace("SEARCHING...", "")
-            .replace(Regex("[^0-9A-F]"), "")
-        for (p in prefixes) {
-            val idx = cleaned.indexOf(p)
-            if (idx >= 0) {
-                return cleaned.substring(idx + p.length)
+        if (rawResponse.isBlank()) return null
+        val upper = rawResponse.uppercase(Locale.US)
+        if (upper.contains("DISCONNECTED") || upper.contains("TIMEOUT") || upper.contains("STOPPED")) return null
+        val cleanedLines = ObdPidRegistry.sanitizeResponse(upper)
+            .split(Regex("[\r\n]+"))
+            .map { it.replace(Regex("[^0-9A-F]"), "") }
+            .filter { it.isNotEmpty() && !it.startsWith("7F") }
+        for (line in cleanedLines) {
+            for (p in prefixes) {
+                var searchFrom = 0
+                while (searchFrom <= line.length - p.length) {
+                    val idx = line.indexOf(p, searchFrom)
+                    if (idx < 0) break
+                    if (ObdPidRegistry.isValidFrameHeaderPosition(line, idx)) {
+                        return line.substring(idx + p.length)
+                    }
+                    searchFrom = idx + 1
+                }
             }
         }
         return null

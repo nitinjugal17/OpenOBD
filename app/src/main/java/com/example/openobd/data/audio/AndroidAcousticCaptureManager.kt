@@ -173,7 +173,7 @@ class AndroidAcousticCaptureManager(context: Context) {
 
         selected.forEachIndexed { idx, mic ->
             val hwDevice = activeAudioDevices[mic.id]
-            val job = scope.launch {
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 // Slight stagger helps multi-HAL chipsets allocate secondary streams cleanly
                 if (idx > 0) delay(120L * idx)
                 runSingleMicLoop(mic, hwDevice, contextProvider)
@@ -183,6 +183,7 @@ class AndroidAcousticCaptureManager(context: Context) {
         }
 
         captureJobs = jobs
+        jobs.values.forEach { it.start() }
         _activeCount.value = startedCount
         _statusMessage.value = if (startedCount > 1) {
             "Starting $startedCount microphones in parallel…"

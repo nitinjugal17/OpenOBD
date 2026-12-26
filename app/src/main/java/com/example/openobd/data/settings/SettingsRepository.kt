@@ -16,6 +16,15 @@ import com.example.openobd.domain.dashboard.DashboardLayoutCodec
 import com.example.openobd.domain.dashboard.DashboardLayoutConfig
 import com.example.openobd.domain.dyno.DynoConfigCodec
 import com.example.openobd.domain.dyno.DynoVehicleConfig
+import com.example.openobd.domain.oil.OilServiceProfile
+import com.example.openobd.domain.oil.OilServiceProfileCodec
+import com.example.openobd.domain.toll.TollCorridor
+import com.example.openobd.domain.toll.TollSessionState
+import com.example.openobd.domain.toll.TollStorageCodec
+import com.example.openobd.domain.tpms.SavedTpmsSensor
+import com.example.openobd.domain.tpms.SavedTpmsSensorsCodec
+import com.example.openobd.domain.tpms.TireLoadConfig
+import com.example.openobd.domain.tpms.TpmsMonitoringConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,10 +53,16 @@ data class UserSettings(
     val customScreensJson: String = "",
     val alertConfig: TelemetryAlertConfig = TelemetryAlertConfig.DEFAULT,
     val immersiveFullScreen: Boolean = false,
-    val keepScreenAwake: Boolean = false,
+    val keepScreenAwake: Boolean = true,
     val showOverLockScreen: Boolean = false,
     val touchLockHoldMs: Int = 1500,
     val simpleModeEnabled: Boolean = true,
+    val savedTpmsSensors: List<SavedTpmsSensor> = emptyList(),
+    val tpmsMonitoringConfig: TpmsMonitoringConfig = TpmsMonitoringConfig(),
+    val tpmsLoadConfig: TireLoadConfig? = null,
+    val oilServiceProfile: OilServiceProfile = OilServiceProfile(),
+    val tollSessionState: TollSessionState = TollSessionState(),
+    val customTollCorridors: List<TollCorridor> = emptyList(),
 ) {
     fun toCloudAiConfig() = CloudAiConfig(
         provider = cloudProvider,
@@ -129,10 +144,16 @@ class SettingsRepository(context: Context) {
             customScreensJson = prefs.getString(KEY_CUSTOM_SCREENS, "").orEmpty(),
             alertConfig = TelemetryAlertConfigCodec.decode(prefs.getString(KEY_ALERT_CONFIG, null)),
             immersiveFullScreen = prefs.getBoolean(KEY_IMMERSIVE_FULLSCREEN, false),
-            keepScreenAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
+            keepScreenAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, true),
             showOverLockScreen = prefs.getBoolean(KEY_SHOW_OVER_LOCKSCREEN, false),
             touchLockHoldMs = prefs.getInt(KEY_TOUCH_LOCK_HOLD_MS, 1500).coerceIn(1000, 3000),
             simpleModeEnabled = prefs.getBoolean(KEY_SIMPLE_MODE, true),
+            savedTpmsSensors = SavedTpmsSensorsCodec.decode(prefs.getString(KEY_SAVED_TPMS_SENSORS, null)),
+            tpmsMonitoringConfig = SavedTpmsSensorsCodec.decodeMonitoringConfig(prefs.getString(KEY_TPMS_MONITORING_CONFIG, null)),
+            tpmsLoadConfig = SavedTpmsSensorsCodec.decodeLoadConfig(prefs.getString(KEY_TPMS_LOAD_CONFIG, null)),
+            oilServiceProfile = OilServiceProfileCodec.decode(prefs.getString(KEY_OIL_SERVICE_PROFILE, null)),
+            tollSessionState = TollStorageCodec.decodeSession(prefs.getString(KEY_TOLL_SESSION, null)),
+            customTollCorridors = TollStorageCodec.decodeCorridors(prefs.getString(KEY_TOLL_CUSTOM_CORRIDORS, null)),
         )
     }
 
@@ -342,6 +363,36 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(simpleModeEnabled = enabled)
     }
 
+    fun updateSavedTpmsSensors(sensors: List<SavedTpmsSensor>) {
+        prefs.edit { putString(KEY_SAVED_TPMS_SENSORS, SavedTpmsSensorsCodec.encode(sensors)) }
+        _settings.value = _settings.value.copy(savedTpmsSensors = sensors)
+    }
+
+    fun updateTpmsMonitoringConfig(config: TpmsMonitoringConfig) {
+        prefs.edit { putString(KEY_TPMS_MONITORING_CONFIG, SavedTpmsSensorsCodec.encodeMonitoringConfig(config)) }
+        _settings.value = _settings.value.copy(tpmsMonitoringConfig = config)
+    }
+
+    fun updateTpmsLoadConfig(config: TireLoadConfig) {
+        prefs.edit { putString(KEY_TPMS_LOAD_CONFIG, SavedTpmsSensorsCodec.encodeLoadConfig(config)) }
+        _settings.value = _settings.value.copy(tpmsLoadConfig = config)
+    }
+
+    fun updateOilServiceProfile(profile: OilServiceProfile) {
+        prefs.edit { putString(KEY_OIL_SERVICE_PROFILE, OilServiceProfileCodec.encode(profile)) }
+        _settings.value = _settings.value.copy(oilServiceProfile = profile)
+    }
+
+    fun updateTollSessionState(session: TollSessionState) {
+        prefs.edit { putString(KEY_TOLL_SESSION, TollStorageCodec.encodeSession(session)) }
+        _settings.value = _settings.value.copy(tollSessionState = session)
+    }
+
+    fun updateCustomTollCorridors(corridors: List<TollCorridor>) {
+        prefs.edit { putString(KEY_TOLL_CUSTOM_CORRIDORS, TollStorageCodec.encodeCorridors(corridors)) }
+        _settings.value = _settings.value.copy(customTollCorridors = corridors)
+    }
+
     companion object {
         private const val PREFS_NAME = "openobd_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "openobd_prefs_fallback"
@@ -369,9 +420,15 @@ class SettingsRepository(context: Context) {
         private const val KEY_CUSTOM_SCREENS = "custom_ecu_screens_json"
         private const val KEY_ALERT_CONFIG = "telemetry_alert_config_json"
         private const val KEY_IMMERSIVE_FULLSCREEN = "immersive_full_screen"
-        private const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
+        private const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake_always_on"
         private const val KEY_SHOW_OVER_LOCKSCREEN = "show_over_lock_screen"
         private const val KEY_TOUCH_LOCK_HOLD_MS = "touch_lock_hold_ms"
         private const val KEY_SIMPLE_MODE = "simple_mode_enabled"
+        private const val KEY_SAVED_TPMS_SENSORS = "saved_tpms_sensors_json"
+        private const val KEY_TPMS_MONITORING_CONFIG = "tpms_monitoring_config_json"
+        private const val KEY_TPMS_LOAD_CONFIG = "tpms_load_config_json"
+        private const val KEY_OIL_SERVICE_PROFILE = "oil_service_profile_json"
+        private const val KEY_TOLL_SESSION = "toll_time_check_session_json"
+        private const val KEY_TOLL_CUSTOM_CORRIDORS = "toll_custom_corridors_json"
     }
 }

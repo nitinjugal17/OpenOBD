@@ -28,10 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -425,7 +425,7 @@ private fun LiveAndTestTab(
                             modifier = Modifier.weight(1f).height(48.dp).testTag("battery_scan_ble_button"),
                         ) {
                             Icon(
-                                if (state.isScanning) Icons.Filled.Stop else Icons.Filled.BluetoothSearching,
+                                if (state.isScanning) Icons.Filled.Stop else Icons.AutoMirrored.Filled.BluetoothSearching,
                                 null,
                                 modifier = Modifier.size(16.dp),
                             )

@@ -213,8 +213,8 @@ enum class TelemetryMetric(
             RPM -> raw >= (redlineStart ?: Double.MAX_VALUE)
             COOLANT_TEMP -> raw > 105.0
             BATTERY_VOLT -> {
-                val rpm = snapshot?.rpm ?: 0.0
-                (rpm > 600.0 && (raw < 13.2 || raw > 14.9)) || (rpm == 0.0 && raw < 12.1)
+                val rpm = snapshot?.rpm
+                (rpm != null && rpm > 600.0 && (raw < 13.2 || raw > 14.9)) || (rpm == 0.0 && raw < 12.1)
             }
             STFT, LTFT, COMBINED_TRIM -> abs(raw) > 15.0
             else -> redlineStart != null && raw >= redlineStart

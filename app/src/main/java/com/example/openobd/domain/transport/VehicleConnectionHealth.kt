@@ -58,7 +58,9 @@ object VehicleLinkStatusResolver {
             snap.throttlePercent == null &&
             snap.mapKpa == null &&
             snap.intakeAirTempC == null &&
-            snap.engineLoadPercent == null
+            snap.engineLoadPercent == null &&
+            snap.stftPercent == null &&
+            snap.ltftPercent == null
 
     fun isRealVehicleActive(state: ConnectionState, transportType: TransportType?): Boolean =
         transportType != null &&

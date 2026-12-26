@@ -93,7 +93,7 @@ object VinAndEcuDecoder {
     )
 
     fun parseSupportedMode09Pids(rawResponse: String): Set<Int> {
-        val cleaned = rawResponse.uppercase().replace("SEARCHING...", "").replace(Regex("[^0-9A-F]"), "")
+        val cleaned = rawResponse.uppercase(java.util.Locale.US).replace("SEARCHING...", "").replace(Regex("[^0-9A-F]"), "")
         val idx = cleaned.indexOf("4900")
         if (idx < 0 || cleaned.length < idx + 12) return emptySet()
         // Handle optional frame count byte ("490001XXXXXXXX") or direct ("4900XXXXXXXX")
@@ -116,8 +116,10 @@ object VinAndEcuDecoder {
      */
     fun decodeVinResponse(rawResponse: String): DecodedVinInfo? {
         if (rawResponse.isBlank()) return null
-        val upper = rawResponse.uppercase()
-        if (upper.contains("NO DATA") || upper.contains("UNABLE TO CONNECT") || upper.contains("ERROR")) {
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("NO DATA") || upper.contains("UNABLE TO CONNECT") || upper.contains("ERROR") ||
+            upper.contains("DISCONNECTED") || upper.contains("TIMEOUT") || upper.contains("STOPPED")
+        ) {
             return null
         }
 
@@ -126,14 +128,14 @@ object VinAndEcuDecoder {
             .filter { it in 0x20..0x7E }
             .map { it.toChar() }
             .joinToString("")
-            .uppercase()
+            .uppercase(java.util.Locale.US)
 
         val vinMatch = Regex("[A-HJ-NPR-Z0-9]{17}").find(ascii) ?: return null
         return decodeVinString(vinMatch.value, sourceCommand = "0902")
     }
 
     fun decodeVinString(rawVin: String, sourceCommand: String = "0902"): DecodedVinInfo? {
-        val vin = rawVin.trim().uppercase().filter { it in validVinChars }
+        val vin = rawVin.trim().uppercase(java.util.Locale.US).filter { it in validVinChars }
         if (vin.length != 17) return null
 
         val wmi = vin.substring(0, 3)
@@ -191,8 +193,10 @@ object VinAndEcuDecoder {
 
     fun decodeMode09Ascii(rawResponse: String, pidHex: String): String? {
         if (rawResponse.isBlank()) return null
-        val upper = rawResponse.uppercase()
-        if (upper.contains("NO DATA") || upper.contains("ERROR")) return null
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.contains("DISCONNECTED") ||
+            upper.contains("TIMEOUT") || upper.contains("STOPPED")
+        ) return null
         val bytes = extractMode09AsciiBytes(upper, pidHex)
         val text = bytes
             .filter { it in 0x20..0x7E }
@@ -204,8 +208,10 @@ object VinAndEcuDecoder {
     }
 
     fun decodeMode09Cvn(rawResponse: String): String? {
-        val upper = rawResponse.uppercase()
-        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.trim().startsWith("7F")) {
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.contains("DISCONNECTED") ||
+            upper.contains("TIMEOUT") || upper.contains("STOPPED") || upper.trim().startsWith("7F")
+        ) {
             return null
         }
         val cleaned = upper
@@ -437,12 +443,6 @@ object VinAndEcuDecoder {
     }
 
     private fun stripHeader(rawResponse: String, expectedHeader: String): String? {
-        val cleaned = rawResponse
-            .uppercase()
-            .replace("SEARCHING...", "")
-            .replace(Regex("[^0-9A-F]"), "")
-        val idx = cleaned.indexOf(expectedHeader)
-        if (idx < 0) return null
-        return cleaned.substring(idx + expectedHeader.length)
+        return ObdPidRegistry.extractAllPayloadsAfterHeader(rawResponse, expectedHeader).firstOrNull()
     }
 }

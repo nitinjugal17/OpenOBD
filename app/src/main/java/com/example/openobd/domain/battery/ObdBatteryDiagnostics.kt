@@ -30,12 +30,23 @@ object ObdBatteryParser {
      * Parses `ATRV` output such as `12.6V`, `14.23 V`, `12.6`, etc.
      */
     fun parseAtrvVoltage(raw: String): Double? {
-        val clean = raw.uppercase(Locale.US)
-        if (clean.contains("NO DATA") || clean.contains("ERROR") || clean.contains("UNABLE") || clean.contains("?")) {
+        val clean = raw.trim().uppercase(Locale.US)
+        if (clean.isEmpty() ||
+            clean.contains("NO DATA") ||
+            clean.contains("ERROR") ||
+            clean.contains("UNABLE") ||
+            clean.contains("TIMEOUT") ||
+            clean.contains("DISCONNECTED") ||
+            clean.contains("STOPPED") ||
+            clean.contains("BUFFER FULL") ||
+            clean.contains("BUS INIT") ||
+            clean.contains("ELM327") ||
+            clean.contains("?")
+        ) {
             return null
         }
-        val match = Regex("""(\d{1,2}(?:\.\d{1,3})?)\s*V?""").find(clean) ?: return null
-        val v = match.groupValues[1].toDoubleOrNull() ?: return null
+        val match = Regex("""(?<![A-Z0-9])(\d{1,2}[.,]\d{1,3})\s*V?(?![A-Z0-9])""").find(clean) ?: return null
+        val v = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         return v.takeIf { it in 4.0..20.0 }
     }
 

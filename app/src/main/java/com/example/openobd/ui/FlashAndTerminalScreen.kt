@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -148,6 +149,7 @@ fun FlashAndTerminalScreen(
     onAskAiAssistant: (prompt: String, badge: String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenCustomPids: () -> Unit = {},
 ) {
     BackHandler { onClose() }
 
@@ -168,7 +170,7 @@ fun FlashAndTerminalScreen(
     }
 
     val submitCommand: (String) -> Unit = { raw ->
-        val normalized = raw.trim().uppercase()
+        val normalized = raw.trim().uppercase(java.util.Locale.US)
         if (normalized.isNotEmpty()) {
             val risk = ObdCommandCatalog.classifyCommandRisk(normalized)
             if (risk == CommandRiskLevel.WRITE_CAUTION || risk == CommandRiskLevel.FLASH_CRITICAL) {
@@ -226,6 +228,17 @@ fun FlashAndTerminalScreen(
                             color = if (isConnected) TelemetryEmerald else GunmetalMuted,
                         )
                     }
+                }
+                IconButton(
+                    onClick = onOpenCustomPids,
+                    modifier = Modifier.testTag("terminal_open_custom_pids_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Open custom PID editor",
+                        tint = OfficialCyan,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
                 StatusPill(
                     label = when {

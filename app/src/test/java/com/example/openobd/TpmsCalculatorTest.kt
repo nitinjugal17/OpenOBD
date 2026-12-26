@@ -1,10 +1,13 @@
 package com.example.openobd
 
 import com.example.openobd.domain.tpms.DrivetrainLayout
+import com.example.openobd.domain.tpms.SavedTpmsSensor
 import com.example.openobd.domain.tpms.TireLoadConfig
 import com.example.openobd.domain.tpms.TirePosition
 import com.example.openobd.domain.tpms.TirePressureCalculator
+import com.example.openobd.domain.tpms.TpmsDiscrepancyCategory
 import com.example.openobd.domain.tpms.TpmsFuelType
+import com.example.openobd.domain.tpms.TpmsMonitoringConfig
 import com.example.openobd.domain.tpms.TpmsProtocolParser
 import com.example.openobd.domain.tpms.TpmsSensorReading
 import com.example.openobd.domain.tpms.WheelActionSeverity
@@ -115,5 +118,49 @@ class TpmsCalculatorTest {
         assertEquals(31.9, decoded.pressurePsi, 0.2)
         assertEquals(26.0, decoded.temperatureC, 0.1)
         assertTrue(decoded.isLeaking)
+    }
+
+    @Test
+    fun detectsDiscrepanciesForAxleSpareStaleAndDuplicates() {
+        val now = 1_000_000L
+        val calc = TirePressureCalculator.calculate(
+            TireLoadConfig(
+                placardFrontPsi = 33.0,
+                placardRearPsi = 32.0,
+                tireLoadIndex = 82,
+                cargoKg = 450.0,
+            )
+        )
+        val monCfg = TpmsMonitoringConfig(
+            spareEnabled = true,
+            spareTargetPsi = 36.0,
+            isSpaceSaverSpare = false,
+            maxPressureDeltaPsi = 3.0,
+            maxTempDeltaC = 10.0,
+            staleTimeoutSec = 60,
+            lowBatteryThresholdPct = 20,
+        )
+        val readings = mapOf(
+            TirePosition.FL to TpmsSensorReading(TirePosition.FL, "S1", 33.0, 28.0, 90, timestampMs = now - 5_000L),
+            TirePosition.FR to TpmsSensorReading(TirePosition.FR, "S2", 29.0, 41.0, 15, timestampMs = now - 5_000L), // ΔP=4, ΔT=13, low batt
+            TirePosition.RL to TpmsSensorReading(TirePosition.RL, "S3", 32.0, 27.0, 88, timestampMs = now - 120_000L), // stale
+            TirePosition.RR to TpmsSensorReading(TirePosition.RR, "S4", 32.0, 27.0, 88, timestampMs = now - 5_000L),
+            TirePosition.SPARE to TpmsSensorReading(TirePosition.SPARE, "S5", 24.0, 24.0, 80, timestampMs = now - 5_000L), // critically low + below road avg
+        )
+        val saved = listOf(
+            SavedTpmsSensor("AA:00:00:00:00:01", "RL Main", "S3", TirePosition.RL),
+            SavedTpmsSensor("AA:00:00:00:00:02", "RL Dup", "S3", TirePosition.RL),
+        )
+        val recs = TirePressureCalculator.evaluateWheels(readings, calc, monCfg, now)
+        assertTrue(recs.first { it.position == TirePosition.RL }.isStale)
+        val discs = TirePressureCalculator.detectDiscrepancies(readings, saved, recs, calc, monCfg, now)
+        val cats = discs.map { it.category }.toSet()
+        assertTrue(TpmsDiscrepancyCategory.AXLE_IMBALANCE in cats)
+        assertTrue(TpmsDiscrepancyCategory.TEMP_IMBALANCE in cats)
+        assertTrue(TpmsDiscrepancyCategory.LOW_BATTERY in cats)
+        assertTrue(TpmsDiscrepancyCategory.STALE_SENSOR in cats)
+        assertTrue(TpmsDiscrepancyCategory.SPARE_ALERT in cats)
+        assertTrue(TpmsDiscrepancyCategory.DUPLICATE_SENSOR in cats)
+        assertTrue(TpmsDiscrepancyCategory.OVERLOAD in cats)
     }
 }

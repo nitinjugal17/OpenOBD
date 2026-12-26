@@ -171,3 +171,22 @@ data class ExternalAiResultEntity(
     val checkedStepsJson: String = "[]",
     val pinnedToVehicle: Boolean = true,
 )
+
+@Entity(tableName = "custom_pids")
+data class CustomPidEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val shortName: String = "",
+    val manufacturer: String = "Generic",
+    val commandHex: String,
+    val headerHex: String = "",
+    val expectedResponseHeader: String = "",
+    val equation: String,
+    val unit: String = "",
+    val minValue: Double? = null,
+    val maxValue: Double? = null,
+    val pollingIntervalMs: Long = 1_000L,
+    val enabled: Boolean = true,
+    val notes: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+)

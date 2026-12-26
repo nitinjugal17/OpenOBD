@@ -2,11 +2,16 @@ package com.example.openobd.domain.obd
 
 import com.example.openobd.domain.anomaly.VehicleHealthSnapshot
 import com.example.openobd.domain.transport.ObdTransport
+import com.example.openobd.domain.transport.TransportType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,13 +20,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 
 data class ElmInitReport(
     val adapterVersion: String = "ELM327",
     val protocolDescription: String = "AUTO",
     val supportedPids: Set<Int> = emptySet(),
     val usesAtrvFallback: Boolean = false,
+    val adapterResponded: Boolean = true,
 )
 
 /**
@@ -51,11 +59,70 @@ class Elm327ProtocolEngine(
     val lastRawFrame: StateFlow<String> = _lastRawFrame.asStateFlow()
 
     private val _isAtrvFallback = MutableStateFlow(false)
+    private val pidMissCounts = mutableMapOf<Int, Int>()
+    private val pidBackoffCycles = mutableMapOf<Int, Int>()
+    @Volatile private var lastCommandEndMs: Long = 0L
+    @Volatile private var lastCommandTimedOut: Boolean = false
+    @Volatile var lastPollLinkLost: Boolean = false
+        private set
+    @Volatile var lastPollHadEcuData: Boolean = false
+        private set
+    @Volatile var lastPollTimedOutCount: Int = 0
+        private set
+    @Volatile var lastDtcReadLinkLost: Boolean = false
+        private set
+    @Volatile private var isNonCanProtocol: Boolean = false
+    @Volatile private var activeProtocolCode: String = "0"
+
+    private fun isRealHardware(): Boolean =
+        activeTransport?.device?.transportType != TransportType.SIMULATOR
+
+    private fun isConfirmedNonCanProtocol(dp: String): Boolean =
+        dp.contains("9141", ignoreCase = true) ||
+            dp.contains("14230", ignoreCase = true) ||
+            dp.contains("KWP", ignoreCase = true) ||
+            dp.contains("J1850", ignoreCase = true)
+
+    private suspend fun restoreAdapterState(
+        exitSession: Boolean = false,
+        reenableDtcLogging: Boolean = false,
+        clearCanFilter: Boolean = false,
+        headersOff: Boolean = false,
+        spacesOff: Boolean = false,
+        restoreBroadcastHeader: Boolean = false,
+        restoreProtocol: Boolean = false,
+    ) {
+        if (activeTransport == null) return
+        withContext(NonCancellable) {
+            if (activeTransport == null) return@withContext
+            if (reenableDtcLogging) {
+                runCatching { sendCommand("8501", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (exitSession) {
+                runCatching { sendCommand("1001", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (clearCanFilter) {
+                runCatching { sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (headersOff) {
+                runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (spacesOff) {
+                runCatching { sendCommand("ATS0", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (restoreBroadcastHeader && !isNonCanProtocol) {
+                runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            }
+            if (restoreProtocol) {
+                runCatching { sendCommand("ATSP$activeProtocolCode", timeoutMs = 1_500L, retries = 0) }
+            }
+        }
+    }
 
     fun attachTransport(transport: ObdTransport) {
         detachTransport()
         activeTransport = transport
-        collectorJob = engineScope.launch {
+        collectorJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.incomingData.collect { chunk ->
                 onChunkReceived(chunk)
             }
@@ -69,6 +136,16 @@ class Elm327ProtocolEngine(
         synchronized(responseBuffer) { responseBuffer.setLength(0) }
         pendingResponse?.cancel()
         pendingResponse = null
+        pidMissCounts.clear()
+        pidBackoffCycles.clear()
+        lastCommandEndMs = 0L
+        lastCommandTimedOut = false
+        lastPollLinkLost = false
+        lastPollHadEcuData = false
+        lastPollTimedOutCount = 0
+        lastDtcReadLinkLost = false
+        isNonCanProtocol = false
+        activeProtocolCode = "0"
         _initReport.value = null
         _initStepLog.value = emptyList()
     }
@@ -78,19 +155,111 @@ class Elm327ProtocolEngine(
         engineScope.cancel()
     }
 
+    private fun extractCompleteFrameLocked(): String? {
+        val promptIndex = responseBuffer.indexOf('>')
+        if (promptIndex < 0) return null
+        val rawSegment = responseBuffer.substring(0, promptIndex)
+        val remainder = responseBuffer.substring(promptIndex + 1)
+        responseBuffer.setLength(0)
+        if (remainder.isNotEmpty()) {
+            responseBuffer.append(remainder)
+        }
+        // Preserve line boundaries between multi-ECU frames (e.g. 7E8\r7E9) and command echoes
+        // while trimming blank lines so ObdPidRegistry parses each ECU independently.
+        val complete = rawSegment
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+        _lastRawFrame.value = complete
+        return complete
+    }
+
     private fun onChunkReceived(chunk: String) {
+        if (chunk.isEmpty()) return
+        val cleanedChunk = buildString(chunk.length) {
+            for (ch in chunk) {
+                if (ch == '>' || ch == '\r' || ch == '\n' || ch == '\t' || ch in ' '..'~') {
+                    append(ch)
+                }
+            }
+        }
+        if (cleanedChunk.isEmpty()) return
         synchronized(responseBuffer) {
-            responseBuffer.append(chunk)
-            val promptIndex = responseBuffer.indexOf('>')
-            if (promptIndex >= 0) {
-                val complete = responseBuffer.substring(0, promptIndex)
-                    .replace('\r', ' ')
-                    .replace('\n', ' ')
-                    .trim()
-                responseBuffer.setLength(0)
-                _lastRawFrame.value = complete
+            responseBuffer.append(cleanedChunk)
+            if (responseBuffer.length > 4096) {
+                responseBuffer.delete(0, responseBuffer.length - 2048)
+            }
+            val complete = extractCompleteFrameLocked()
+            if (complete != null) {
                 pendingResponse?.complete(complete)
             }
+        }
+    }
+
+    private fun expectsNonEmptyReply(expectedCommand: String): Boolean {
+        val cmd = expectedCommand.trim().uppercase(java.util.Locale.US)
+        if (cmd.isEmpty()) return false
+        return cmd.startsWith("01") ||
+            cmd.startsWith("02") ||
+            cmd == "03" || cmd == "07" || cmd == "0A" ||
+            cmd.startsWith("09") ||
+            cmd.startsWith("21") ||
+            cmd.startsWith("22") ||
+            cmd.startsWith("AT")
+    }
+
+    private fun isShiftedReply(expectedCommand: String, response: String): Boolean {
+        val cmd = expectedCommand.trim().uppercase(java.util.Locale.US)
+        val upper = response.trim().uppercase(java.util.Locale.US)
+        if (upper.isEmpty() ||
+            upper == "TIMEOUT" ||
+            upper == "DISCONNECTED" ||
+            upper.contains("NO DATA") ||
+            upper.contains("ERROR") ||
+            upper.contains("UNABLE") ||
+            upper.contains("STOPPED") ||
+            upper.contains("BUFFER FULL") ||
+            upper.contains("BUS") ||
+            ObdPidRegistry.isNegativeMode01(upper)
+        ) {
+            return false
+        }
+        val compact = ObdPidRegistry.sanitizeResponse(upper).replace(Regex("[^0-9A-F]"), "")
+        val staleObdRegex = Regex("""(?:41|61)[0-9A-F]{2}|62[0-9A-F]{4}""")
+        return when {
+            cmd.length == 4 && cmd.startsWith("01") -> {
+                val expectedHeader = "41${cmd.substring(2)}"
+                !compact.contains(expectedHeader) && staleObdRegex.containsMatchIn(compact)
+            }
+            cmd.length == 4 && cmd.startsWith("21") -> {
+                val expectedHeader = "61${cmd.substring(2)}"
+                !compact.contains(expectedHeader) && staleObdRegex.containsMatchIn(compact)
+            }
+            cmd.length == 6 && cmd.startsWith("22") -> {
+                val expectedHeader = "62${cmd.substring(2)}"
+                !compact.contains(expectedHeader) && staleObdRegex.containsMatchIn(compact)
+            }
+            cmd.startsWith("AT") -> {
+                if (cmd == "ATRV" && Regex("""\d{1,2}(?:\.\d{1,2})?\s*V""").containsMatchIn(upper)) {
+                    return false
+                }
+                if (upper == "OK" ||
+                    upper.contains("ELM") ||
+                    upper.contains("AUTO") ||
+                    upper.contains("ISO") ||
+                    upper.contains("CAN") ||
+                    upper.contains("SAE") ||
+                    upper.contains("KWP") ||
+                    upper.contains("J1850")
+                ) {
+                    return false
+                }
+                Regex("""(?:^|7E[8-F])(?:41|61|62)[0-9A-F]{2,}""").containsMatchIn(compact)
+            }
+            else -> false
         }
     }
 
@@ -100,29 +269,136 @@ class Elm327ProtocolEngine(
         retries: Int = maxRetries,
     ): String = commandMutex.withLock {
         val transport = activeTransport ?: return@withLock "DISCONNECTED"
+        val realHw = isRealHardware()
         var attempt = 0
         var lastResult = ""
         while (attempt <= retries) {
-            val deferred = CompletableDeferred<String>()
+            if (realHw) {
+                val minGap = if (lastCommandTimedOut) 280L else 60L
+                val elapsed = System.currentTimeMillis() - lastCommandEndMs
+                if (elapsed in 0L until minGap) {
+                    delay(minGap - elapsed)
+                }
+            }
+            val initialDeferred = CompletableDeferred<String>()
+            var activeDeferred = initialDeferred
             synchronized(responseBuffer) {
                 responseBuffer.setLength(0)
-                pendingResponse = deferred
+                pendingResponse = initialDeferred
+            }
+            fun rearmForNextFrame(): CompletableDeferred<String> {
+                val next = CompletableDeferred<String>()
+                activeDeferred = next
+                synchronized(responseBuffer) {
+                    pendingResponse = next
+                    val nextComplete = extractCompleteFrameLocked()
+                    if (nextComplete != null) {
+                        next.complete(nextComplete)
+                    }
+                }
+                return next
+            }
+            suspend fun drainAfterTimeout() {
+                synchronized(responseBuffer) {
+                    if (pendingResponse === activeDeferred) pendingResponse = null
+                }
+                if (realHw) {
+                    delay(220L)
+                    synchronized(responseBuffer) {
+                        responseBuffer.setLength(0)
+                    }
+                }
             }
             try {
-                transport.sendCommand(command)
-                val result = withTimeoutOrNull(timeoutMs) { deferred.await() } ?: "TIMEOUT"
+                try {
+                    val sent = withTimeoutOrNull(timeoutMs.coerceAtLeast(1_200L)) {
+                        transport.sendCommand(command)
+                        true
+                    }
+                    if (sent == null) {
+                        lastCommandTimedOut = true
+                        drainAfterTimeout()
+                        lastCommandEndMs = System.currentTimeMillis()
+                        lastResult = "TIMEOUT"
+                        if (attempt == retries) return@withLock "TIMEOUT"
+                        delay(120L)
+                        attempt++
+                        continue
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    lastCommandTimedOut = true
+                    drainAfterTimeout()
+                    lastCommandEndMs = System.currentTimeMillis()
+                    lastResult = "TIMEOUT"
+                    if (attempt == retries) return@withLock "TIMEOUT"
+                    delay(120L)
+                    attempt++
+                    continue
+                } catch (_: IOException) {
+                    lastCommandEndMs = System.currentTimeMillis()
+                    lastCommandTimedOut = false
+                    return@withLock "DISCONNECTED"
+                } catch (c: CancellationException) {
+                    throw c
+                }
+
+                // Wait for reply, discarding up to 2 stray empty '>' prompts and up to 3
+                // stale/shifted OBD frames left over from prior timeouts or clone UART lag.
+                val deadlineMs = System.currentTimeMillis() + timeoutMs
+                var result = "TIMEOUT"
+                var drainedShifted = 0
+                var drainedEmpty = 0
+                val expectNonEmpty = expectsNonEmptyReply(command)
+                while (true) {
+                    val frame = if (activeDeferred.isCompleted) {
+                        activeDeferred.await()
+                    } else {
+                        val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                        if (remaining <= 0L) {
+                            result = "TIMEOUT"
+                            break
+                        }
+                        withTimeoutOrNull(remaining) { activeDeferred.await() }
+                    }
+                    if (frame == null) {
+                        result = "TIMEOUT"
+                        break
+                    }
+                    if (frame.isEmpty() && expectNonEmpty && drainedEmpty < 2) {
+                        drainedEmpty++
+                        rearmForNextFrame()
+                        continue
+                    }
+                    if (drainedShifted < 3 && isShiftedReply(command, frame)) {
+                        drainedShifted++
+                        rearmForNextFrame()
+                        continue
+                    }
+                    result = frame
+                    break
+                }
+                if (result == "TIMEOUT") {
+                    lastCommandTimedOut = true
+                    drainAfterTimeout()
+                } else {
+                    lastCommandTimedOut = false
+                }
+                lastCommandEndMs = System.currentTimeMillis()
                 lastResult = result
                 val upper = result.uppercase(java.util.Locale.US)
                 val shouldRetry = (upper.contains("BUS INIT") && upper.contains("ERROR")) ||
+                    upper.contains("BUS BUSY") ||
                     upper == "NO DATA" ||
-                    upper.contains("UNABLE TO CONNECT")
+                    upper.contains("UNABLE TO CONNECT") ||
+                    upper.contains("BUFFER FULL") ||
+                    upper == "STOPPED"
                 if (!shouldRetry || attempt == retries) {
                     return@withLock result
                 }
-                delay(180L)
+                delay(if (upper.contains("BUFFER FULL")) 260L else 180L)
             } finally {
                 synchronized(responseBuffer) {
-                    if (pendingResponse === deferred) pendingResponse = null
+                    if (pendingResponse === activeDeferred) pendingResponse = null
                 }
             }
             attempt++
@@ -141,9 +417,17 @@ class Elm327ProtocolEngine(
             _initStepLog.value = steps.toList()
         }
 
-        val version = sendCommand("ATZ", timeoutMs = 3_000L, retries = 0)
-            .ifBlank { "ELM327" }
+        var version = sendCommand("ATZ", timeoutMs = 3_500L, retries = 0)
+        if (isRealHardware() && (version.isBlank() || version.equals("TIMEOUT", ignoreCase = true))) {
+            delay(350L)
+            version = sendCommand("ATZ", timeoutMs = 3_500L, retries = 0)
+        }
+        version = version.ifBlank { "ELM327" }
         log("ATZ → $version")
+        if (isRealHardware()) {
+            // Allow Konnwei KW90x / SK201 clones to finish resetting before ATE0
+            delay(450L)
+        }
 
         val echo = sendCommand("ATE0")
         log("ATE0 → $echo")
@@ -157,24 +441,66 @@ class Elm327ProtocolEngine(
         val proto = sendCommand("ATSP0")
         log("ATSP0 → $proto")
 
+        if (isRealHardware()) {
+            // Ensure clean CAN/header state in case a cheap clone skipped full ATZ reset
+            runCatching { sendCommand("ATH0", timeoutMs = 1_200L, retries = 0) }
+            runCatching { sendCommand("ATCAF1", timeoutMs = 1_200L, retries = 0) }
+            runCatching { sendCommand("ATAT1", timeoutMs = 1_200L, retries = 0) }
+            val probeDp = runCatching { sendCommand("ATDP", timeoutMs = 1_000L, retries = 0) }.getOrDefault("")
+            isNonCanProtocol = isConfirmedNonCanProtocol(probeDp)
+            if (!isNonCanProtocol) {
+                runCatching { sendCommand("ATSH7DF", timeoutMs = 1_200L, retries = 0) }
+            }
+        } else {
+            isNonCanProtocol = false
+        }
+        activeProtocolCode = "0"
+
         val supported = mutableSetOf<Int>()
-        val p00 = sendCommand("0100", timeoutMs = 3_000L, retries = 1)
+        val p00Timeout = if (isRealHardware()) 5_500L else 3_000L
+        val p00Retries = if (isRealHardware()) 2 else 1
+        var p00 = sendCommand("0100", timeoutMs = p00Timeout, retries = p00Retries)
         supported.addAll(ObdPidRegistry.parseSupportedPidsBitmask(0x00, p00))
+        if (isRealHardware() && supported.isEmpty() && !p00.equals("DISCONNECTED", ignoreCase = true)) {
+            delay(400L)
+            p00 = sendCommand("0100", timeoutMs = 4_000L, retries = 0)
+            supported.addAll(ObdPidRegistry.parseSupportedPidsBitmask(0x00, p00))
+        }
+        if (isRealHardware() && supported.isEmpty() && !p00.equals("DISCONNECTED", ignoreCase = true)) {
+            // Many ELM clones stall in ATSP0 auto-search; try ISO 15765-4 CAN 11-bit/500kbps directly.
+            val sp6 = sendCommand("ATSP6", timeoutMs = 1_500L, retries = 0)
+            if (!sp6.equals("DISCONNECTED", ignoreCase = true)) {
+                val p00Can = sendCommand("0100", timeoutMs = 4_000L, retries = 0)
+                val canBits = ObdPidRegistry.parseSupportedPidsBitmask(0x00, p00Can)
+                if (canBits.isNotEmpty()) {
+                    p00 = p00Can
+                    activeProtocolCode = "6"
+                    isNonCanProtocol = false
+                    supported.addAll(canBits)
+                    log("ATSP6 fallback → locked CAN 11/500 (${canBits.size} PIDs)")
+                } else {
+                    // Restore auto-search if CAN 11/500 did not answer (e.g. older ISO-9141/KWP or ignition off)
+                    runCatching { sendCommand("ATSP0", timeoutMs = 1_500L, retries = 0) }
+                }
+            }
+        }
         log("0100 → ${supported.size} PIDs advertised")
 
         if (0x20 in supported) {
-            val p20 = sendCommand("0120")
+            val p20 = sendCommand("0120", timeoutMs = 3_000L, retries = 1)
             supported.addAll(ObdPidRegistry.parseSupportedPidsBitmask(0x20, p20))
         }
         if (0x40 in supported) {
-            val p40 = sendCommand("0140")
+            val p40 = sendCommand("0140", timeoutMs = 3_000L, retries = 1)
             supported.addAll(ObdPidRegistry.parseSupportedPidsBitmask(0x40, p40))
         }
 
-        // If ECU did not return a bitmask (older adapter quirk), fall back to querying core PIDs
-        if (supported.isEmpty()) {
+        // If ECU did not return a full bitmask (slow auto-search, partial TCM reply, or clone quirk),
+        // fall back to probing core PIDs; genuinely unsupported ones back off automatically.
+        val coreSupportedCount = PidId.entries.count { it.pidByte in supported }
+        if (supported.isEmpty() || (isRealHardware() && coreSupportedCount < 4)) {
             supported.addAll(PidId.entries.map { it.pidByte })
-            log("Fallback → polling core PID list")
+            log("Fallback → probing core PID list")
         }
 
         val useAtrv = 0x42 !in supported
@@ -184,39 +510,184 @@ class Elm327ProtocolEngine(
         }
 
         val dp = sendCommand("ATDP", retries = 0)
+        if (dp.isNotBlank() && !dp.equals("TIMEOUT", ignoreCase = true) && !dp.equals("DISCONNECTED", ignoreCase = true)) {
+            isNonCanProtocol = isConfirmedNonCanProtocol(dp)
+        }
+        val rawReplies = listOf(version, echo, lf, spaces, proto, p00, dp)
+        val adapterResponded = rawReplies.any { r ->
+            val u = r.trim().uppercase(java.util.Locale.US)
+            u.isNotEmpty() && u != "TIMEOUT" && u != "DISCONNECTED"
+        }
+        if (!adapterResponded) {
+            log("Warning → adapter did not reply to AT/OBD init commands")
+        }
         val report = ElmInitReport(
             adapterVersion = version.take(36),
             protocolDescription = dp.ifBlank { "AUTO" }.take(40),
             supportedPids = supported,
             usesAtrvFallback = useAtrv,
+            adapterResponded = adapterResponded,
         )
         _initReport.value = report
         return report
     }
 
-    suspend fun pollSnapshot(supportedPids: Set<Int>, timestampMs: Long = System.currentTimeMillis()): VehicleHealthSnapshot {
+    /**
+     * Lightweight in-place recovery when an adapter stays BLE/SPP connected but stops returning
+     * valid ECU PIDs (e.g. stuck ATSH header, stalled ELM parser, or post-timeout desync).
+     */
+    suspend fun recoverBusSync(): Boolean {
+        val transport = activeTransport ?: return false
+        if (transport.device.transportType == TransportType.SIMULATOR) return true
+        synchronized(responseBuffer) { responseBuffer.setLength(0) }
+        val wake = sendCommand("AT", timeoutMs = 1_200L, retries = 0)
+        if (wake.equals("DISCONNECTED", ignoreCase = true)) {
+            lastPollLinkLost = true
+            return false
+        }
+        sendCommand("ATE0", timeoutMs = 1_200L, retries = 0)
+        sendCommand("ATH0", timeoutMs = 1_200L, retries = 0)
+        sendCommand("ATCAF1", timeoutMs = 1_200L, retries = 0)
+        if (!isNonCanProtocol) {
+            sendCommand("ATSH7DF", timeoutMs = 1_200L, retries = 0)
+        }
+        val p00 = sendCommand("0100", timeoutMs = 3_500L, retries = 1)
+        if (p00.equals("DISCONNECTED", ignoreCase = true)) {
+            lastPollLinkLost = true
+            return false
+        }
+        val bits = ObdPidRegistry.parseSupportedPidsBitmask(0x00, p00)
+        if (bits.isNotEmpty()) {
+            pidBackoffCycles.clear()
+            pidMissCounts.clear()
+            return true
+        }
+        // Only treat bus as recovered if a real Mode 01 PID decodes cleanly (never CAN ERROR / ? / OK)
+        for (probePid in listOf(PidId.RPM, PidId.COOLANT_TEMP, PidId.SPEED)) {
+            val probeResp = sendCommand(probePid.command, timeoutMs = 2_000L, retries = 0)
+            if (probeResp.equals("DISCONNECTED", ignoreCase = true)) {
+                lastPollLinkLost = true
+                return false
+            }
+            if (ObdPidRegistry.parseDouble(probePid, probeResp) != null) {
+                pidBackoffCycles.clear()
+                pidMissCounts.clear()
+                return true
+            }
+        }
+        return false
+    }
+
+    suspend fun pollSnapshot(
+        supportedPids: Set<Int>,
+        timestampMs: Long = System.currentTimeMillis(),
+        includeSlowPids: Boolean = true,
+    ): VehicleHealthSnapshot {
+        var consecutiveTimeouts = 0
+        var totalTimeouts = 0
+        var linkLost = false
+        val realHw = isRealHardware()
+        val pollTimeoutMs = if (realHw) 2_200L else defaultTimeoutMs
+
         suspend fun queryPid(pid: PidId): Double? {
+            if (linkLost || consecutiveTimeouts >= 3) return null
             if (supportedPids.isNotEmpty() && pid.pidByte !in supportedPids) return null
-            val resp = sendCommand(pid.command, retries = 0)
-            return ObdPidRegistry.parseDouble(pid, resp)
+            if (realHw) {
+                val backoff = pidBackoffCycles[pid.pidByte] ?: 0
+                if (backoff > 0) {
+                    pidBackoffCycles[pid.pidByte] = backoff - 1
+                    return null
+                }
+            }
+            val resp = sendCommand(pid.command, timeoutMs = pollTimeoutMs, retries = 0)
+            val upper = resp.uppercase(java.util.Locale.US)
+            when {
+                upper == "DISCONNECTED" -> {
+                    linkLost = true
+                    return null
+                }
+                upper == "TIMEOUT" -> {
+                    consecutiveTimeouts++
+                    totalTimeouts++
+                    if (realHw) {
+                        val misses = (pidMissCounts[pid.pidByte] ?: 0) + 1
+                        pidMissCounts[pid.pidByte] = misses
+                        // Transient timeouts get a short 2-cycle pause, never a 10-cycle exile
+                        if (misses >= 3 && pid != PidId.RPM && pid != PidId.SPEED) {
+                            pidBackoffCycles[pid.pidByte] = 2
+                        }
+                    }
+                    return null
+                }
+                upper == "NO DATA" || upper.contains("UNABLE") || ObdPidRegistry.isNegativeMode01(resp) -> {
+                    consecutiveTimeouts = 0
+                    if (realHw) {
+                        val misses = (pidMissCounts[pid.pidByte] ?: 0) + 1
+                        pidMissCounts[pid.pidByte] = misses
+                        if (misses >= 3 && pid != PidId.RPM && pid != PidId.SPEED) {
+                            pidBackoffCycles[pid.pidByte] = 4
+                        }
+                    }
+                    return null
+                }
+                else -> {
+                    consecutiveTimeouts = 0
+                    val parsed = ObdPidRegistry.parseDouble(pid, resp)
+                    if (parsed != null) {
+                        pidMissCounts[pid.pidByte] = 0
+                        pidBackoffCycles[pid.pidByte] = 0
+                    } else if (realHw) {
+                        val misses = (pidMissCounts[pid.pidByte] ?: 0) + 1
+                        pidMissCounts[pid.pidByte] = misses
+                        if (misses >= 3 && pid != PidId.RPM && pid != PidId.SPEED) {
+                            pidBackoffCycles[pid.pidByte] = 3
+                        }
+                    }
+                    return parsed
+                }
+            }
         }
 
+        // Fast PIDs queried every cycle
         val rpm = queryPid(PidId.RPM)
         val speed = queryPid(PidId.SPEED)
-        val coolant = queryPid(PidId.COOLANT_TEMP)
-        val iat = queryPid(PidId.IAT)
         val maf = queryPid(PidId.MAF)
         val throttle = queryPid(PidId.THROTTLE)
         val load = queryPid(PidId.ENGINE_LOAD)
-        val stft = queryPid(PidId.STFT_BANK1)
-        val ltft = queryPid(PidId.LTFT_BANK1)
         val map = queryPid(PidId.MAP)
-        val voltage = if (_isAtrvFallback.value || 0x42 !in supportedPids) {
-            ObdPidRegistry.parseAtrvVoltage(sendCommand("ATRV", retries = 0))
+
+        // Slow-changing PIDs queried every cycle by default (or every 2nd cycle on real HW to reduce BLE saturation)
+        val coolant = if (includeSlowPids) queryPid(PidId.COOLANT_TEMP) else null
+        val iat = if (includeSlowPids) queryPid(PidId.IAT) else null
+        val stft = if (includeSlowPids) queryPid(PidId.STFT_BANK1) else null
+        val ltft = if (includeSlowPids) queryPid(PidId.LTFT_BANK1) else null
+        val voltage = if (!includeSlowPids || linkLost) {
+            null
+        } else if (_isAtrvFallback.value || 0x42 !in supportedPids || consecutiveTimeouts >= 3) {
+            val rawV = sendCommand("ATRV", timeoutMs = pollTimeoutMs, retries = 0)
+            if (rawV.equals("DISCONNECTED", ignoreCase = true)) {
+                linkLost = true
+                null
+            } else {
+                ObdPidRegistry.parseAtrvVoltage(rawV)
+            }
         } else {
             queryPid(PidId.CONTROL_MODULE_VOLTAGE)
-                ?: ObdPidRegistry.parseAtrvVoltage(sendCommand("ATRV", retries = 0))
+                ?: if (!linkLost) {
+                    val rawV = sendCommand("ATRV", timeoutMs = pollTimeoutMs, retries = 0)
+                    if (rawV.equals("DISCONNECTED", ignoreCase = true)) {
+                        linkLost = true
+                        null
+                    } else {
+                        ObdPidRegistry.parseAtrvVoltage(rawV)
+                    }
+                } else null
         }
+
+        lastPollLinkLost = linkLost
+        lastPollTimedOutCount = totalTimeouts
+        lastPollHadEcuData = rpm != null || speed != null || coolant != null || iat != null ||
+            maf != null || throttle != null || load != null || stft != null || ltft != null || map != null
 
         return VehicleHealthSnapshot(
             timestampMs = timestampMs,
@@ -249,11 +720,8 @@ class Elm327ProtocolEngine(
         }
         fun parseBytes(raw: String?, prefix: String): List<Int>? {
             if (raw == null) return null
-            val clean = raw.uppercase(java.util.Locale.US).replace(Regex("[^0-9A-F]"), "")
-            val idx = clean.indexOf(prefix)
-            if (idx < 0) return null
-            val rest = clean.substring(idx + prefix.length)
-            return rest.chunked(2).filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) }
+            val payload = ObdPidRegistry.extractAllPayloadsAfterHeader(raw, prefix).firstOrNull() ?: return null
+            return payload.chunked(2).filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) }
         }
 
         val egt1 = rawIfSupported(0x78, "0178")?.let { DpfDecoder.decodeEgtTempC(it) }
@@ -280,8 +748,13 @@ class Elm327ProtocolEngine(
 
     suspend fun readAllDtcs(): List<DtcRecord> {
         val all = mutableListOf<DtcRecord>()
+        lastDtcReadLinkLost = false
         for (mode in DtcMode.entries) {
             val raw = sendCommand(mode.command, timeoutMs = 3_000L, retries = 1)
+            if (raw.equals("DISCONNECTED", ignoreCase = true)) {
+                lastDtcReadLinkLost = true
+                break
+            }
             all.addAll(DtcDecoder.decodeResponse(mode, raw))
         }
         return all
@@ -381,7 +854,7 @@ class Elm327ProtocolEngine(
             val hdrResp = sendCommand("0100", timeoutMs = 3_000L, retries = 0)
             VinAndEcuDecoder.parseDetectedCanModules(hdrResp)
         } finally {
-            runCatching { sendCommand("ATH0", retries = 0) }
+            restoreAdapterState(headersOff = true)
         }
 
         // Safely read optional UDS hardware/software identifiers (read-only 0x22, restores ATSH7DF)
@@ -394,7 +867,7 @@ class Elm327ProtocolEngine(
             swVer = decodeUdsDidAscii("22F188", "62F188")
             archVer = decodeUdsDidAscii("22F189", "62F189")
         } finally {
-            runCatching { sendCommand("ATSH7DF", retries = 0) }
+            restoreAdapterState(restoreBroadcastHeader = true)
         }
 
         // Fast software-based ECU bus reliability & voltage stability sweep (4 pings)
@@ -407,10 +880,16 @@ class Elm327ProtocolEngine(
             val t0 = System.nanoTime()
             val resp = sendCommand("0100", timeoutMs = 2_000L, retries = 0)
             val rttMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
-            val ok = resp.isNotBlank() &&
-                !resp.contains("ERROR", ignoreCase = true) &&
-                !resp.contains("UNABLE", ignoreCase = true) &&
-                !resp.contains("NO DATA", ignoreCase = true)
+            if (resp.equals("DISCONNECTED", ignoreCase = true)) break
+            val upper = resp.uppercase(java.util.Locale.US)
+            val ok = upper.isNotBlank() &&
+                upper != "TIMEOUT" &&
+                upper != "STOPPED" &&
+                !upper.contains("ERROR") &&
+                !upper.contains("UNABLE") &&
+                !upper.contains("NO DATA") &&
+                !upper.contains("BUS") &&
+                ObdPidRegistry.parseSupportedPidsBitmask(0x00, resp).isNotEmpty()
             if (ok) {
                 successCount++
                 latencies.add(rttMs)
@@ -658,6 +1137,10 @@ class Elm327ProtocolEngine(
             supported.addAll(PidId.entries.map { it.pidByte })
         }
         val dp = sendCommand("ATDP", retries = 0).ifBlank { option.label }.take(48)
+        activeProtocolCode = option.code.ifBlank { "0" }
+        if (dp.isNotBlank() && !dp.equals("TIMEOUT", ignoreCase = true) && !dp.equals("DISCONNECTED", ignoreCase = true)) {
+            isNonCanProtocol = isConfirmedNonCanProtocol(dp)
+        }
         val prev = _initReport.value
         val updated = ElmInitReport(
             adapterVersion = prev?.adapterVersion ?: "ELM327",
@@ -685,7 +1168,7 @@ class Elm327ProtocolEngine(
                 else -> EcuLockCapability.GATEWAY_READ_ONLY to null
             }
         } finally {
-            runCatching { sendCommand("ATSH7DF", retries = 0) }
+            restoreAdapterState(restoreBroadcastHeader = true)
         }
     }
 
@@ -700,7 +1183,7 @@ class Elm327ProtocolEngine(
             val ok = resp.replace(" ", "").contains(expectedAckPrefix.uppercase(java.util.Locale.US))
             ok to resp
         } finally {
-            runCatching { sendCommand("ATSH7DF", retries = 0) }
+            restoreAdapterState(restoreBroadcastHeader = true)
         }
     }
 
@@ -713,6 +1196,46 @@ class Elm327ProtocolEngine(
         if (tx.isEmpty()) return "" to ""
         val rx = sendCommand(tx, timeoutMs = timeoutMs, retries = 0)
         return tx to rx
+    }
+
+    /**
+     * Polls a user-defined proprietary manufacturer PID.
+     * Switches CAN TX header via `ATSH<header>` when specified and ALWAYS restores `ATSH7DF`
+     * in `finally` so standard Mode 01 live dashboard polling is never left on a module header.
+     */
+    suspend fun pollCustomPid(
+        def: CustomPidDefinition,
+        previousHistory: List<Double> = emptyList(),
+        timeoutMs: Long = 2_200L,
+    ): CustomPidReading {
+        val cmd = def.normalizedCommand
+        if (cmd.isEmpty()) {
+            return CustomPidReading(
+                pidId = def.id,
+                rawResponse = "",
+                extractedBytesHex = "",
+                value = null,
+                formattedValue = "--",
+                errorMessage = "Empty command hex",
+                history = previousHistory,
+            )
+        }
+        val hdr = def.normalizedHeader
+        val switchedHeader = hdr.isNotEmpty() && hdr != "7DF"
+        val rx = try {
+            if (switchedHeader) {
+                val hdrReply = sendCommand("ATSH$hdr", timeoutMs = 1_200L, retries = 0)
+                if (hdrReply.equals("DISCONNECTED", ignoreCase = true)) {
+                    return CustomPidProtocolParser.decodeResponse(def, "DISCONNECTED", previousHistory)
+                }
+            }
+            sendCommand(cmd, timeoutMs = timeoutMs, retries = 0)
+        } finally {
+            if (switchedHeader) {
+                restoreAdapterState(restoreBroadcastHeader = true)
+            }
+        }
+        return CustomPidProtocolParser.decodeResponse(def, rx, previousHistory)
     }
 
     /**
@@ -745,8 +1268,7 @@ class Elm327ProtocolEngine(
                 summaryParts.add("Security Seed (2701): ${ObdCommandCatalog.decodeResponseAssistant("2701", seedResp)}")
             }
         } finally {
-            runCatching { sendCommand("1001", timeoutMs = 1_500L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", retries = 0) }
+            restoreAdapterState(exitSession = true, restoreBroadcastHeader = true)
         }
 
         return UdsBootloaderProbeResult(
@@ -854,9 +1376,7 @@ class Elm327ProtocolEngine(
             emit(1.0f, FlashStage("ECU Reset & Verify", "1101 / 0904", FlashStageStatus.DONE, "Cal: ${postCalId ?: calTag} · CVN: ${postCvn ?: firmware.crc32Hex}"))
             ok = true
         } finally {
-            runCatching { sendCommand("8501", timeoutMs = 1_200L, retries = 0) }
-            runCatching { sendCommand("1001", timeoutMs = 1_200L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", retries = 0) }
+            restoreAdapterState(exitSession = true, reenableDtcLogging = true, restoreBroadcastHeader = true)
         }
         return Triple(ok, postCalId, postCvn)
     }
@@ -901,6 +1421,16 @@ class Elm327ProtocolEngine(
                 val result = if (target.supportsObdModes) {
                     sendCommand("ATSH7DF", timeoutMs = 1_200L, retries = 0)
                     val dtcs = readAllDtcs()
+                    if (lastDtcReadLinkLost) {
+                        states[i] = EcuModuleScanResult(
+                            module = target,
+                            status = EcuModuleScanStatus.NO_RESPONSE,
+                            findings = emptyList(),
+                            responseMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L),
+                            rawSummary = "OBD link lost during scan",
+                        )
+                        break
+                    }
                     val findings = dtcs.map { dtc ->
                         val (sev, advice) = DtcSeverityClassifier.classify(dtc, target.id)
                         ModuleDtcFinding(target.id, target.name, dtc, sev, advice)
@@ -913,14 +1443,26 @@ class Elm327ProtocolEngine(
                         rawSummary = "Modes 03/07/0A · ${findings.size} code(s)",
                     )
                 } else {
-                    sendCommand("ATSH${target.txHeader}", timeoutMs = 1_000L, retries = 0)
+                    val hdrRx = sendCommand("ATSH${target.txHeader}", timeoutMs = 1_000L, retries = 0)
+                    if (hdrRx.equals("DISCONNECTED", ignoreCase = true)) {
+                        states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
+                        break
+                    }
                     val raw19 = sendCommand("190209", timeoutMs = 1_300L, retries = 0)
+                    if (raw19.equals("DISCONNECTED", ignoreCase = true)) {
+                        states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
+                        break
+                    }
                     val upper19 = raw19.uppercase(java.util.Locale.US).replace(" ", "")
                     val responded19 = upper19.contains("5902")
                     val rawFallback = if (!responded19 && (upper19.isBlank() || upper19.contains("NODATA") || upper19.contains("7F19"))) {
                         sendCommand("03", timeoutMs = 1_000L, retries = 0)
                     } else {
                         ""
+                    }
+                    if (rawFallback.equals("DISCONNECTED", ignoreCase = true)) {
+                        states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
+                        break
                     }
                     val upperFb = rawFallback.uppercase(java.util.Locale.US).replace(" ", "")
                     val positiveFb = upperFb.contains("43") && !upperFb.startsWith("7F") &&
@@ -956,7 +1498,7 @@ class Elm327ProtocolEngine(
                 onProgress(buildReport(isScanning = true, activeName = target.name, doneCount = i + 1))
             }
         } finally {
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            restoreAdapterState(restoreBroadcastHeader = true)
         }
 
         val finalReport = buildReport(
@@ -1031,7 +1573,7 @@ class Elm327ProtocolEngine(
                     if (outletTemp == null) outletTemp = udsTemps.second
                 }
             } finally {
-                runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+                restoreAdapterState(restoreBroadcastHeader = true)
             }
         }
 
@@ -1186,6 +1728,9 @@ class Elm327ProtocolEngine(
             for (cycle in 1..6) {
                 delay(280L)
                 val pollResp = sendCommand("31030F01", timeoutMs = 1_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
+                if (pollResp == "DISCONNECTED" || pollResp.startsWith("7F")) {
+                    break
+                }
                 val liveSnap = readDpfSnapshot(knownFuelTypeLabel = "Diesel", knownCompressionIgnition = true)
                 after = liveSnap
                 peakTemp = maxOf(peakTemp, liveSnap.inletTempC ?: 0.0, liveSnap.outletTempC ?: 0.0)
@@ -1205,8 +1750,7 @@ class Elm327ProtocolEngine(
                 snap = after,
             )
         } finally {
-            runCatching { sendCommand("1001", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            restoreAdapterState(exitSession = true, restoreBroadcastHeader = true)
         }
 
         // Step 5: Post-cleanup verification
@@ -1263,8 +1807,7 @@ class Elm327ProtocolEngine(
                 false to "Reset rejected or unsupported by ECU ($resp)."
             }
         } finally {
-            runCatching { sendCommand("1001", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            restoreAdapterState(exitSession = true, restoreBroadcastHeader = true)
         }
     }
 
@@ -1351,7 +1894,7 @@ class Elm327ProtocolEngine(
                     }
                 }
             } finally {
-                runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
+                restoreAdapterState(headersOff = true)
             }
 
             val allTargets = modules + extraModules
@@ -1362,11 +1905,17 @@ class Elm327ProtocolEngine(
             val ecmStart = System.currentTimeMillis()
             var ecmDecoded = 0
             var ecmUndecoded = 0
+            var linkLostDuringSensorScan = false
             for (pid in queryPids) {
+                if (linkLostDuringSensorScan) break
                 val cmd = "01%02X".format(pid)
                 completedSteps++
                 emit(true, completedSteps.toFloat() / totalSteps.coerceAtLeast(1), "ECM • $cmd")
                 val raw = sendCommand(cmd, timeoutMs = 1_200L, retries = 0)
+                if (raw.equals("DISCONNECTED", ignoreCase = true)) {
+                    linkLostDuringSensorScan = true
+                    break
+                }
                 val record = ComprehensiveSensorCatalog.decodeMode01(ecmTarget, pid, raw, unitSystem)
                 if (record != null) {
                     sensors.add(record)
@@ -1375,7 +1924,8 @@ class Elm327ProtocolEngine(
             }
 
             // Include ATRV adapter battery voltage readout
-            val atrvRaw = sendCommand("ATRV", timeoutMs = 1_200L, retries = 0)
+            val atrvRaw = if (linkLostDuringSensorScan) "DISCONNECTED" else sendCommand("ATRV", timeoutMs = 1_200L, retries = 0)
+            if (atrvRaw.equals("DISCONNECTED", ignoreCase = true)) linkLostDuringSensorScan = true
             val atrvVal = ObdPidRegistry.parseAtrvVoltage(atrvRaw)
             if (atrvVal != null) {
                 sensors.add(
@@ -1403,17 +1953,26 @@ class Elm327ProtocolEngine(
 
             // 4. Probe read-only UDS 0x22 DIDs on every module unit
             for (target in allTargets) {
+                if (linkLostDuringSensorScan) break
                 val unitStart = System.currentTimeMillis()
                 var uDecoded = if (target.id == ecmTarget.id) ecmDecoded else 0
                 var uUndecoded = if (target.id == ecmTarget.id) ecmUndecoded else 0
                 var responded = target.id == ecmTarget.id && (ecmDecoded + ecmUndecoded) > 0
 
-                sendCommand("ATSH${target.txHeader}", timeoutMs = 1_000L, retries = 0)
+                val hdrRx = sendCommand("ATSH${target.txHeader}", timeoutMs = 1_000L, retries = 0)
+                if (hdrRx.equals("DISCONNECTED", ignoreCase = true)) {
+                    linkLostDuringSensorScan = true
+                    break
+                }
                 val dids = ComprehensiveSensorCatalog.udsProbeDidsForUnit(target.id)
                 for (did in dids) {
                     completedSteps++
                     emit(true, completedSteps.toFloat() / totalSteps.coerceAtLeast(1), "${target.id} • 22$did")
                     val raw = sendCommand("22$did", timeoutMs = 1_100L, retries = 0)
+                    if (raw.equals("DISCONNECTED", ignoreCase = true)) {
+                        linkLostDuringSensorScan = true
+                        break
+                    }
                     val rec = ComprehensiveSensorCatalog.decodeUdsDid(target, did, raw, unitSystem)
                     if (rec != null) {
                         responded = true
@@ -1450,8 +2009,7 @@ class Elm327ProtocolEngine(
                 )
             }
         } finally {
-            runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
+            restoreAdapterState(headersOff = true, restoreBroadcastHeader = true)
         }
 
         val finalReport = AllUnitsSensorReport(
@@ -1549,11 +2107,13 @@ class Elm327ProtocolEngine(
                 error = e.message,
             )
         } finally {
-            runCatching { sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATS0", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSP0", timeoutMs = 1_500L, retries = 0) }
+            restoreAdapterState(
+                clearCanFilter = true,
+                headersOff = true,
+                spacesOff = true,
+                restoreBroadcastHeader = true,
+                restoreProtocol = true,
+            )
         }
     }
 
@@ -1653,11 +2213,95 @@ class Elm327ProtocolEngine(
                 error = e.message ?: "OBDb read failed",
             )
         } finally {
-            runCatching { sendCommand("ATCRA", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATH0", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATS0", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSH7DF", timeoutMs = 1_000L, retries = 0) }
-            runCatching { sendCommand("ATSP0", timeoutMs = 1_500L, retries = 0) }
+            restoreAdapterState(
+                clearCanFilter = true,
+                headersOff = true,
+                spacesOff = true,
+                restoreBroadcastHeader = true,
+                restoreProtocol = true,
+            )
         }
+    }
+
+    /**
+     * Read-only Mode 01 oil-health sensor probe. Checks only PIDs advertised by the ECU
+     * (or core safe Mode 01 PIDs if no bitmask is present) and returns honest nulls for
+     * anything unsupported or timed out.
+     */
+    suspend fun probeOilHealthSensors(
+        supportedPids: Set<Int>,
+        activeDtcCodes: List<String>,
+    ): com.example.openobd.domain.oil.OilSensorProbeResult {
+        val transport = activeTransport
+        val isConnected = transport != null
+        val isSim = transport?.device?.transportType == TransportType.SIMULATOR
+        val timeoutMs = if (isRealHardware()) 1_800L else defaultTimeoutMs
+
+        fun canPoll(pidByte: Int): Boolean {
+            if (!isConnected) return false
+            if (supportedPids.isEmpty()) return pidByte != 0xA6
+            return pidByte in supportedPids
+        }
+
+        var linkLostDuringOilProbe = false
+        suspend fun query(cmd: String, pidByte: Int): String? {
+            if (linkLostDuringOilProbe || !canPoll(pidByte)) return null
+            val raw = sendCommand(cmd, timeoutMs = timeoutMs, retries = 0)
+            val upper = raw.uppercase(java.util.Locale.US)
+            if (upper == "DISCONNECTED") {
+                linkLostDuringOilProbe = true
+                return null
+            }
+            if (upper == "TIMEOUT" || upper == "NO DATA" || upper.contains("UNABLE")) {
+                return null
+            }
+            return raw
+        }
+
+        val oilTemp = query("015C", 0x5C)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseOilTempC)
+        val coolant = query("0105", 0x05)?.let { ObdPidRegistry.parseDouble(PidId.COOLANT_TEMP, it) }
+        val runTime = query("011F", 0x1F)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseRunTimeSec)
+        val distClear = query("0131", 0x31)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseDistanceSinceClearKm)
+        val distMil = query("0121", 0x21)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseDistanceWithMilKm)
+        val odo = query("01A6", 0xA6)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseOdometerKm)
+        val ambient = query("0146", 0x46)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseAmbientTempC)
+        val fuel = query("012F", 0x2F)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseFuelLevelPercent)
+        val rpm = query("010C", 0x0C)?.let { ObdPidRegistry.parseDouble(PidId.RPM, it) }
+        val load = query("0104", 0x04)?.let { ObdPidRegistry.parseDouble(PidId.ENGINE_LOAD, it) }
+        val stft = query("0106", 0x06)?.let { ObdPidRegistry.parseDouble(PidId.STFT_BANK1, it) }
+        val ltft = query("0107", 0x07)?.let { ObdPidRegistry.parseDouble(PidId.LTFT_BANK1, it) }
+        val baro = query("0133", 0x33)?.let(com.example.openobd.domain.oil.OilSensorParsers::parseBarometricKpa)
+
+        val upperDtcs = activeDtcCodes.map { it.trim().uppercase(java.util.Locale.US) }.filter { it.isNotEmpty() }.distinct()
+        val critical = upperDtcs.filter { it in com.example.openobd.domain.oil.OilHealthEngine.CRITICAL_OIL_DTCS }
+        val related = upperDtcs.filter {
+            it in com.example.openobd.domain.oil.OilHealthEngine.RELATED_OIL_DTCS ||
+                it in com.example.openobd.domain.oil.OilHealthEngine.CRITICAL_OIL_DTCS
+        }
+
+        val source = when {
+            !isConnected -> "Offline / Manual"
+            isSim -> "Simulator Sensors"
+            else -> "Live ECU (${transport.device.name})"
+        }
+        return com.example.openobd.domain.oil.OilSensorProbeResult(
+            oilTempC = oilTemp,
+            coolantTempC = coolant,
+            engineRunTimeSec = runTime,
+            distanceSinceClearKm = distClear,
+            distanceWithMilKm = distMil,
+            odometerKm = odo,
+            ambientTempC = ambient,
+            fuelLevelPercent = fuel,
+            rpm = rpm,
+            engineLoadPercent = load,
+            stftPercent = stft,
+            ltftPercent = ltft,
+            barometricKpa = baro,
+            activeOilDtcs = related,
+            criticalOilDtcs = critical,
+            sourceLabel = source,
+            readTimestampMs = System.currentTimeMillis(),
+        )
     }
 }

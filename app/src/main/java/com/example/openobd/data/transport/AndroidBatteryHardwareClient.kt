@@ -357,7 +357,9 @@ class AndroidBatteryHardwareClient(private val context: Context) {
         _rawLogs.tryEmit("SYS: Connecting GATT to ${device.name} (${device.address})")
         runCatching {
             val remote = adapter.getRemoteDevice(device.address)
-            activeGatt = remote.connectGatt(context, false, gattCallback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
+            val gatt = remote.connectGatt(context, false, gattCallback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
+                ?: throw IllegalStateException("Android Bluetooth stack returned null GATT handle")
+            activeGatt = gatt
         }.onFailure { err ->
             _connectionStatus.value = BatteryConnectionStatus.ERROR
             _statusMessage.value = "Connect failed: ${err.localizedMessage ?: "GATT error"}"

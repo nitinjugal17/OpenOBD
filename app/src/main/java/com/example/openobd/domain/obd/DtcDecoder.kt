@@ -69,56 +69,101 @@ object DtcDecoder {
     )
 
     fun decodeResponse(mode: DtcMode, rawResponse: String): List<DtcRecord> {
-        val upper = rawResponse
-            .uppercase(java.util.Locale.US)
-            .replace("NO DATA", "")
-            .replace("SEARCHING...", "")
-        if (upper.trim().startsWith("7F")) return emptyList()
+        if (rawResponse.isBlank()) return emptyList()
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("DISCONNECTED") || upper.contains("TIMEOUT")) return emptyList()
 
-        // Strip ISO-TP multi-frame prefixes (`0:`, `1:`, `2:`, ...) and standalone length headers (`00E`)
-        // before compacting hex so frame sequence numbers do not shift subsequent DTC byte pairs.
-        val cleaned = upper
-            .replace(Regex("(?m)^\\s*[0-9A-F]{1,2}:\\s*"), "")
-            .replace(Regex("\\b[0-9A-F]:"), " ")
-            .replace(Regex("(?m)^\\s*0[0-9A-F]{2}\\s*$"), "")
-            .replace(Regex("[^0-9A-F]"), "")
+        // Preserve line boundaries while stripping ISO-TP multi-frame prefixes (`0:`, `1:`, `2:`)
+        // and standalone length headers (`00E`), plus ELM327 status strings.
+        val cleanedLines = ObdPidRegistry.sanitizeResponse(
+            upper
+                .replace(Regex("(?m)^\\s*[0-9A-F]{1,2}:\\s*"), "")
+                .replace(Regex("\\b[0-9A-F]:"), " ")
+                .replace(Regex("(?m)^\\s*0[0-9A-F]{2}\\s*$"), "")
+        )
+            .split(Regex("[\r\n]+"))
+            .map { it.replace(Regex("[^0-9A-F]"), "") }
+            .filter { it.isNotEmpty() }
 
-        if (cleaned.startsWith("7F")) return emptyList()
-        val idx = cleaned.indexOf(mode.responsePrefix)
-        if (idx < 0) return emptyList()
+        if (cleanedLines.isEmpty()) return emptyList()
 
-        val payload = cleaned.substring(idx + 2)
-        if (payload.length < 2) return emptyList()
-
-        // CAN / ISO 15765-4 frames include a 1-byte DTC count right after 43/47/4A.
-        val bytesHex = if (payload.length >= 2 && (payload.length % 4 == 2)) {
-            val count = payload.substring(0, 2).toIntOrNull(16) ?: 0
-            if (count == 0) return emptyList()
-            payload.substring(2)
+        // Stitch continuation lines for single-ECU ISO-TP multi-frame responses (lines without CAN headers
+        // or prefix). Otherwise scan each ECU line separately so TCM/secondary codes are never missed.
+        val hasMultiEcuHeaders = cleanedLines.count { line ->
+            Regex("^(?:7E[8-F]|18DAF1[0-9A-F]{2})").containsMatchIn(line)
+        } > 1
+        val candidateLines = if (cleanedLines.size > 1 && !hasMultiEcuHeaders) {
+            listOf(cleanedLines.joinToString(""))
         } else {
-            payload
+            cleanedLines
         }
 
+        val negRegex = Regex("7F${mode.command}[0-9A-F]{2}")
         val results = mutableListOf<DtcRecord>()
-        var i = 0
-        while (i + 3 < bytesHex.length) {
-            val chunk = bytesHex.substring(i, i + 4)
-            i += 4
-            if (chunk == "0000") continue
-            val code = decodePairToCode(chunk) ?: continue
-            val (system, description) = lookup(code)
-            if (results.none { it.code == code }) {
-                results.add(
-                    DtcRecord(
-                        code = code,
-                        mode = mode,
-                        description = description,
-                        system = system,
+
+        for (line in candidateLines) {
+            if (line.startsWith("7F") || (negRegex.containsMatchIn(line) && !line.contains(mode.responsePrefix))) {
+                continue
+            }
+            val idx = findDtcHeaderIndex(line, mode.responsePrefix)
+            if (idx < 0) continue
+
+            val payload = line.substring(idx + 2)
+            if (payload.length < 2) continue
+
+            // Handle ISO 15765-4 CAN frames with 1-byte DTC count after 43/47/4A,
+            // including padded 7-byte CAN frames (e.g., 43 02 01 71 03 00 00 -> payload length 12).
+            val bytesHex = extractDtcBytesAfterHeader(payload)
+            if (bytesHex.isEmpty()) continue
+
+            var i = 0
+            while (i + 3 < bytesHex.length) {
+                val chunk = bytesHex.substring(i, i + 4)
+                i += 4
+                if (chunk == "0000") continue
+                val code = decodePairToCode(chunk) ?: continue
+                val (system, description) = lookup(code)
+                if (results.none { it.code == code }) {
+                    results.add(
+                        DtcRecord(
+                            code = code,
+                            mode = mode,
+                            description = description,
+                            system = system,
+                        )
                     )
-                )
+                }
             }
         }
         return results
+    }
+
+    private fun findDtcHeaderIndex(hexOnly: String, responsePrefix: String): Int {
+        var searchFrom = 0
+        while (searchFrom <= hexOnly.length - responsePrefix.length) {
+            val idx = hexOnly.indexOf(responsePrefix, searchFrom)
+            if (idx < 0) return -1
+            if (ObdPidRegistry.isValidFrameHeaderPosition(hexOnly, idx)) return idx
+            searchFrom = idx + 1
+        }
+        return -1
+    }
+
+    private fun extractDtcBytesAfterHeader(payload: String): String {
+        val count = payload.substring(0, 2).toIntOrNull(16)
+        if (payload.length % 4 == 2) {
+            if (count == null || count == 0) return ""
+            return payload.substring(2)
+        }
+        // Check for a CAN counted frame that carries a trailing 00 pad byte (length % 4 == 0)
+        if (count != null && count in 1..0x3F && payload.length >= 2 + count * 4) {
+            val expectedEnd = 2 + count * 4
+            val trailing = payload.substring(expectedEnd)
+            if (trailing.all { it == '0' }) {
+                return payload.substring(2, expectedEnd)
+            }
+        }
+        return payload
     }
 
     fun lookup(code: String): Pair<String, String> {

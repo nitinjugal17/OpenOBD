@@ -22,6 +22,8 @@ import com.example.openobd.domain.manual.ManualCitation
 import com.example.openobd.domain.manual.ManualDocumentInfo
 import com.example.openobd.domain.manual.OfficialWebCitation
 import com.example.openobd.domain.manual.VehicleProfile
+import com.example.openobd.domain.obd.CustomPidDefinition
+import com.example.openobd.domain.obd.CustomPidProtocolParser
 import com.example.openobd.domain.obd.DtcRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -141,6 +143,28 @@ class OpenObdRepository(private val dao: OpenObdDao) {
                 parsed = parsed,
                 checkedSteps = decodeList<Int>(r.checkedStepsJson).toSet(),
                 pinnedToVehicle = r.pinnedToVehicle,
+            )
+        }
+    }
+
+    val customPids: Flow<List<CustomPidDefinition>> = dao.observeCustomPids().map { rows ->
+        rows.map { r ->
+            CustomPidDefinition(
+                id = r.id,
+                name = r.name,
+                shortName = r.shortName,
+                manufacturer = r.manufacturer,
+                commandHex = r.commandHex,
+                headerHex = r.headerHex,
+                expectedResponseHeader = r.expectedResponseHeader,
+                equation = r.equation,
+                unit = r.unit,
+                minValue = r.minValue,
+                maxValue = r.maxValue,
+                pollingIntervalMs = r.pollingIntervalMs,
+                enabled = r.enabled,
+                notes = r.notes,
+                createdAtMs = r.createdAtMs,
             )
         }
     }
@@ -429,6 +453,31 @@ class OpenObdRepository(private val dao: OpenObdDao) {
 
     suspend fun deleteExternalAiResult(id: Long) = dao.deleteExternalAiResult(id)
     suspend fun clearExternalAiResults() = dao.clearExternalAiResults()
+
+    suspend fun saveCustomPid(def: CustomPidDefinition): Long {
+        val clean = CustomPidEntity(
+            id = def.id,
+            name = def.name.trim(),
+            shortName = def.shortName.trim().uppercase(java.util.Locale.US),
+            manufacturer = def.manufacturer.trim().ifBlank { "Generic" },
+            commandHex = CustomPidProtocolParser.normalizeHex(def.commandHex),
+            headerHex = CustomPidProtocolParser.normalizeHex(def.headerHex),
+            expectedResponseHeader = CustomPidProtocolParser.normalizeHex(def.expectedResponseHeader),
+            equation = def.equation.trim(),
+            unit = def.unit.trim(),
+            minValue = def.minValue,
+            maxValue = def.maxValue,
+            pollingIntervalMs = def.pollingIntervalMs.coerceIn(500L, 10_000L),
+            enabled = if (CustomPidProtocolParser.isWriteCommand(def.commandHex)) false else def.enabled,
+            notes = def.notes.trim(),
+            createdAtMs = def.createdAtMs,
+        )
+        return dao.upsertCustomPid(clean)
+    }
+
+    suspend fun setCustomPidEnabled(id: Long, enabled: Boolean) = dao.setCustomPidEnabled(id, enabled)
+    suspend fun deleteCustomPid(id: Long) = dao.deleteCustomPid(id)
+    suspend fun clearCustomPids() = dao.clearCustomPids()
 
     fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
 
