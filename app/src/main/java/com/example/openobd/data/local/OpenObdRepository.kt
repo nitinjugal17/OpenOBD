@@ -315,8 +315,8 @@ class OpenObdRepository(private val dao: OpenObdDao) {
     suspend fun deleteChatSession(sessionId: Long) = dao.deleteChatSession(sessionId)
 
     suspend fun saveImportedManual(payload: ImportedManualPayload): Long {
-        val docId = dao.insertManualDocument(
-            ManualDocumentEntity(
+        return dao.insertManualWithChunks(
+            doc = ManualDocumentEntity(
                 title = payload.title,
                 fileName = payload.fileName,
                 mimeType = payload.mimeType,
@@ -324,19 +324,18 @@ class OpenObdRepository(private val dao: OpenObdDao) {
                 chunkCount = payload.chunks.size,
                 sizeBytes = payload.sizeBytes,
                 importedAtMs = System.currentTimeMillis(),
-            )
+            ),
+            chunksBuilder = { docId ->
+                payload.chunks.map {
+                    ManualChunkEntity(
+                        documentId = docId,
+                        documentTitle = payload.title,
+                        pageNumber = it.pageNumber,
+                        text = it.text,
+                    )
+                }
+            },
         )
-        dao.insertManualChunks(
-            payload.chunks.map {
-                ManualChunkEntity(
-                    documentId = docId,
-                    documentTitle = payload.title,
-                    pageNumber = it.pageNumber,
-                    text = it.text,
-                )
-            }
-        )
-        return docId
     }
 
     suspend fun getAllManualChunks(): List<ManualChunkItem> =

@@ -638,20 +638,38 @@ class CaruspexRepository private constructor(
     suspend fun searchGenerations(query: String, brandFilter: String = "ALL", limit: Int = 80): List<CaruspexGeneration> =
         withContext(Dispatchers.IO) {
             val gens = ensureCatalog().generations
-            val qRaw = query.trim().lowercase(Locale.US)
+            val qRaw = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(query).trim().lowercase(Locale.US)
             val q = if (qRaw.contains("maruti")) qRaw.replace("maruti suzuki", "suzuki").replace("maruti", "suzuki").trim() else qRaw
             val rawTokens = q.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
             val tokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }.ifEmpty { rawTokens }
             val bfRaw = brandFilter.trim()
             val bf = if (bfRaw.contains("maruti", ignoreCase = true)) "Suzuki" else bfRaw
-            gens.asSequence()
+            val strict = gens.asSequence()
                 .filter { g ->
                     if (bf.isNotEmpty() && bf != "ALL" && !g.brand.equals(bf, ignoreCase = true)) return@filter false
                     if (tokens.isEmpty()) return@filter true
-                    val hay = "${g.brand} ${g.model} ${g.generation} ${g.aliases} ${g.vinModelCodes}".lowercase(Locale.US)
+                    val hay = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(
+                        "${g.brand} ${g.model} ${g.generation} ${g.aliases} ${g.vinModelCodes}",
+                    ).lowercase(Locale.US)
                     tokens.all { hay.contains(it) }
                 }
                 .take(limit)
+                .toList()
+            if (strict.isNotEmpty() || tokens.size <= 1) return@withContext strict
+            // Relaxed fallback when trim/engine tokens (e.g., "SX", "VXi", "1.5") prevent exact AND match
+            gens.asSequence()
+                .mapNotNull { g ->
+                    if (bf.isNotEmpty() && bf != "ALL" && !g.brand.equals(bf, ignoreCase = true)) return@mapNotNull null
+                    val hay = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(
+                        "${g.brand} ${g.model} ${g.generation} ${g.aliases} ${g.vinModelCodes}",
+                    ).lowercase(Locale.US)
+                    val hitCount = tokens.count { hay.contains(it) }
+                    val brandOk = tokens.any { g.brand.lowercase(Locale.US).contains(it) }
+                    if (hitCount >= 2 || (brandOk && hitCount >= 1 && tokens.size == 2)) g to hitCount else null
+                }
+                .sortedByDescending { it.second }
+                .take(limit)
+                .map { it.first }
                 .toList()
         }
 
@@ -701,21 +719,34 @@ class CaruspexRepository private constructor(
         val q = query.trim().lowercase(Locale.US)
         val pool: Sequence<CaruspexDtcEntry> = when (familyKey) {
             "GENERIC" -> dtc.genericEntries.asSequence()
-            "ALL" -> if (q.isEmpty() && minSeverity <= 0) {
-                dtc.genericEntries.asSequence()
-            } else {
-                sequenceOf(dtc.genericEntries).flatten() + dtc.brandByFamily.values.asSequence().flatten()
-            }
+            "ALL" -> sequenceOf(dtc.genericEntries).flatten() + dtc.brandByFamily.values.asSequence().flatten()
             else -> (dtc.brandByFamily[familyKey] ?: emptyList()).asSequence()
         }
-        pool.filter { e ->
+        val filtered = pool.filter { e ->
             e.severity >= minSeverity && (
                 q.isEmpty() ||
                     e.code.lowercase(Locale.US).contains(q) ||
                     e.description.lowercase(Locale.US).contains(q) ||
                     e.systemName.lowercase(Locale.US).contains(q)
                 )
-        }.take(limit).toList()
+        }
+        if (q.isEmpty()) {
+            filtered.take(limit).toList()
+        } else {
+            // Rank exact code hits first, then prefix hits, then substring hits
+            filtered
+                .sortedByDescending { e ->
+                    val c = e.code.lowercase(Locale.US)
+                    when {
+                        c == q -> 3
+                        c.startsWith(q) -> 2
+                        c.contains(q) -> 1
+                        else -> 0
+                    }
+                }
+                .take(limit)
+                .toList()
+        }
     }
 
     suspend fun buildTriage(
@@ -728,7 +759,13 @@ class CaruspexRepository private constructor(
             val rec = records.first()
             val modes = records.map { it.mode.displayLabel }.distinct().joinToString(", ")
             val info = enrichDtcSync(code, makeHint)
-            val baseSev = info?.severity ?: if (code.startsWith("P030")) 3 else 2
+            val baseSev = info?.severity ?: when {
+                code.startsWith("B00") || code.startsWith("C00") ||
+                    code == "P0217" || code == "P0524" || code == "P1326" ||
+                    code == "U0100" || code == "U0101" -> 4
+                code.startsWith("P030") || code.startsWith("P07") || code.startsWith("U0") -> 3
+                else -> 2
+            }
             val isMisfire = code.startsWith("P030")
             val promoted = (isMilFlashing && isMisfire) || (hasRedWarningLight && baseSev >= 3)
             val effectiveSev = if (promoted) 4 else baseSev
@@ -762,13 +799,20 @@ class CaruspexRepository private constructor(
         limit: Int = 60,
     ): List<Pair<String, CaruspexRecall>> = withContext(Dispatchers.IO) {
         val idx = ensureRecallIndex()
-        val normBrand = brand.trim().lowercase(Locale.US).let { b ->
+        val normBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(brand).trim().lowercase(Locale.US).let { b ->
             when {
                 b.contains("maruti") -> "suzuki"
                 b.contains("acura") -> "honda"
                 b.contains("lexus") -> "toyota"
                 b.contains("genesis") -> "hyundai"
-                b.contains("infiniti") -> "nissan"
+                b.contains("infiniti") || b.contains("datsun") -> "nissan"
+                b.contains("mini") -> "bmw"
+                b.contains("ram") -> "dodge"
+                b.contains("gmc") -> "chevrolet"
+                b.contains("lincoln") -> "ford"
+                b.contains("skoda") -> "skoda"
+                b.contains("tata") -> "tata"
+                b.contains("mahindra") -> "mahindra"
                 else -> b
             }
         }

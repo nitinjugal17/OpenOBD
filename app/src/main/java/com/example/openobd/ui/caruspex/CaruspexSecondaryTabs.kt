@@ -83,14 +83,16 @@ internal fun CaruspexRecallsTab(
     onOpenUrl: (String) -> Unit,
 ) {
     var brands by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedBrand by remember(initialBrand) { mutableStateOf(initialBrand.ifBlank { "Honda" }) }
+    var selectedBrand by remember(initialBrand) { mutableStateOf(initialBrand) }
     var modelQuery by remember(initialModel) { mutableStateOf(initialModel) }
     var recalls by remember { mutableStateOf<List<Pair<String, CaruspexRecall>>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         brands = repository.loadRecallBrands()
-        if (brands.isNotEmpty() && brands.none { it.equals(selectedBrand, ignoreCase = true) }) {
-            selectedBrand = brands.firstOrNull { it.equals("Honda", ignoreCase = true) } ?: brands.first()
+        if (brands.isNotEmpty() && selectedBrand.isNotBlank() && brands.none { it.equals(selectedBrand, ignoreCase = true) }) {
+            selectedBrand = brands.firstOrNull { it.contains(selectedBrand, ignoreCase = true) } ?: brands.first()
+        } else if (selectedBrand.isBlank() && brands.isNotEmpty()) {
+            selectedBrand = brands.first()
         }
     }
     LaunchedEffect(selectedBrand, modelQuery) {
@@ -212,7 +214,7 @@ internal fun CaruspexEvAndEcusTab(
     var hexInput by remember { mutableStateOf("01 90 12 34 56 78 9A BC 00 10 20 30 40 50 60 70") }
 
     var ecuBrands by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedEcuBrand by remember(initialBrand) { mutableStateOf(initialBrand.uppercase(Locale.US).ifBlank { "HONDA" }) }
+    var selectedEcuBrand by remember(initialBrand) { mutableStateOf(initialBrand.uppercase(Locale.US)) }
     var ecus by remember { mutableStateOf<List<CaruspexEcuAddress>>(emptyList()) }
 
     LaunchedEffect(pidQuery) {
@@ -221,6 +223,9 @@ internal fun CaruspexEvAndEcusTab(
     }
     LaunchedEffect(Unit) {
         ecuBrands = repository.loadEcuBrands()
+        if (selectedEcuBrand.isBlank() && ecuBrands.isNotEmpty()) {
+            selectedEcuBrand = ecuBrands.first()
+        }
     }
     LaunchedEffect(selectedEcuBrand) {
         ecus = repository.loadEcusForBrand(selectedEcuBrand)

@@ -110,13 +110,17 @@ class CloudAiEngine(
             appendLine("Identify the broken or suspect automotive part shown in this photo.")
         }
 
-        runCatching {
+        try {
             val raw = when (cfg.provider) {
                 CloudAiProvider.GEMINI -> callGeminiPartId(cfg, key, prompt, image)
                 CloudAiProvider.OPENAI_COMPATIBLE -> callOpenAiPartId(cfg, key, prompt, image)
             }
             raw?.let(PartAnalysisParser::parsePass1Json)
-        }.getOrNull()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /**

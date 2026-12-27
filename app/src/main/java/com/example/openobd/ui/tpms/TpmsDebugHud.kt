@@ -114,6 +114,11 @@ fun TpmsDebugHudOverlay(
     onClear: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    gattServices: List<com.example.openobd.domain.tpms.GattServiceSnapshot> = emptyList(),
+    usbBtState: com.example.openobd.domain.transport.UsbBtAdapterState = com.example.openobd.domain.transport.UsbBtAdapterState(),
+    liveTestState: com.example.openobd.domain.tpms.TpmsLiveTestState = com.example.openobd.domain.tpms.TpmsLiveTestState(),
+    initialMode: Int = 0,
+    onUsbBtAction: (String) -> Unit = {},
 ) {
     BackHandler(enabled = visible) { onDismiss() }
 
@@ -127,6 +132,15 @@ fun TpmsDebugHudOverlay(
         var paused by remember { mutableStateOf(false) }
         var snapshot by remember { mutableStateOf(packets) }
         var filterIndex by remember { mutableIntStateOf(0) }
+        var hudMode by remember { mutableIntStateOf(initialMode) } // 0 = Packets, 1 = Live Test, 2 = GATT Table, 3 = Guide & USB BT
+        LaunchedEffect(visible, initialMode) {
+            if (visible) hudMode = initialMode
+        }
+        var selectedDurationSec by remember { mutableIntStateOf(60) }
+        var selectedRefreshSec by remember { mutableIntStateOf(0) }
+        var showAllInLiveTest by remember { mutableStateOf(false) }
+        var baselineMap by remember { mutableStateOf<Map<String, TpmsDebugPacket>>(emptyMap()) }
+        var deltas by remember { mutableStateOf<List<com.example.openobd.domain.tpms.TpmsByteDelta>>(emptyList()) }
         var showFullAd by remember { mutableStateOf(false) }
         var copiedToast by remember { mutableStateOf<String?>(null) }
 
@@ -145,6 +159,13 @@ fun TpmsDebugHudOverlay(
         val decodedCount = remember(activeList) { activeList.count { it.decodedOk } }
         val undecodedCount = remember(activeList) { activeList.count { !it.decodedOk } }
         val gattCount = remember(activeList) { activeList.count { it.sourceType.startsWith("GATT") } }
+        val encTpmsCount = remember(activeList) {
+            activeList.count {
+                it.note.contains("Encrypted", ignoreCase = true) ||
+                    it.note.contains("AES", ignoreCase = true) ||
+                    it.note.contains("Known TPMS", ignoreCase = true)
+            }
+        }
 
         val filtered = remember(activeList, filterIndex) {
             val base = when (filterIndex) {
@@ -152,6 +173,11 @@ fun TpmsDebugHudOverlay(
                 2 -> activeList.filter { it.decodedOk }
                 3 -> activeList.filter { !it.decodedOk }
                 4 -> activeList.filter { it.sourceType.startsWith("GATT") }
+                5 -> activeList.filter {
+                    it.note.contains("Encrypted", ignoreCase = true) ||
+                        it.note.contains("AES", ignoreCase = true) ||
+                        it.note.contains("Known TPMS", ignoreCase = true)
+                }
                 else -> activeList
             }
             base.asReversed()
@@ -283,6 +309,430 @@ fun TpmsDebugHudOverlay(
                     HudMetricChip("MAPPED", mappedCount.toString(), OfficialCyan, Modifier.weight(1f))
                 }
 
+                // 4-Mode Selector: Packets | Live Test | GATT Table | Guide & USB BT
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CarbonSurface)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val modes = listOf(
+                        "Live Packets (${activeList.size})",
+                        if (liveTestState.running) "Live Test (${liveTestState.elapsedSec}s)" else "Live Test",
+                        "GATT Table (${gattServices.size})",
+                        "Guide & USB BT",
+                    )
+                    modes.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = hudMode == idx,
+                            onClick = { hudMode = idx },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (hudMode == idx) FontWeight.Bold else FontWeight.Normal) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = TelemetryEmerald.copy(alpha = 0.22f),
+                                selectedLabelColor = TelemetryEmerald,
+                            ),
+                            modifier = Modifier.testTag("tpms_hud_mode_$idx"),
+                        )
+                    }
+                }
+
+                if (hudMode == 0) {
+                    // Guided Baseline / Wheel Delta Proof bar (prompts user to do their physical wheel step!)
+                    Surface(
+                        color = ElevatedPanel,
+                        border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = when {
+                                    baselineMap.isEmpty() -> "WHEEL PROOF: 1) Keep scanning, tap Mark Baseline. 2) Deflate ONE tire 2–3 PSI (or roll 15 m). 3) Tap Check Delta."
+                                    deltas.isEmpty() -> "BASELINE SET (${baselineMap.size} sensors). Now deflate/wake ONE tire, then tap Check Delta!"
+                                    else -> "FOUND ${deltas.size} CHANGED SENSOR(S): ${deltas.take(2).joinToString(" · ") { "${it.deviceAddress} bytes ${it.changedByteIndices}" }}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (deltas.isNotEmpty()) TelemetryEmerald else SteelSilver,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        baselineMap = com.example.openobd.domain.tpms.TpmsDeltaDiffEngine.captureBaseline(activeList)
+                                        deltas = emptyList()
+                                        copiedToast = "Baseline saved (${baselineMap.size} sensors)"
+                                    },
+                                    enabled = activeList.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text("Mark Baseline", fontSize = 11.sp, color = OfficialCyan)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        deltas = com.example.openobd.domain.tpms.TpmsDeltaDiffEngine.computeDeltas(baselineMap, activeList)
+                                        copiedToast = if (deltas.isEmpty()) "No byte changes yet — wake/deflate 1 tire" else "${deltas.size} sensor delta(s) found!"
+                                    },
+                                    enabled = baselineMap.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text("Check Delta", fontSize = 11.sp, color = TelemetryEmerald)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (hudMode == 1) {
+                    val testStats = remember(activeList, liveTestState.startedAtMs, showAllInLiveTest) {
+                        com.example.openobd.domain.tpms.TpmsLiveTestAnalyzer.computeStats(
+                            packets = activeList,
+                            windowStartMs = liveTestState.startedAtMs,
+                            tpmsOnly = !showAllInLiveTest,
+                        )
+                    }
+                    val ubNeedsFw = usbBtState.detected && usbBtState.driverMode == com.example.openobd.domain.transport.UsbBtDriverMode.FIRMWARE_PATCH_REQUIRED
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("tpms_hud_live_test"),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item {
+                            Surface(
+                                color = ElevatedPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (liveTestState.running) TelemetryEmerald else OfficialCyan.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("BUILT-IN ADAPTER LIVE TEST & OPTIONS", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 12.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        FilterChip(
+                                            selected = liveTestState.radioMode == com.example.openobd.domain.tpms.TpmsRadioMode.BUILTIN_BLE,
+                                            onClick = { onUsbBtAction("radio:builtin") },
+                                            label = { Text("Built-in BLE (Recommended)", style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = TelemetryEmerald.copy(alpha = 0.22f), selectedLabelColor = TelemetryEmerald),
+                                        )
+                                        FilterChip(
+                                            selected = liveTestState.radioMode == com.example.openobd.domain.tpms.TpmsRadioMode.USB_BT_OTG,
+                                            onClick = { onUsbBtAction("radio:usb") },
+                                            label = { Text(if (ubNeedsFw) "USB BT (UB500 Needs FW)" else "USB BT OTG", style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AmberWarning.copy(alpha = 0.22f), selectedLabelColor = AmberWarning),
+                                        )
+                                    }
+                                    if (ubNeedsFw) {
+                                        Text(
+                                            "${usbBtState.deviceName} (${usbBtState.vidPidHex}) needs ${usbBtState.requiredFirmwareFile ?: "firmware"} on cold boot — Built-in Android BLE captures sensors with zero extra driver.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AmberWarning,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        listOf(30 to "30s", 60 to "60s", 90 to "90s", 0 to "Continuous").forEach { (sec, lbl) ->
+                                            FilterChip(
+                                                selected = selectedDurationSec == sec,
+                                                onClick = { selectedDurationSec = sec },
+                                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OfficialCyan.copy(alpha = 0.2f), selectedLabelColor = OfficialCyan),
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        listOf(0 to "Low-Lat Cont.", 15 to "Refresh 15s", 30 to "Refresh 30s", 60 to "Refresh 60s").forEach { (sec, lbl) ->
+                                            FilterChip(
+                                                selected = selectedRefreshSec == sec,
+                                                onClick = { selectedRefreshSec = sec },
+                                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OfficialCyan.copy(alpha = 0.2f), selectedLabelColor = OfficialCyan),
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        if (liveTestState.running) {
+                                            OutlinedButton(
+                                                onClick = { onUsbBtAction("live_test_stop") },
+                                                border = BorderStroke(1.dp, CrimsonRedline.copy(alpha = 0.8f)),
+                                                modifier = Modifier.height(48.dp).testTag("tpms_live_test_stop"),
+                                            ) { Text("Stop Test (${liveTestState.elapsedSec}s)", color = CrimsonRedline, fontWeight = FontWeight.Bold) }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { onUsbBtAction("live_test_start:$selectedDurationSec:$selectedRefreshSec") },
+                                                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.8f)),
+                                                modifier = Modifier.height(48.dp).testTag("tpms_live_test_start"),
+                                            ) { Text("Start Live Test", color = TelemetryEmerald, fontWeight = FontWeight.Bold) }
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showAllInLiveTest = !showAllInLiveTest },
+                                            modifier = Modifier.height(48.dp),
+                                        ) { Text(if (showAllInLiveTest) "TPMS/Enc Only" else "Show All BLE", color = OfficialCyan, fontSize = 11.sp) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val report = com.example.openobd.domain.tpms.TpmsLiveTestAnalyzer.buildLiveTestReport(
+                                                    radioLabel = liveTestState.radioMode.label,
+                                                    durationSec = liveTestState.durationSec,
+                                                    refreshIntervalSec = liveTestState.refreshIntervalSec,
+                                                    elapsedSec = liveTestState.elapsedSec,
+                                                    usbBtSummary = if (usbBtState.detected) "${usbBtState.deviceName} (${usbBtState.vidPidHex}) · ${usbBtState.driverMode.badge}" else "None",
+                                                    stats = testStats,
+                                                    gattServices = gattServices,
+                                                )
+                                                val ok = copyTpmsTextSafely(clipboard, report)
+                                                copiedToast = if (ok) "Copied live test report" else "Copy failed"
+                                            },
+                                            modifier = Modifier.height(48.dp),
+                                        ) { Text("Copy Report", color = PureWhite, fontSize = 11.sp) }
+                                    }
+                                    val statusText = when {
+                                        liveTestState.running && liveTestState.durationSec > 0 ->
+                                            "LIVE: ${liveTestState.elapsedSec}s / ${liveTestState.durationSec}s · ${testStats.size} sensor(s) heard · ${if (liveTestState.refreshIntervalSec > 0) "refresh every ${liveTestState.refreshIntervalSec}s" else "low-latency continuous"}"
+                                        liveTestState.running ->
+                                            "LIVE (Continuous): ${liveTestState.elapsedSec}s · ${testStats.size} sensor(s) heard"
+                                        liveTestState.completed ->
+                                            "TEST COMPLETE (${liveTestState.elapsedSec}s): ${testStats.size} sensor(s) verified via Built-in BLE."
+                                        else ->
+                                            "Ready. Parked JK Tyre sensors transmit roughly every 30–60s — use 60s or 90s for best coverage."
+                                    }
+                                    Text(statusText, style = MaterialTheme.typography.labelSmall, color = if (liveTestState.running || liveTestState.completed) TelemetryEmerald else SteelSilver)
+                                    liveTestState.gattProbeMessage?.let { gMsg ->
+                                        Text("GATT: $gMsg", style = MaterialTheme.typography.labelSmall, color = OfficialCyan)
+                                    }
+                                }
+                            }
+                        }
+                        if (testStats.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = CarbonSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, HairlineDivider),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "No TPMS/encrypted sensors recorded in this test window yet.\nTap Start Live Test and wake/deflate a tire (or wait ~30–60s for parked broadcasts).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SteelSilver,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(testStats, key = { it.deviceAddress }) { stat ->
+                                Surface(
+                                    color = CarbonSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            stat.statusLabel == "DECODED" -> TelemetryEmerald.copy(alpha = 0.7f)
+                                            stat.statusLabel == "ENC 0xFFE0" -> AmberWarning.copy(alpha = 0.65f)
+                                            else -> OfficialCyan.copy(alpha = 0.4f)
+                                        },
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                "${stat.deviceName} · ${stat.deviceAddress} · [${stat.statusLabel}]",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = if (stat.statusLabel == "DECODED") TelemetryEmerald else if (stat.statusLabel == "ENC 0xFFE0") AmberWarning else PureWhite,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val avgStr = stat.avgIntervalSec?.let { "avg ${"%.1f".format(Locale.US, it)}s" } ?: "avg — (wait 2nd pkt)"
+                                            val lastStr = stat.lastIntervalSec?.let { "last ${"%.1f".format(Locale.US, it)}s" } ?: ""
+                                            val psiStr = stat.decodedPsi?.let { " · ${"%.1f".format(Locale.US, it)} PSI" }.orEmpty()
+                                            Text(
+                                                "pkts=${stat.packetCount} · $avgStr${if (lastStr.isNotEmpty()) " ($lastStr)" else ""} · ${stat.latestRssi ?: "—"} dBm · ${if (stat.payloadChanged) "CHANGED" else "STATIC"}$psiStr",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = if (stat.payloadChanged) TelemetryEmerald else SteelSilver,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                stat.latestHex,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.sp,
+                                                color = GunmetalMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                onUsbBtAction("gatt_probe:${stat.deviceAddress}")
+                                                hudMode = 2
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(48.dp),
+                                        ) {
+                                            Text("Probe GATT", fontSize = 10.sp, color = OfficialCyan, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (hudMode == 2) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("tpms_hud_gatt_table"),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        liveTestState.gattProbeMessage?.let { gMsg ->
+                            item {
+                                Surface(
+                                    color = ElevatedPanel,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(gMsg, style = MaterialTheme.typography.labelSmall, color = OfficialCyan, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+                        }
+                        if (gattServices.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = ElevatedPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, HairlineDivider),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "No active GATT table yet.\n\n• Passive valve sensors (JK Treel / Jansite / Sensy / iBeacon) broadcast via ADV packets — use Live Packets.\n• Dedicated BLE receivers (FBB0 / FFE0 / FFF0 / Nordic UART) populate this GATT Table when you tap Connect Receiver on the TPMS screen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SteelSilver,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(gattServices, key = { it.serviceUuid }) { svc ->
+                                Surface(
+                                    color = ElevatedPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("SVC ${svc.serviceUuid}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = OfficialCyan, fontSize = 12.sp)
+                                        svc.characteristics.forEach { ch ->
+                                            Text(
+                                                text = "  • ${ch.uuid} [${ch.propsLabel}] CCCD=${if (ch.cccdEnabled) "ON" else "OFF"} · rd=${ch.readCount} ntf=${ch.notifyCount}${if (ch.lastHex.isNotBlank()) "\n    HEX: ${ch.lastHex}" else ""}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = if (ch.notifyCount > 0 || ch.readCount > 0) TelemetryEmerald else SteelSilver,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (hudMode == 3) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("tpms_hud_usb_bt_guide"),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item {
+                            Surface(
+                                color = ElevatedPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (usbBtState.hciProbeOk) TelemetryEmerald else AmberWarning.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("TP-LINK / OPEN USB BT OTG ADAPTER", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 12.sp)
+                                    Text(
+                                        text = if (usbBtState.detected) {
+                                            "${usbBtState.deviceName} (${usbBtState.vidPidHex})\nChip: ${usbBtState.chipset} · ${usbBtState.driverMode.badge}\nHCI: ${usbBtState.hciVersionLabel} · Mfg: ${usbBtState.manufacturerName} · BD_ADDR: ${usbBtState.bdAddress}\nLE Adv Reports: ${usbBtState.advReportsCount}"
+                                        } else {
+                                            usbBtState.statusMessage
+                                        },
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = if (usbBtState.hciProbeOk) TelemetryEmerald else SteelSilver,
+                                    )
+                                    if (usbBtState.detected) {
+                                        Text(usbBtState.statusMessage, style = MaterialTheme.typography.labelSmall, color = AmberWarning)
+                                    }
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(onClick = { onUsbBtAction("detect") }) { Text("Detect USB BT", fontSize = 11.sp, color = OfficialCyan) }
+                                        OutlinedButton(onClick = { onUsbBtAction("probe") }) { Text("Probe & Scan LE", fontSize = 11.sp, color = TelemetryEmerald) }
+                                        if (usbBtState.isScanningLe) {
+                                            OutlinedButton(onClick = { onUsbBtAction("stop") }) { Text("Stop", fontSize = 11.sp, color = CrimsonRedline) }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val text = com.example.openobd.domain.tpms.TpmsDeltaDiffEngine.buildGuidedCaptureReport(
+                                                    usbBtSummary = if (usbBtState.detected) "${usbBtState.deviceName} (${usbBtState.vidPidHex}) · ${usbBtState.driverMode.badge} · ${usbBtState.hciVersionLabel}" else "Built-in Android BLE",
+                                                    gattServices = gattServices,
+                                                    deltas = deltas,
+                                                    packets = activeList,
+                                                )
+                                                val ok = copyTpmsTextSafely(clipboard, text)
+                                                copiedToast = if (ok) "Copied full TPMS capture bundle" else "Copy failed"
+                                            },
+                                        ) {
+                                            Text("Copy Bundle", fontSize = 11.sp, color = PureWhite)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("YOUR PART — 5 STEPS FOR ACCURATE TPMS DATA", fontWeight = FontWeight.Bold, color = OfficialCyan, fontSize = 12.sp)
+                                    Text("1. Radio: Use built-in Android BLE (zero driver needed!), OR plug a ROM-ready USB BT dongle (TP-Link UB400 / CSR8510, Barrot BR8551, Actions ATS2851) via data OTG.", fontSize = 11.sp, color = SteelSilver)
+                                    Text("2. Note on TP-Link UB500 / Realtek RTL8761BU: Unrooted Android cannot load Linux btusb/.ko kernel modules or rtl8761bu_fw.bin. Use built-in Android BLE here, or Linux/Kali btmon.", fontSize = 11.sp, color = AmberWarning)
+                                    Text("3. Wake sensors: Turn ignition ON. Roll the car 10–20 m OR gently deflate one valve 2–3 PSI for 2 seconds to trigger burst transmission.", fontSize = 11.sp, color = SteelSilver)
+                                    Text("4. Prove the wheel: Tap Live Packets → Mark Baseline → wake/deflate ONE tire → Check Delta to confirm exact MAC + byte offsets before mapping FL/FR/RL/RR/SP.", fontSize = 11.sp, color = SteelSilver)
+                                    Text("5. Export: Tap Copy Bundle above if a sensor uses encrypted/custom bytes so we can add a dedicated decoder rule.", fontSize = 11.sp, color = SteelSilver)
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HairlineDivider),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("SUPPORTED OPEN & TP-LINK USB BT ADAPTERS", fontWeight = FontWeight.Bold, color = PureWhite, fontSize = 12.sp)
+                                    com.example.openobd.domain.transport.UsbBluetoothAdapterCatalog.allProfiles().forEach { p ->
+                                        Text(
+                                            text = "• ${p.displayName} (${p.vidPidHex}) — ${p.chipset} [${p.driverMode.badge}]${p.requiredFirmwareFile?.let { " · FW: $it" }.orEmpty()}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp,
+                                            color = if (p.driverMode == com.example.openobd.domain.transport.UsbBtDriverMode.ROM_READY_USER_SPACE_HCI) TelemetryEmerald else SteelSilver,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 // Filter chips + Full AD toggle
                 Row(
                     modifier = Modifier
@@ -298,6 +748,7 @@ fun TpmsDebugHudOverlay(
                         "Decoded ($decodedCount)",
                         "Raw ($undecodedCount)",
                         "GATT ($gattCount)",
+                        "Enc/TPMS ($encTpmsCount)",
                     )
                     filters.forEachIndexed { idx, label ->
                         FilterChip(
@@ -395,6 +846,7 @@ fun TpmsDebugHudOverlay(
                         }
                     }
                 }
+                } // end hudMode == 0
             }
         }
     }
@@ -711,7 +1163,7 @@ private fun DebugPacketCard(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
                         Text(
                             text = "RAW PAYLOAD HEX",
@@ -761,7 +1213,7 @@ private fun DebugPacketCard(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

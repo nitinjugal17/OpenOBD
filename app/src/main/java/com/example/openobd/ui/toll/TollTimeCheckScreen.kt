@@ -16,10 +16,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ViewQuilt
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -45,6 +48,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Info
@@ -52,13 +57,17 @@ import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,6 +109,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.openobd.data.location.GpsTrackerStatus
+import com.example.openobd.domain.toll.PaceRouteAdvisorState
+import com.example.openobd.domain.toll.RoadTimingAnalyzer
 import com.example.openobd.domain.toll.TollCheckSeverity
 import com.example.openobd.domain.toll.TollCorridor
 import com.example.openobd.domain.toll.TollCorridorCatalog
@@ -144,6 +155,13 @@ fun TollTimeCheckScreen(
     onResolveGateLabel: (Double, Double, (String?) -> Unit) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    roadAdvisorState: PaceRouteAdvisorState = PaceRouteAdvisorState(),
+    onRoadAction: (PaceGuardAction) -> Unit = {},
+    isFullScreen: Boolean = false,
+    isAlwaysOn: Boolean = true,
+    onToggleFullScreen: () -> Unit = {},
+    onToggleAlwaysOn: () -> Unit = {},
+    onLockScreen: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     val context = LocalContext.current
@@ -159,9 +177,36 @@ fun TollTimeCheckScreen(
     }
 
     var pendingStartAfterPerm by remember { mutableStateOf(false) }
+    var pendingRecorderAfterPerm by remember { mutableStateOf(false) }
     var showPickerDialog by remember { mutableStateOf(false) }
     var showCustomDialog by remember { mutableStateOf(false) }
     var showAdjustDialog by remember { mutableStateOf(false) }
+    var userPickedPreset by remember { mutableStateOf(false) }
+    var forceScrollMode by remember { mutableStateOf(false) }
+    var editingRouteInOnePage by remember { mutableStateOf(false) }
+    var showChecksDialog by remember { mutableStateOf(false) }
+    var showRecorderDialog by remember { mutableStateOf(false) }
+    var showDearGormintDialog by remember { mutableStateOf(false) }
+    var pendingMarkDraft by remember { mutableStateOf<Pair<String, com.example.openobd.domain.deargormint.JoltSeverity>?>(null) }
+    var pendingPhotoPath by remember { mutableStateOf<String?>(null) }
+
+    val potholeCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val draft = pendingMarkDraft
+        val path = pendingPhotoPath
+        pendingMarkDraft = null
+        pendingPhotoPath = null
+        if (draft != null) {
+            onRoadAction(
+                PaceGuardAction.AddManualPotholeMark(
+                    note = draft.first,
+                    severity = draft.second,
+                    photoPath = if (saved) path else null,
+                ),
+            )
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -170,6 +215,10 @@ fun TollTimeCheckScreen(
         if (pendingStartAfterPerm) {
             pendingStartAfterPerm = false
             onStartAtGateA()
+        }
+        if (pendingRecorderAfterPerm) {
+            pendingRecorderAfterPerm = false
+            onRoadAction(PaceGuardAction.SetRecorderEnabled(true))
         }
     }
 
@@ -185,6 +234,24 @@ fun TollTimeCheckScreen(
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                 ),
             )
+        }
+    }
+
+    val toggleRecorderWithPerm: (Boolean) -> Unit = { enable ->
+        if (!enable) {
+            onRoadAction(PaceGuardAction.SetRecorderEnabled(false))
+        } else if (gpsStatus.hasPermission) {
+            onRoadAction(PaceGuardAction.SetRecorderEnabled(true))
+        } else {
+            pendingRecorderAfterPerm = true
+            val perms = buildList {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.toTypedArray()
+            permissionLauncher.launch(perms)
         }
     }
 
@@ -217,113 +284,414 @@ fun TollTimeCheckScreen(
                 ),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 720.dp),
-            ) {
-                // Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.testTag("pace_guard_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val canUseOnePage = maxWidth >= 820.dp
+                val useOnePage = canUseOnePage && !forceScrollMode
+                val activeAnalysis = roadAdvisorState.routeAnalysis ?: session.lastRouteAnalysis
+                val liveRoad = roadAdvisorState.liveRoadAhead
+                val heroAccent = if (effectiveMetrics.isActive && liveRoad.isOverCurrentLimit && effectiveMetrics.status == TollWaitStatus.ON_PACE_SAFE) {
+                    AmberWarning
+                } else {
+                    statusAccent
+                }
+                val saveAnalyzedPreset: (() -> Unit)? = activeAnalysis?.let { a ->
+                    {
+                        val saved = RoadTimingAnalyzer.toTollCorridor(a).copy(
+                            id = "custom-${a.destination.name.lowercase(Locale.US).filter { it.isLetterOrDigit() }.take(10)}-${System.currentTimeMillis() % 10000}",
+                            isCustom = true,
                         )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Safe Pace Guard",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "Average-speed corridor & rest stop planner",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    GpsStatusBadge(
-                        gpsStatus = gpsStatus,
-                        isStale = effectiveMetrics.isGpsStale,
-                        onClick = {
-                            if (!gpsStatus.hasPermission) {
-                                requestGpsAndMaybeStart(false)
-                            } else if (!gpsStatus.isProviderEnabled) {
-                                openLocationSettings(context)
-                            } else {
-                                onPermissionUpdated()
-                            }
-                        },
-                    )
-                    IconButton(
-                        onClick = onReverseCorridor,
-                        modifier = Modifier.testTag("pace_guard_reverse_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = "Reverse Gate A and Gate B",
-                            tint = OfficialCyan,
-                        )
+                        onSaveCustomCorridor(saved)
                     }
                 }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // Notice banner
-                    if (!noticeMessage.isNullOrBlank()) {
-                        item {
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = OfficialCyan.copy(alpha = 0.14f),
-                                ),
-                                shape = RoundedCornerShape(12.dp),
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Slim Unified Header with 1-Page / Always-On / Fullscreen / Lock / Presets
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(40.dp).testTag("pace_guard_back_button"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Safe Pace Guard",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (useOnePage) "One-page cockpit · Live GPS & limits" else "Live GPS speed limits, hazards & smart timing",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        GpsStatusBadge(
+                            gpsStatus = gpsStatus,
+                            isStale = effectiveMetrics.isGpsStale,
+                            onClick = {
+                                if (!gpsStatus.hasPermission) requestGpsAndMaybeStart(false)
+                                else if (!gpsStatus.isProviderEnabled) openLocationSettings(context)
+                                else {
+                                    onPermissionUpdated()
+                                    onRoadAction(PaceGuardAction.RefreshLiveLocation)
+                                }
+                            },
+                        )
+                        if (canUseOnePage) {
+                            IconButton(
+                                onClick = { forceScrollMode = !forceScrollMode },
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_layout_toggle"),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Info,
-                                        contentDescription = null,
-                                        tint = OfficialCyan,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = noticeMessage,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(onClick = onDismissNotice) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Dismiss notice",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                Icon(
+                                    imageVector = if (useOnePage) Icons.Filled.ViewAgenda else Icons.AutoMirrored.Filled.ViewQuilt,
+                                    contentDescription = if (useOnePage) "Switch to Scroll view" else "Switch to 1-Page view",
+                                    tint = if (useOnePage) TelemetryEmerald else OfficialCyan,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleAlwaysOn,
+                            modifier = Modifier.size(40.dp).testTag("pace_guard_always_on_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (isAlwaysOn) Icons.Filled.WbSunny else Icons.Outlined.WbSunny,
+                                contentDescription = if (isAlwaysOn) "Turn off always-on screen" else "Keep screen always on",
+                                tint = if (isAlwaysOn) AmberWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleFullScreen,
+                            modifier = Modifier.size(40.dp).testTag("pace_guard_fullscreen_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (isFullScreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                contentDescription = if (isFullScreen) "Exit full screen" else "Enter full screen",
+                                tint = if (isFullScreen) OfficialCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onLockScreen,
+                            modifier = Modifier.size(40.dp).testTag("pace_guard_lock_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Lock touch screen",
+                                tint = CrimsonRedline,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        TextButton(
+                            onClick = { showPickerDialog = true },
+                            modifier = Modifier.testTag("pace_guard_presets_button"),
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text("Presets", color = OfficialCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(
+                            onClick = onReverseCorridor,
+                            modifier = Modifier.size(40.dp).testTag("pace_guard_reverse_button"),
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = "Swap start and destination", tint = OfficialCyan)
+                        }
+                    }
+
+                    // Compact Notice Strip (shared across both 1-Page & Scroll modes)
+                    if (!noticeMessage.isNullOrBlank()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = OfficialCyan.copy(alpha = 0.14f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Info, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(noticeMessage, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                IconButton(onClick = onDismissNotice, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Dismiss notice", modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
                     }
+
+                    if (useOnePage) {
+                        // ZERO-SCROLL 2-Column Wide Tablet Cockpit
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            // LEFT COLUMN: Speed Sign + Route/Planner + Hero Pace Verdict + Start/Stop + Buffers
+                            Column(
+                                modifier = Modifier.weight(0.46f).fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LiveSpeedLimitBanner(
+                                    liveRoad = liveRoad,
+                                    liveSpeedKmh = effectiveMetrics.liveSpeedKmh,
+                                    speedSourceLabel = effectiveMetrics.speedSourceLabel,
+                                    isTripActive = effectiveMetrics.isActive,
+                                )
+
+                                if (!gpsStatus.hasPermission || !gpsStatus.isProviderEnabled) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = AmberWarning.copy(alpha = 0.14f)),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = if (!gpsStatus.hasPermission) "Grant GPS for live road tracking" else "Device GPS is OFF",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Button(
+                                                onClick = { if (!gpsStatus.hasPermission) requestGpsAndMaybeStart(false) else openLocationSettings(context) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(if (!gpsStatus.hasPermission) "Allow" else "Enable", color = MaterialTheme.colorScheme.onPrimary)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val showCompactStrip = (activeAnalysis != null || effectiveMetrics.isActive || userPickedPreset) && !editingRouteInOnePage && !roadAdvisorState.isAnalyzingRoute
+                                if (showCompactStrip) {
+                                    ActiveRouteStrip(
+                                        title = corridor.name,
+                                        subtitle = "${String.format(Locale.US, "%.1f", corridor.roadDistanceKm)} km · ${corridor.speedLimitKmh.toInt()} km/h avg limit",
+                                        preferTollRoads = roadAdvisorState.preferTollRoads,
+                                        onTogglePreferToll = { onRoadAction(PaceGuardAction.TogglePreferTollRoads(it)) },
+                                        onEdit = { editingRouteInOnePage = true },
+                                        onRefresh = { onRoadAction(PaceGuardAction.AnalyzeCurrentDestination) },
+                                    )
+                                } else {
+                                    RoutePlannerCard(
+                                        gpsStatus = gpsStatus,
+                                        advisor = roadAdvisorState,
+                                        recentDestinations = session.recentDestinations,
+                                        onAction = { act ->
+                                            if (act is PaceGuardAction.SelectDestination) editingRouteInOnePage = false
+                                            onRoadAction(act)
+                                        },
+                                    )
+                                }
+
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        PaceHeroCard(
+                                            metrics = effectiveMetrics,
+                                            accent = heroAccent,
+                                            liveRoadLimitKmh = if (liveRoad.isOverCurrentLimit) liveRoad.speedLimitKmh else null,
+                                            liveEtaSec = roadAdvisorState.liveNavProgress?.livePaceEtaSec,
+                                            compact = true,
+                                            onReverseCorridor = onReverseCorridor,
+                                            onFindRestStop = {
+                                                launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "rest area highway parking"))
+                                            },
+                                            onFindFuel = {
+                                                launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "fuel station"))
+                                            },
+                                            onFindCafe = {
+                                                launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "cafe highway food plaza"))
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        AutoTollAndRecorderStrip(
+                                            recorder = roadAdvisorState.tripRecorder,
+                                            bumpBillRs = roadAdvisorState.dearGormint.currentInvoice?.totalBillRs ?: 0,
+                                            onToggleEnabled = toggleRecorderWithPerm,
+                                            onMarkTollPassed = { onRoadAction(PaceGuardAction.MarkTollPassedNow) },
+                                            onOpenDetailsAndExport = { showRecorderDialog = true },
+                                            onOpenDearGormint = {
+                                                onRoadAction(PaceGuardAction.RefreshDearGormint)
+                                                showDearGormintDialog = true
+                                            },
+                                        )
+                                        PrimaryTripControls(
+                                            session = session,
+                                            isActive = effectiveMetrics.isActive,
+                                            isNearGateA = effectiveMetrics.isNearGateA,
+                                            onStart = { requestGpsAndMaybeStart(true) },
+                                            onStop = onStopTrip,
+                                            onSelectBuffer = onUpdateSafetyBuffer,
+                                            onToggleAutoStart = onSetAutoCrossGateA,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // RIGHT COLUMN: Timing Advisor + Full-Height OSRM Polyline Map + 4-Tile Telemetry Row + Checks Pill
+                            Column(
+                                modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (activeAnalysis != null) {
+                                    TimingAdvisorCard(
+                                        analysis = activeAnalysis,
+                                        onOpenInMaps = {
+                                            launchGoogleMapsUrl(
+                                                context,
+                                                TollGeoUtils.buildGoogleMapsRouteUrl(
+                                                    TollGatePoint(activeAnalysis.originName, activeAnalysis.originLat, activeAnalysis.originLon),
+                                                    TollGatePoint(activeAnalysis.destination.name, activeAnalysis.destination.lat, activeAnalysis.destination.lon),
+                                                ),
+                                            )
+                                        },
+                                        onReanalyze = { onRoadAction(PaceGuardAction.AnalyzeCurrentDestination) },
+                                        onSaveAsPreset = saveAnalyzedPreset,
+                                        detailTab = roadAdvisorState.detailTab,
+                                        liveNavProgress = roadAdvisorState.liveNavProgress,
+                                        isTripActive = effectiveMetrics.isActive,
+                                        tollSectionBumpStats = roadAdvisorState.tollSectionBumpStats,
+                                        onSelectTollGate = { onRoadAction(PaceGuardAction.SelectTollGate(it)) },
+                                        onSelectDetailTab = { onRoadAction(PaceGuardAction.SelectDetailTab(it)) },
+                                        onSelectLimiter = { onRoadAction(PaceGuardAction.SelectLimiter(it)) },
+                                    )
+                                } else {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        shape = RoundedCornerShape(14.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Smart Timing & Hazard Advisor", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    "Enter a destination on the left to compute Legal Min, Safe Pace ETA, rest breaks & road limiters.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            TextButton(onClick = { showPickerDialog = true }) {
+                                                Text("Presets", color = OfficialCyan, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                LiveRouteLimiterMap(
+                                    session = session,
+                                    metrics = effectiveMetrics,
+                                    analysis = activeAnalysis,
+                                    routeOptions = roadAdvisorState.routeOptions,
+                                    selectedRouteIndex = roadAdvisorState.selectedRouteIndex,
+                                    liveNavProgress = roadAdvisorState.liveNavProgress,
+                                    selectedLimiter = roadAdvisorState.selectedLimiter,
+                                    liveBearingDeg = gpsStatus.lastBearingDeg,
+                                    accent = heroAccent,
+                                    fillHeight = true,
+                                    onSelectRoute = { onRoadAction(PaceGuardAction.SelectRouteOption(it)) },
+                                    onSelectLimiter = { onRoadAction(PaceGuardAction.SelectLimiter(it)) },
+                                    onReroute = { onRoadAction(PaceGuardAction.RerouteFromCurrentGps) },
+                                    onOpenRouteInMaps = {
+                                        launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsRouteUrl(corridor.gateA, corridor.gateB))
+                                    },
+                                    recordedEvents = roadAdvisorState.tripRecorder.mapMotionEvents,
+                                    upcomingToll = roadAdvisorState.tripRecorder.upcomingToll,
+                                    tollGates = activeAnalysis?.tollGates.orEmpty(),
+                                    selectedTollGate = roadAdvisorState.selectedTollGate,
+                                    tollSectionBumpStats = roadAdvisorState.tollSectionBumpStats,
+                                    onSelectTollGate = { onRoadAction(PaceGuardAction.SelectTollGate(it)) },
+                                    onMarkTollPassed = { onRoadAction(PaceGuardAction.MarkTollPassedNow) },
+                                    preferTollRoads = roadAdvisorState.preferTollRoads,
+                                    tollPreferenceNotice = roadAdvisorState.tollPreferenceNotice,
+                                    onTogglePreferTollRoads = { onRoadAction(PaceGuardAction.TogglePreferTollRoads(it)) },
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
+
+                                // Compact 4-Tile Telemetry Row + 1-tap Checks Pill
+                                val warnCnt = effectiveMetrics.checks.count { it.severity == TollCheckSeverity.WARN || it.severity == TollCheckSeverity.FAIL }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    MetricTile(
+                                        title = "Avg / Limit",
+                                        value = "${String.format(Locale.US, "%.0f", effectiveMetrics.currentAvgSpeedKmh)} / ${corridor.speedLimitKmh.toInt()}",
+                                        sub = "km/h avg",
+                                        accent = if (effectiveMetrics.currentAvgSpeedKmh > corridor.speedLimitKmh + 1.0) AmberWarning else TelemetryEmerald,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MetricTile(
+                                        title = "Left / Done",
+                                        value = "${String.format(Locale.US, "%.1f", effectiveMetrics.remainingDistanceKm)} km",
+                                        sub = "${String.format(Locale.US, "%.1f", effectiveMetrics.drivenDistanceKm)} km done",
+                                        accent = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MetricTile(
+                                        title = "Elapsed / Min",
+                                        value = TollTimeCheckEngine.formatDurationMmSs(effectiveMetrics.elapsedSec.toLong()),
+                                        sub = "Min ${TollTimeCheckEngine.formatDurationMmSs(ceil(effectiveMetrics.minLegalTravelSec).toLong())}",
+                                        accent = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Surface(
+                                        onClick = { showChecksDialog = true },
+                                        color = (if (warnCnt > 0) AmberWarning else TelemetryEmerald).copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.height(74.dp).testTag("pace_guard_checks_pill"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (warnCnt > 0) Icons.Filled.Warning else Icons.Filled.CheckCircle,
+                                                contentDescription = "Checks",
+                                                tint = if (warnCnt > 0) AmberWarning else TelemetryEmerald,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = if (warnCnt > 0) "$warnCnt Warn" else "OK",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (warnCnt > 0) AmberWarning else TelemetryEmerald,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // SCROLL MODE (Phones or Expanded Road-by-Road Inspection)
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
 
                     // Trip Summary Card (shown after completing/stopping a corridor trip)
                     val summary = effectiveMetrics.lastTripSummary
@@ -395,88 +763,203 @@ fun TollTimeCheckScreen(
                         }
                     }
 
-                    // Active Corridor Selector Header Card
+                    // Live Speed-Limit Sign & Nearby Road Limiters (always visible!)
                     item {
-                        CorridorSummaryCard(
-                            corridor = corridor,
-                            straightLineKm = effectiveMetrics.straightLineCorridorKm,
-                            detourRatio = effectiveMetrics.detourRatio,
-                            minSafeTravelSec = ceil(effectiveMetrics.minLegalTravelSec).toLong(),
-                            safetyBufferSec = session.safetyBufferSeconds,
-                            onChangeCorridor = { showPickerDialog = true },
-                            onAdjustLimits = { showAdjustDialog = true },
-                            onOpenCustom = { showCustomDialog = true },
+                        LiveSpeedLimitBanner(
+                            liveRoad = roadAdvisorState.liveRoadAhead,
+                            liveSpeedKmh = effectiveMetrics.liveSpeedKmh,
+                            speedSourceLabel = effectiveMetrics.speedSourceLabel,
+                            isTripActive = effectiveMetrics.isActive,
                         )
                     }
 
-                    // Hero Verdict & Safe Exit Window Card
+                    // Always-On GPS + Gyro + Bump/Rash + Auto Toll-to-Toll Strip
                     item {
-                        PaceHeroCard(
-                            metrics = effectiveMetrics,
-                            accent = statusAccent,
-                            onFindRestStop = {
-                                launchGoogleMapsUrl(
-                                    context,
-                                    TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "rest area highway parking"),
-                                )
-                            },
-                            onFindFuel = {
-                                launchGoogleMapsUrl(
-                                    context,
-                                    TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "fuel station"),
-                                )
-                            },
-                            onFindCafe = {
-                                launchGoogleMapsUrl(
-                                    context,
-                                    TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "cafe highway food plaza"),
-                                )
+                        AutoTollAndRecorderStrip(
+                            recorder = roadAdvisorState.tripRecorder,
+                            bumpBillRs = roadAdvisorState.dearGormint.currentInvoice?.totalBillRs ?: 0,
+                            onToggleEnabled = toggleRecorderWithPerm,
+                            onMarkTollPassed = { onRoadAction(PaceGuardAction.MarkTollPassedNow) },
+                            onOpenDetailsAndExport = { showRecorderDialog = true },
+                            onOpenDearGormint = {
+                                onRoadAction(PaceGuardAction.RefreshDearGormint)
+                                showDearGormintDialog = true
                             },
                         )
                     }
 
-                    // Primary Start/Stop Control + Safety Buffer + Auto-Start
-                    item {
-                        PrimaryTripControls(
-                            session = session,
-                            isActive = effectiveMetrics.isActive,
-                            isNearGateA = effectiveMetrics.isNearGateA,
-                            onStart = { requestGpsAndMaybeStart(true) },
-                            onStop = onStopTrip,
-                            onSelectBuffer = onUpdateSafetyBuffer,
-                            onToggleAutoStart = onSetAutoCrossGateA,
-                        )
+                    // Live GPS -> Destination Route Planner (replaces forcing preset selection!)
+                    if (!effectiveMetrics.isActive) {
+                        item {
+                            RoutePlannerCard(
+                                gpsStatus = gpsStatus,
+                                advisor = roadAdvisorState,
+                                recentDestinations = session.recentDestinations,
+                                onAction = onRoadAction,
+                            )
+                        }
                     }
 
-                    // 2x2 Telemetry Grid
-                    item {
-                        TelemetryGrid(metrics = effectiveMetrics)
+                    // Online Route, Limiter & Timing Advisor Card
+                    val activeAnalysis = roadAdvisorState.routeAnalysis ?: session.lastRouteAnalysis
+                    val showCorridorDetails = effectiveMetrics.isActive || activeAnalysis != null || userPickedPreset
+                    if (activeAnalysis != null) {
+                        item {
+                            TimingAdvisorCard(
+                                analysis = activeAnalysis,
+                                onOpenInMaps = {
+                                    launchGoogleMapsUrl(
+                                        context,
+                                        TollGeoUtils.buildGoogleMapsRouteUrl(
+                                            TollGatePoint(activeAnalysis.originName, activeAnalysis.originLat, activeAnalysis.originLon),
+                                            TollGatePoint(activeAnalysis.destination.name, activeAnalysis.destination.lat, activeAnalysis.destination.lon),
+                                        ),
+                                    )
+                                },
+                                onReanalyze = { onRoadAction(PaceGuardAction.AnalyzeCurrentDestination) },
+                                onSaveAsPreset = saveAnalyzedPreset,
+                                detailTab = roadAdvisorState.detailTab,
+                                liveNavProgress = roadAdvisorState.liveNavProgress,
+                                isTripActive = effectiveMetrics.isActive,
+                                tollSectionBumpStats = roadAdvisorState.tollSectionBumpStats,
+                                onSelectTollGate = { onRoadAction(PaceGuardAction.SelectTollGate(it)) },
+                                onSelectDetailTab = { onRoadAction(PaceGuardAction.SelectDetailTab(it)) },
+                                onSelectLimiter = { onRoadAction(PaceGuardAction.SelectLimiter(it)) },
+                            )
+                        }
                     }
 
-                    // Live Corridor Diagram (Offline GPS Geometry Canvas) + Google Maps Actions
-                    item {
-                        CorridorMapCard(
-                            session = session,
-                            metrics = effectiveMetrics,
-                            accent = statusAccent,
-                            onOpenRouteInMaps = {
-                                launchGoogleMapsUrl(
-                                    context,
-                                    TollGeoUtils.buildGoogleMapsRouteUrl(corridor.gateA, corridor.gateB),
-                                )
-                            },
-                            onPinGateA = {
-                                launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsPinUrl(corridor.gateA))
-                            },
-                            onPinGateB = {
-                                launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsPinUrl(corridor.gateB))
-                            },
-                        )
+                    // Show Start Trip CTA & Hero / Map / Telemetry once a destination is analyzed, trip is active, or user picked a preset
+                    if (showCorridorDetails) {
+                        item {
+                            val liveRoad = roadAdvisorState.liveRoadAhead
+                            val heroAccent = if (effectiveMetrics.isActive && liveRoad.isOverCurrentLimit && effectiveMetrics.status == TollWaitStatus.ON_PACE_SAFE) {
+                                AmberWarning
+                            } else {
+                                statusAccent
+                            }
+                            PaceHeroCard(
+                                metrics = effectiveMetrics,
+                                accent = heroAccent,
+                                liveRoadLimitKmh = if (liveRoad.isOverCurrentLimit) liveRoad.speedLimitKmh else null,
+                                onFindRestStop = {
+                                    launchGoogleMapsUrl(
+                                        context,
+                                        TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "rest area highway parking"),
+                                    )
+                                },
+                                onFindFuel = {
+                                    launchGoogleMapsUrl(
+                                        context,
+                                        TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "fuel station"),
+                                    )
+                                },
+                                onFindCafe = {
+                                    launchGoogleMapsUrl(
+                                        context,
+                                        TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "cafe highway food plaza"),
+                                    )
+                                },
+                            )
+                        }
+
+                        // Primary Start/Stop Control + Safety Buffer + Auto-Start
+                        item {
+                            PrimaryTripControls(
+                                session = session,
+                                isActive = effectiveMetrics.isActive,
+                                isNearGateA = effectiveMetrics.isNearGateA,
+                                onStart = { requestGpsAndMaybeStart(true) },
+                                onStop = onStopTrip,
+                                onSelectBuffer = onUpdateSafetyBuffer,
+                                onToggleAutoStart = onSetAutoCrossGateA,
+                            )
+                        }
+
+                        // 2x2 Telemetry Grid
+                        item {
+                            TelemetryGrid(metrics = effectiveMetrics)
+                        }
+
+                        // Live Multi-Route & Limiters Map (real OSRM polylines + speed bands + turns!)
+                        item {
+                            LiveRouteLimiterMap(
+                                session = session,
+                                metrics = effectiveMetrics,
+                                analysis = activeAnalysis,
+                                routeOptions = roadAdvisorState.routeOptions,
+                                selectedRouteIndex = roadAdvisorState.selectedRouteIndex,
+                                liveNavProgress = roadAdvisorState.liveNavProgress,
+                                selectedLimiter = roadAdvisorState.selectedLimiter,
+                                liveBearingDeg = gpsStatus.lastBearingDeg,
+                                accent = statusAccent,
+                                onSelectRoute = { onRoadAction(PaceGuardAction.SelectRouteOption(it)) },
+                                onSelectLimiter = { onRoadAction(PaceGuardAction.SelectLimiter(it)) },
+                                onReroute = { onRoadAction(PaceGuardAction.RerouteFromCurrentGps) },
+                                onOpenRouteInMaps = {
+                                    launchGoogleMapsUrl(
+                                        context,
+                                        TollGeoUtils.buildGoogleMapsRouteUrl(corridor.gateA, corridor.gateB),
+                                    )
+                                },
+                                recordedEvents = roadAdvisorState.tripRecorder.mapMotionEvents,
+                                upcomingToll = roadAdvisorState.tripRecorder.upcomingToll,
+                                tollGates = activeAnalysis?.tollGates.orEmpty(),
+                                selectedTollGate = roadAdvisorState.selectedTollGate,
+                                tollSectionBumpStats = roadAdvisorState.tollSectionBumpStats,
+                                onSelectTollGate = { onRoadAction(PaceGuardAction.SelectTollGate(it)) },
+                                onMarkTollPassed = { onRoadAction(PaceGuardAction.MarkTollPassedNow) },
+                                preferTollRoads = roadAdvisorState.preferTollRoads,
+                                tollPreferenceNotice = roadAdvisorState.tollPreferenceNotice,
+                                onTogglePreferTollRoads = { onRoadAction(PaceGuardAction.TogglePreferTollRoads(it)) },
+                            )
+                        }
+
+                        // Optional Corridor Override & Preset Shortcut (secondary!)
+                        item {
+                            CorridorSummaryCard(
+                                corridor = corridor,
+                                straightLineKm = effectiveMetrics.straightLineCorridorKm,
+                                detourRatio = effectiveMetrics.detourRatio,
+                                minSafeTravelSec = ceil(effectiveMetrics.minLegalTravelSec).toLong(),
+                                safetyBufferSec = session.safetyBufferSeconds,
+                                onChangeCorridor = { showPickerDialog = true },
+                                onAdjustLimits = { showAdjustDialog = true },
+                                onOpenCustom = { showCustomDialog = true },
+                            )
+                        }
+                    } else {
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Driving a known highway toll stretch? Pick a saved corridor or custom Gate A→B.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { showPickerDialog = true }) {
+                                        Text("Presets", color = OfficialCyan, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // Full Diagnostics & Accuracy Checks Card
+                    // Collapsible Accuracy & Safety Checks Card
                     item {
-                        SystemChecksCard(checks = effectiveMetrics.checks)
+                        CollapsibleSystemChecksCard(checks = effectiveMetrics.checks)
                     }
 
                     // Responsible Use & Data Transparency Note
@@ -511,8 +994,63 @@ fun TollTimeCheckScreen(
 
                     item { Spacer(Modifier.height(20.dp)) }
                 }
+                    }
+                }
             }
         }
+    }
+
+    if (showChecksDialog) {
+        AccuracyChecksDialog(
+            checks = effectiveMetrics.checks,
+            onDismiss = { showChecksDialog = false },
+        )
+    }
+
+    if (showRecorderDialog) {
+        TripRecorderExportDialog(
+            recorder = roadAdvisorState.tripRecorder,
+            onSetSensitivity = { onRoadAction(PaceGuardAction.SetBumpSensitivity(it)) },
+            onRefreshTolls = { onRoadAction(PaceGuardAction.RefreshUpcomingTolls) },
+            onMarkTollPassed = { onRoadAction(PaceGuardAction.MarkTollPassedNow) },
+            onExport = { fmt, share -> onRoadAction(PaceGuardAction.ExportTripData(fmt, share)) },
+            onClearAll = { onRoadAction(PaceGuardAction.ClearRecordedTripData) },
+            onDismiss = {
+                onRoadAction(PaceGuardAction.DismissRecorderNotices)
+                showRecorderDialog = false
+            },
+        )
+    }
+
+    if (showDearGormintDialog) {
+        com.example.openobd.ui.deargormint.DearGormintDialog(
+            state = roadAdvisorState.dearGormint,
+            onMarkPotholeWithPhoto = { note, sev ->
+                val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(context)
+                val (file, uri) = repo.createPhotoFileAndUri()
+                if (uri != null) {
+                    pendingMarkDraft = note to sev
+                    pendingPhotoPath = file.absolutePath
+                    runCatching { potholeCameraLauncher.launch(uri) }.onFailure {
+                        pendingMarkDraft = null
+                        pendingPhotoPath = null
+                        onRoadAction(PaceGuardAction.AddManualPotholeMark(note, sev, null))
+                    }
+                } else {
+                    onRoadAction(PaceGuardAction.AddManualPotholeMark(note, sev, null))
+                }
+            },
+            onDraftEmail = { inv -> onRoadAction(PaceGuardAction.DraftDearGormintEmail(inv)) },
+            onSaveInvoice = { onRoadAction(PaceGuardAction.SaveCurrentDearGormintInvoice) },
+            onDeleteInvoice = { id -> onRoadAction(PaceGuardAction.DeleteDearGormintInvoice(id)) },
+            onSetSharingEnabled = { en -> onRoadAction(PaceGuardAction.SetDearGormintSharing(en)) },
+            onSaveApiBaseUrl = { url -> onRoadAction(PaceGuardAction.SetDearGormintApiBaseUrl(url)) },
+            onSyncRemote = { onRoadAction(PaceGuardAction.SyncDearGormintRemote) },
+            onUploadRide = { onRoadAction(PaceGuardAction.UploadCurrentRideToDearGormint) },
+            onVerifyRemotePothole = { id, still -> onRoadAction(PaceGuardAction.VerifyRemotePothole(id, still)) },
+            onRefresh = { onRoadAction(PaceGuardAction.RefreshDearGormint) },
+            onDismiss = { showDearGormintDialog = false },
+        )
     }
 
     if (showPickerDialog) {
@@ -520,6 +1058,7 @@ fun TollTimeCheckScreen(
             activeId = corridor.id,
             customCorridors = customCorridors,
             onSelect = {
+                userPickedPreset = true
                 onSelectCorridor(it)
                 showPickerDialog = false
             },
@@ -740,9 +1279,14 @@ private fun MetaPill(label: String, tint: Color) {
 private fun PaceHeroCard(
     metrics: TollTimeCheckMetrics,
     accent: Color,
+    liveRoadLimitKmh: Double? = null,
+    liveEtaSec: Long? = null,
+    compact: Boolean = false,
+    onReverseCorridor: (() -> Unit)? = null,
     onFindRestStop: () -> Unit,
     onFindFuel: () -> Unit,
     onFindCafe: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val earliestStr = remember(metrics.earliestLegalCrossingEpochMs) {
@@ -750,6 +1294,7 @@ private fun PaceHeroCard(
     }
     val heroValue = when {
         !metrics.isActive -> TollTimeCheckEngine.formatDurationMmSs(ceil(metrics.minLegalTravelSec).toLong())
+        metrics.status == TollWaitStatus.WRONG_DIRECTION -> "U-TURN"
         metrics.status == TollWaitStatus.LEGAL_TO_CROSS_NOW -> "CLEAR"
         metrics.status == TollWaitStatus.MUST_WAIT_AT_GATE -> TollTimeCheckEngine.formatDurationMmSs(metrics.waitBeforeCrossingSec)
         metrics.waitBeforeCrossingSec > 0L -> TollTimeCheckEngine.formatDurationMmSs(metrics.waitBeforeCrossingSec)
@@ -760,16 +1305,16 @@ private fun PaceHeroCard(
         metrics.status == TollWaitStatus.LEGAL_TO_CROSS_NOW -> "Minimum corridor window completed"
         metrics.status == TollWaitStatus.MUST_WAIT_AT_GATE -> "Suggested rest break before exit plaza"
         metrics.status == TollWaitStatus.DRIVING_FAST_SLOW_DOWN -> "Projected early arrival at current pace"
-        metrics.status == TollWaitStatus.WRONG_DIRECTION -> "Verify travel heading toward Gate B"
+        metrics.status == TollWaitStatus.WRONG_DIRECTION -> "Heading away from destination — reverse route?"
         else -> "Safe pace — no rest wait required"
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier
+        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
+        modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(if (compact) 16.dp else 20.dp)),
     ) {
         Column(
             modifier = Modifier
@@ -782,8 +1327,8 @@ private fun PaceHeroCard(
                         ),
                     ),
                 )
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(if (compact) 12.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -795,16 +1340,28 @@ private fun PaceHeroCard(
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text(
-                        text = metrics.status.badge,
+                        text = if (metrics.isActive && liveRoadLimitKmh != null && metrics.status == TollWaitStatus.ON_PACE_SAFE) {
+                            "ABOVE ROAD LIMIT"
+                        } else {
+                            metrics.status.badge
+                        },
                         color = accent,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
-                if (metrics.isActive) {
+                if (metrics.status == TollWaitStatus.WRONG_DIRECTION && onReverseCorridor != null) {
+                    TextButton(onClick = onReverseCorridor, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Reverse A↔B", color = OfficialCyan, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                } else if (metrics.isActive) {
+                    val etaPart = liveEtaSec?.let {
+                        val h = it / 3600L; val m = (it % 3600L) / 60L
+                        " · ETA ${if (h > 0) "${h}h ${m}m" else "${m}m"}"
+                    }.orEmpty()
                     Text(
-                        text = "Safe exit after $earliestStr",
+                        text = "Safe exit after $earliestStr$etaPart",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -813,7 +1370,7 @@ private fun PaceHeroCard(
 
             Text(
                 text = heroValue,
-                fontSize = 46.sp,
+                fontSize = if (compact) 34.sp else 46.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = accent,
                 letterSpacing = 1.sp,
@@ -825,7 +1382,11 @@ private fun PaceHeroCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = metrics.recommendedActionText,
+                text = if (metrics.isActive && liveRoadLimitKmh != null && metrics.status == TollWaitStatus.ON_PACE_SAFE) {
+                    "Current road limit is ${liveRoadLimitKmh.toInt()} km/h — ease off smoothly even though corridor average is safe."
+                } else {
+                    metrics.recommendedActionText
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1072,319 +1633,6 @@ private fun MetricTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-private fun CorridorMapCard(
-    session: TollSessionState,
-    metrics: TollTimeCheckMetrics,
-    accent: Color,
-    onOpenRouteInMaps: () -> Unit,
-    onPinGateA: () -> Unit,
-    onPinGateB: () -> Unit,
-) {
-    val corridor = session.activeCorridor
-    val outlineColor = MaterialTheme.colorScheme.outlineVariant
-    val bgCard = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Corridor GPS Diagram",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Offline live GPS plot · Use Google Maps for road traffic",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = "${(metrics.progressFraction * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                )
-            }
-
-            // Live Offline GPS Canvas Plot
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bgCard)
-                    .border(1.dp, outlineColor.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize().padding(18.dp)) {
-                    val gateA = corridor.gateA
-                    val gateB = corridor.gateB
-                    val pts = buildList {
-                        add(gateA.lat to gateA.lon)
-                        add(gateB.lat to gateB.lon)
-                        session.trailPoints.forEach { add(it.lat to it.lon) }
-                        if (session.lastLat != null && session.lastLon != null) {
-                            add(session.lastLat to session.lastLon)
-                        }
-                    }
-                    val minLat = pts.minOf { it.first }
-                    val maxLat = pts.maxOf { it.first }
-                    val minLon = pts.minOf { it.second }
-                    val maxLon = pts.maxOf { it.second }
-                    val latSpan = max(maxLat - minLat, 0.02)
-                    val lonSpan = max(maxLon - minLon, 0.02)
-                    val padLat = latSpan * 0.16
-                    val padLon = lonSpan * 0.16
-                    val effMinLat = minLat - padLat
-                    val effMaxLat = maxLat + padLat
-                    val effMinLon = minLon - padLon
-                    val effMaxLon = maxLon + padLon
-
-                    fun toOffset(lat: Double, lon: Double): Offset {
-                        val x = ((lon - effMinLon) / (effMaxLon - effMinLon)).toFloat() * size.width
-                        val y = (1f - ((lat - effMinLat) / (effMaxLat - effMinLat)).toFloat()) * size.height
-                        return Offset(x, y)
-                    }
-
-                    // Subtle grid lines
-                    for (i in 1..3) {
-                        val frac = i / 4f
-                        drawLine(
-                            color = outlineColor.copy(alpha = 0.25f),
-                            start = Offset(0f, size.height * frac),
-                            end = Offset(size.width, size.height * frac),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                        drawLine(
-                            color = outlineColor.copy(alpha = 0.25f),
-                            start = Offset(size.width * frac, 0f),
-                            end = Offset(size.width * frac, size.height),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                    }
-
-                    val pA = toOffset(gateA.lat, gateA.lon)
-                    val pB = toOffset(gateB.lat, gateB.lon)
-
-                    // Direct corridor line
-                    drawLine(
-                        color = OfficialCyan.copy(alpha = 0.45f),
-                        start = pA,
-                        end = pB,
-                        strokeWidth = 3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-
-                    // Gate B approach ring
-                    drawCircle(
-                        color = AmberWarning.copy(alpha = 0.18f),
-                        radius = 22.dp.toPx(),
-                        center = pB,
-                    )
-                    drawCircle(
-                        color = AmberWarning.copy(alpha = 0.5f),
-                        radius = 22.dp.toPx(),
-                        center = pB,
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-
-                    // Driven breadcrumb trail
-                    if (session.trailPoints.size >= 2) {
-                        val path = Path()
-                        session.trailPoints.forEachIndexed { idx, pt ->
-                            val o = toOffset(pt.lat, pt.lon)
-                            if (idx == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
-                        }
-                        drawPath(
-                            path = path,
-                            color = accent,
-                            style = Stroke(
-                                width = 4.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                            ),
-                        )
-                    }
-
-                    // Gate A & Gate B pins
-                    drawCircle(color = TelemetryEmerald, radius = 7.dp.toPx(), center = pA)
-                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = pA)
-                    drawCircle(color = CrimsonRedline, radius = 7.dp.toPx(), center = pB)
-                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = pB)
-
-                    // Live vehicle marker
-                    val curLat = session.lastLat
-                    val curLon = session.lastLon
-                    if (curLat != null && curLon != null) {
-                        val cur = toOffset(curLat, curLon)
-                        drawCircle(color = accent.copy(alpha = 0.30f), radius = 13.dp.toPx(), center = cur)
-                        drawCircle(color = accent, radius = 6.dp.toPx(), center = cur)
-                        drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = cur)
-                    }
-                }
-                // Legend labels
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    LegendDot("Gate A", TelemetryEmerald)
-                    LegendDot("Gate B", CrimsonRedline)
-                    if (session.lastLat != null) LegendDot("You", accent)
-                }
-            }
-
-            // Progress Bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(metrics.progressFraction)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(accent),
-                )
-            }
-
-            // Google Maps Route & Gate Pin Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onOpenRouteInMaps,
-                    colors = ButtonDefaults.buttonColors(containerColor = OfficialCyan),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .heightIn(min = 48.dp)
-                        .testTag("pace_guard_open_maps_route_button"),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                ) {
-                    Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open Route in Maps", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = onPinGateA,
-                    modifier = Modifier
-                        .weight(0.6f)
-                        .heightIn(min = 48.dp)
-                        .testTag("pace_guard_pin_a_button"),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Text("Pin A", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onPinGateB,
-                    modifier = Modifier
-                        .weight(0.6f)
-                        .heightIn(min = 48.dp)
-                        .testTag("pace_guard_pin_b_button"),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Text("Pin B", maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LegendDot(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SystemChecksCard(checks: List<TollSystemCheck>) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Live Accuracy & Safety Checks",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            checks.forEachIndexed { idx, check ->
-                val (icon, color) = when (check.severity) {
-                    TollCheckSeverity.PASS -> Icons.Filled.CheckCircle to TelemetryEmerald
-                    TollCheckSeverity.INFO -> Icons.Filled.Info to OfficialCyan
-                    TollCheckSeverity.WARN -> Icons.Filled.Warning to AmberWarning
-                    TollCheckSeverity.FAIL -> Icons.Filled.ErrorOutline to CrimsonRedline
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = check.severity.name,
-                        tint = color,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(18.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = check.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = color,
-                        )
-                        Text(
-                            text = check.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (idx < checks.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                }
-            }
         }
     }
 }

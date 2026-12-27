@@ -123,14 +123,8 @@ fun SimulatedDrumDynoCard(
         if (unitSystem == UnitSystem.METRIC) it.wheelTorqueNm else it.wheelTorqueFtLb
     }
 
-    var inputMode by remember {
-        mutableStateOf(
-            if (isObdConnected && latestSnapshot?.rpm != null) {
-                DrumDynoInputMode.LIVE_OBD
-            } else {
-                DrumDynoInputMode.SIM_SWEEP
-            }
-        )
+    var inputMode by remember(isObdConnected) {
+        mutableStateOf(DrumDynoInputMode.LIVE_OBD)
     }
     var selectedPreset by remember { mutableStateOf(DrumDynoSweepPreset.WOT_PULL) }
     var isSweeping by remember { mutableStateOf(false) }
@@ -185,14 +179,12 @@ fun SimulatedDrumDynoCard(
     ) {
         when (inputMode) {
             DrumDynoInputMode.LIVE_OBD -> {
-                val r = latestSnapshot?.rpm ?: curveSummary.points.lastOrNull()?.rpm
-                val l = latestSnapshot?.engineLoadPercent
-                    ?: latestSnapshot?.throttlePercent
-                    ?: curveSummary.points.lastOrNull()?.loadPct
+                val r = latestSnapshot?.rpm
+                val l = latestSnapshot?.engineLoadPercent ?: latestSnapshot?.throttlePercent
                 if (r != null && l != null) {
                     SimulatedDrumDynoEngine.buildPointAt(r, l, dynoConfig, fuelProfile)
                 } else {
-                    curveSummary.points.lastOrNull()
+                    null
                 }
             }
             DrumDynoInputMode.SIM_SWEEP -> curveSummary.points.lastOrNull()

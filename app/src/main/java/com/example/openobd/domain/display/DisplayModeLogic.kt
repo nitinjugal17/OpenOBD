@@ -8,6 +8,7 @@ enum class PerformanceHubMode(val label: String) {
     ALL("ALL"),
     DYNO_G("DYNO + G"),
     THERM_NVH("EGT + NVH"),
+    VITALS("VITALS"),
 }
 
 enum class HoldToUnlockPreset(val durationMs: Int, val label: String) {

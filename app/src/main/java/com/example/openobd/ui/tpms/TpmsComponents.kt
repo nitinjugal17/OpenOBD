@@ -597,15 +597,12 @@ internal fun AddEditTpmsSensorDialog(
                     }
                 }
                 Text(decoderProfile.description, style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
-                if (effectiveHex.isNotBlank() || effectiveAdHex.isNotBlank()) {
+                val encryptedFrame = remember(effectiveHex, effectiveAdHex, effectiveCompanyIds, matchedNearby, address, effectiveServiceUuids) {
                     val previewTargetHex = effectiveHex.ifBlank { effectiveAdHex }
-                    val previewBytes = remember(previewTargetHex) {
-                        previewTargetHex.split(Regex("\\s+")).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
-                    }
-                    val previewMac = matchedNearby?.address ?: address.ifBlank { "PREVIEW" }
-                    val previewName = matchedNearby?.name ?: name
-                    val cleanKey = remember(aesKeyHex) { TpmsProtocolParser.normalizeAes128KeyHex(aesKeyHex) }
-                    val encryptedFrame = remember(previewBytes, effectiveCompanyIds, previewMac, effectiveServiceUuids, effectiveAdHex) {
+                    if (previewTargetHex.isBlank()) null
+                    else {
+                        val previewBytes = previewTargetHex.split(Regex("\\s+")).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+                        val previewMac = matchedNearby?.address ?: address.ifBlank { "PREVIEW" }
                         val cids: List<Int?> = if (effectiveCompanyIds.isEmpty()) listOf(null) else effectiveCompanyIds
                         cids.firstNotNullOfOrNull { cid ->
                             TpmsProtocolParser.detectEncryptedFfe0MacFrame(
@@ -617,6 +614,15 @@ internal fun AddEditTpmsSensorDialog(
                             )
                         }
                     }
+                }
+                if (effectiveHex.isNotBlank() || effectiveAdHex.isNotBlank()) {
+                    val previewTargetHex = effectiveHex.ifBlank { effectiveAdHex }
+                    val previewBytes = remember(previewTargetHex) {
+                        previewTargetHex.split(Regex("\\s+")).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+                    }
+                    val previewMac = matchedNearby?.address ?: address.ifBlank { "PREVIEW" }
+                    val previewName = matchedNearby?.name ?: name
+                    val cleanKey = remember(aesKeyHex) { TpmsProtocolParser.normalizeAes128KeyHex(aesKeyHex) }
                     val decryptedPreview = remember(encryptedFrame, cleanKey, previewMac, previewTargetHex) {
                         if (encryptedFrame != null && cleanKey.length == 32) {
                             TpmsProtocolParser.tryDecryptFfe0Aes128Block(
@@ -746,6 +752,22 @@ internal fun AddEditTpmsSensorDialog(
                     }
                 }
 
+                val showAesField = encryptedFrame != null ||
+                    decoderProfile == TpmsDecoderProfile.JK_TREEL_SMART ||
+                    aesKeyHex.isNotBlank() ||
+                    effectiveServiceUuids.any { it.contains("ffe0", ignoreCase = true) }
+                if (showAesField) {
+                    OutlinedTextField(
+                        value = aesKeyHex,
+                        onValueChange = { aesKeyHex = TpmsProtocolParser.normalizeAes128KeyHex(it) },
+                        label = { Text("AES-128 Key (optional · 32 hex chars)") },
+                        placeholder = { Text("Required only for encrypted 0xFFE0 sensors") },
+                        singleLine = true,
+                        colors = openObdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth().testTag("tpms_dialog_aes_key_input"),
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = pressureOffsetText,
@@ -777,21 +799,6 @@ internal fun AddEditTpmsSensorDialog(
                     colors = openObdTextFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("tpms_dialog_notes_input"),
                 )
-
-                val showAesField = decoderProfile == TpmsDecoderProfile.JK_TREEL_SMART ||
-                    aesKeyHex.isNotBlank() ||
-                    effectiveServiceUuids.any { it.contains("ffe0", ignoreCase = true) }
-                if (showAesField) {
-                    OutlinedTextField(
-                        value = aesKeyHex,
-                        onValueChange = { aesKeyHex = TpmsProtocolParser.normalizeAes128KeyHex(it) },
-                        label = { Text("AES-128 Key (optional · 32 hex chars)") },
-                        placeholder = { Text("Required only for encrypted 0xFFE0 sensors") },
-                        singleLine = true,
-                        colors = openObdTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("tpms_dialog_aes_key_input"),
-                    )
-                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -117,11 +117,11 @@ fun CaruspexHubScreen(
 ) {
     BackHandler { onClose() }
 
-    var activeTab by remember { mutableStateOf(initialTab) }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var stats by remember { mutableStateOf(CaruspexStats()) }
     var isLoading by remember { mutableStateOf(true) }
-    var jumpBrand by remember { mutableStateOf(initialBrand) }
-    var jumpQuery by remember { mutableStateOf(initialQuery) }
+    var jumpBrand by remember(initialBrand) { mutableStateOf(initialBrand) }
+    var jumpQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
 
     LaunchedEffect(Unit) {
         stats = repository.loadStats()

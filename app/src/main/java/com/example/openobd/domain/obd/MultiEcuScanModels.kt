@@ -352,16 +352,36 @@ object DtcSeverityClassifier {
     /**
      * Decodes ISO 14229 UDS Service 0x19 Subfunction 0x02 (ReportDTCByStatusMask) frames:
      * Format: 59 02 <statusAvailabilityMask> [<hi> <mid> <lo> <statusByte> ...]
+     * Properly strips ISO-TP frame indices (0:, 1:, 2:) & length headers (00E) and rejects 7F NRCs.
      */
-    fun decodeUds1902Response(rawResponse: String): List<DtcRecord> {
-        val cleaned = rawResponse
-            .uppercase()
+    fun decodeUds1902Response(rawResponse: String, makeHint: String? = null): List<DtcRecord> {
+        val rawUpper = rawResponse.uppercase(Locale.US)
             .replace("NO DATA", "")
             .replace("SEARCHING...", "")
-            .replace(Regex("[^0-9A-F]"), "")
-        val idx = cleaned.indexOf("5902")
+            .replace("STOPPED", "")
+        // Strip ISO-TP frame indices ("0:", "1:", "2:") and standalone 3-hex-char length headers ("00E")
+        val strippedLines = rawUpper
+            .replace(Regex("(?m)^\\s*[0-9A-F]{1,2}:\\s*"), "")
+            .replace(Regex("\\b[0-9A-F]:"), " ")
+            .replace(Regex("(?m)^\\s*0[0-9A-F]{2}\\s*$"), "")
+            .split(Regex("[\r\n]+"))
+            .map { line ->
+                // Also drop leading 11-bit (7E8) or 29-bit (18DAF1xx) header if echoed on line
+                val clean = line.replace(Regex("[^0-9A-F]"), "")
+                when {
+                    clean.length >= 11 && clean.startsWith("18DAF1") -> clean.substring(8)
+                    clean.length >= 5 && clean.matches(Regex("^7[0-9A-F][8-F].*")) -> clean.substring(3)
+                    else -> clean
+                }
+            }
+            .filter { it.isNotEmpty() }
+        if (strippedLines.isEmpty()) return emptyList()
+        val joined = strippedLines.joinToString("")
+        // Reject pure negative responses (7F 19 xx)
+        if (joined.startsWith("7F19") && !joined.contains("5902")) return emptyList()
+        val idx = joined.indexOf("5902")
         if (idx < 0) return emptyList()
-        val afterPrefix = cleaned.substring(idx + 4)
+        val afterPrefix = joined.substring(idx + 4)
         // Require at least 1 byte availability mask (2 hex chars)
         if (afterPrefix.length < 2) return emptyList()
         val dtcPayload = afterPrefix.substring(2)
@@ -384,13 +404,15 @@ object DtcSeverityClassifier {
             val third = "%X".format(Locale.US, a and 0x0F)
             val rest = "%02X".format(Locale.US, b)
             val code = "$typeChar$second$third$rest"
+            // ISO 14229 status bits: 0x01 testFailed (active fault), 0x08 confirmedDTC, 0x80 MIL requested
+            // -> STORED_03 (never downgrade active testFailed to PENDING_07 or mislabel MIL bit as PERMANENT_0A!).
+            // 0x04 pendingDTC -> PENDING_07.
             val mode = when {
-                (statusByte and 0x08) != 0 -> DtcMode.STORED_03 // confirmedDTC
-                (statusByte and 0x04) != 0 -> DtcMode.PENDING_07 // pendingDTC
-                (statusByte and 0x80) != 0 -> DtcMode.PERMANENT_0A // warningIndicatorRequested
+                (statusByte and 0x08) != 0 || (statusByte and 0x01) != 0 || (statusByte and 0x80) != 0 -> DtcMode.STORED_03
+                (statusByte and 0x04) != 0 -> DtcMode.PENDING_07
                 else -> DtcMode.PENDING_07
             }
-            val (system, description) = DtcDecoder.lookup(code)
+            val (system, description) = DtcDecoder.lookup(code, makeHint)
             if (records.none { it.code == code && it.mode == mode }) {
                 records.add(DtcRecord(code = code, mode = mode, description = description, system = system))
             }

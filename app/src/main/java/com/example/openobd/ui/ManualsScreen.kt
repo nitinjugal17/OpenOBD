@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -32,17 +34,23 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.serialization.json.Json
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -111,6 +119,8 @@ fun ManualsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val historyJson = remember { Json { ignoreUnknownKeys = true } }
     var selectedSubTab by remember { mutableIntStateOf(0) }
 
     var year by remember(vehicleProfile.year) { mutableStateOf(vehicleProfile.year) }
@@ -121,6 +131,15 @@ fun ManualsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var verifyQuery by remember { mutableStateOf("") }
     var verifyMode by remember { mutableStateOf(GroundingVerificationMode.TECH_SPEC) }
+    var manualPendingDelete by remember { mutableStateOf<ManualDocumentInfo?>(null) }
+    var scanPendingDelete by remember { mutableStateOf<ScanHistoryEntity?>(null) }
+    val isProfileDirty = year.trim() != vehicleProfile.year.trim() ||
+        make.trim() != vehicleProfile.make.trim() ||
+        model.trim() != vehicleProfile.model.trim() ||
+        engine.trim() != vehicleProfile.engine.trim() ||
+        vin.trim() != vehicleProfile.vin.trim()
+    val isImportError = manualImportStatus?.startsWith("ERROR:") == true
+    val importMessage = manualImportStatus?.removePrefix("ERROR:")?.trim().orEmpty()
 
     val docPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -242,23 +261,28 @@ fun ManualsScreen(
                             Button(
                                 onClick = {
                                     onSaveProfile(
-                                        VehicleProfile(
+                                        vehicleProfile.copy(
                                             id = 1L,
-                                            year = year,
-                                            make = make,
-                                            model = model,
-                                            engine = engine,
-                                            vin = vin,
+                                            year = year.trim(),
+                                            make = make.trim(),
+                                            model = model.trim(),
+                                            engine = engine.trim(),
+                                            vin = vin.trim().uppercase(Locale.US),
                                         )
                                     )
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
+                                enabled = isProfileDirty,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CrimsonRedline,
+                                    disabledContainerColor = ElevatedPanel,
+                                    disabledContentColor = GunmetalMuted,
+                                ),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("save_vehicle_profile_button"),
                             ) {
-                                Text("Save Vehicle Profile", fontWeight = FontWeight.Bold)
+                                Text(if (isProfileDirty) "Save Vehicle Profile" else "Vehicle Profile Saved", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -274,9 +298,17 @@ fun ManualsScreen(
                     Button(
                         onClick = {
                             docPickerLauncher.launch(
-                                arrayOf("application/pdf", "text/plain", "text/markdown", "text/csv", "*/*")
+                                arrayOf(
+                                    "application/pdf",
+                                    "text/plain",
+                                    "text/markdown",
+                                    "text/x-markdown",
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                )
                             )
                         },
+                        enabled = manualImportStatus == null || isImportError,
                         colors = ButtonDefaults.buttonColors(containerColor = TelemetryEmerald, contentColor = ObsidianBlack),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -294,12 +326,18 @@ fun ManualsScreen(
                                 .padding(top = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(manualImportStatus.orEmpty(), style = MaterialTheme.typography.labelSmall, color = TelemetryEmerald)
-                            LinearProgressIndicator(
-                                color = TelemetryEmerald,
-                                trackColor = HairlineDivider,
-                                modifier = Modifier.fillMaxWidth(),
+                            Text(
+                                text = importMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isImportError) CrimsonRedline else TelemetryEmerald,
                             )
+                            if (!isImportError) {
+                                LinearProgressIndicator(
+                                    color = TelemetryEmerald,
+                                    trackColor = HairlineDivider,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
@@ -330,10 +368,14 @@ fun ManualsScreen(
                                 Icon(Icons.Filled.Description, null, tint = TelemetryEmerald)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(doc.title, style = MaterialTheme.typography.titleSmall, color = PureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${doc.pageCount} pages · ${doc.chunkCount} indexed sections", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
+                                    val sizeLabel = if (doc.sizeBytes > 0L) {
+                                        if (doc.sizeBytes >= 1024L * 1024L) " · %.1f MB".format(Locale.US, doc.sizeBytes / (1024.0 * 1024.0))
+                                        else " · ${(doc.sizeBytes / 1024L).coerceAtLeast(1L)} KB"
+                                    } else ""
+                                    Text("${doc.pageCount} pages · ${doc.chunkCount} indexed sections$sizeLabel", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
                                 }
-                                IconButton(onClick = { onDeleteManual(doc.id) }) {
-                                    Icon(Icons.Filled.Delete, "Remove manual", tint = GunmetalMuted)
+                                IconButton(onClick = { manualPendingDelete = doc }) {
+                                    Icon(Icons.Filled.Delete, "Remove manual", tint = SteelSilver)
                                 }
                             }
                         }
@@ -351,14 +393,42 @@ fun ManualsScreen(
                                     searchQuery = it
                                     onSearchManuals(it)
                                 },
-                                label = { Text("Search manuals (DTC, torque, part)…") },
+                                label = { Text("Search manuals (DTC, torque, Nm, O2, part)…") },
                                 leadingIcon = { Icon(Icons.Filled.Search, null, tint = GunmetalMuted) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = {
+                                            searchQuery = ""
+                                            onSearchManuals("")
+                                        }) {
+                                            Icon(Icons.Filled.Close, "Clear search", tint = SteelSilver)
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 colors = openObdTextFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("manual_search_input"),
                             )
+                        }
+                    }
+
+                    if (searchQuery.isNotBlank() && searchResults.isEmpty()) {
+                        item {
+                            Surface(
+                                color = ElevatedPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HairlineDivider),
+                                modifier = Modifier.fillMaxWidth().testTag("manual_search_empty"),
+                            ) {
+                                Text(
+                                    text = "No matches found for \"${searchQuery.trim()}\" in your ${documents.size} uploaded manual(s). Try a shorter term, DTC code (e.g. P0171), or unit (e.g. Nm, O2, fuse).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SteelSilver,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                         }
                     }
 
@@ -374,7 +444,22 @@ fun ManualsScreen(
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                StatusPill(label = "${hit.documentTitle} · p.${hit.pageNumber}", color = TelemetryEmerald, dot = false)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    StatusPill(label = "${hit.documentTitle} · p.${hit.pageNumber}", color = TelemetryEmerald, dot = false)
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString("${hit.documentTitle} (p.${hit.pageNumber}):\n${hit.excerpt}"))
+                                            onCopiedFeedback("Copied excerpt from p.${hit.pageNumber}")
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, "Copy manual excerpt", tint = SteelSilver, modifier = Modifier.size(16.dp))
+                                    }
+                                }
                                 Text(hit.excerpt, style = MaterialTheme.typography.bodySmall, color = SteelSilver)
                             }
                         }
@@ -525,7 +610,12 @@ fun ManualsScreen(
                         subtitle = "Instant manual verification for recalls, TSBs, and OEM specs",
                     )
                     Spacer(Modifier.height(8.dp))
-                    val links = OfficialLookupLinks.buildForVehicle(vehicleProfile, activeDtcs.firstOrNull()?.code)
+                    val portalDtc = if (verifyMode == GroundingVerificationMode.DTC && Regex("^[PBCU][0-9A-F]{4}$", RegexOption.IGNORE_CASE).matches(verifyQuery.trim())) {
+                        verifyQuery.trim().uppercase(Locale.US)
+                    } else {
+                        activeDtcs.firstOrNull()?.code
+                    }
+                    val links = OfficialLookupLinks.buildForVehicle(vehicleProfile, portalDtc)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         links.forEach { link ->
                             Surface(
@@ -573,12 +663,15 @@ fun ManualsScreen(
                         EmptyStateCard(
                             icon = Icons.Filled.History,
                             title = "No Saved Scans Yet",
-                            description = "Tap the bookmark icon or Refresh DTCs on the Live tab to store vehicle scan snapshots locally.",
+                            description = "Open Live → All Tools → Full Module Scan and tap 'Log to History' (or save from Live → Scan DTCs) to store snapshots locally.",
                             accent = OfficialCyan,
                         )
                     }
                 } else {
                     items(scanHistory, key = { it.id }) { scan ->
+                        val savedDtcs = remember(scan.dtcsJson) {
+                            runCatching { historyJson.decodeFromString<List<DtcRecord>>(scan.dtcsJson) }.getOrDefault(emptyList())
+                        }
                         Surface(
                             color = CarbonSurface,
                             shape = RoundedCornerShape(14.dp),
@@ -599,8 +692,8 @@ fun ManualsScreen(
                                         Text(fmt.format(Date(scan.timestampMs)), style = MaterialTheme.typography.titleSmall, color = PureWhite)
                                         Text("${scan.vehicleLabel} · ${scan.adapterName}", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
                                     }
-                                    IconButton(onClick = { onDeleteScan(scan.id) }) {
-                                        Icon(Icons.Filled.Delete, "Delete scan", tint = GunmetalMuted)
+                                    IconButton(onClick = { scanPendingDelete = scan }) {
+                                        Icon(Icons.Filled.Delete, "Delete scan", tint = SteelSilver)
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -611,6 +704,15 @@ fun ManualsScreen(
                                     StatusPill(
                                         label = "${scan.anomalyCount} Alert(s)",
                                         color = if (scan.anomalyCount > 0) com.example.ui.theme.AmberWarning else TelemetryEmerald,
+                                    )
+                                }
+                                if (savedDtcs.isNotEmpty()) {
+                                    Text(
+                                        text = savedDtcs.joinToString(" · ") { "${it.code} (${it.description.take(36)})" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CrimsonRedline,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (scan.anomaliesSummary.isNotBlank()) {
@@ -629,5 +731,41 @@ fun ManualsScreen(
                 }
             }
         }
+    }
+
+    manualPendingDelete?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { manualPendingDelete = null },
+            containerColor = CarbonSurface,
+            title = { Text("Remove Manual?", color = PureWhite, fontWeight = FontWeight.Bold) },
+            text = { Text("Permanently remove \"${doc.title}\" (${doc.pageCount} pages, ${doc.chunkCount} indexed sections) from local storage?", color = SteelSilver) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteManual(doc.id)
+                    manualPendingDelete = null
+                }) { Text("Remove", color = CrimsonRedline, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { manualPendingDelete = null }) { Text("Cancel", color = SteelSilver) }
+            },
+        )
+    }
+
+    scanPendingDelete?.let { scan ->
+        AlertDialog(
+            onDismissRequest = { scanPendingDelete = null },
+            containerColor = CarbonSurface,
+            title = { Text("Delete Saved Scan?", color = PureWhite, fontWeight = FontWeight.Bold) },
+            text = { Text("Delete the scan snapshot for ${scan.vehicleLabel} (${scan.dtcCount} DTC(s))?", color = SteelSilver) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteScan(scan.id)
+                    scanPendingDelete = null
+                }) { Text("Delete", color = CrimsonRedline, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { scanPendingDelete = null }) { Text("Cancel", color = SteelSilver) }
+            },
+        )
     }
 }

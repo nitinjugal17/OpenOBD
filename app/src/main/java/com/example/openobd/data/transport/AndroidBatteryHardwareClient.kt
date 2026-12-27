@@ -149,7 +149,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -175,7 +175,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 _connectionStatus.value = BatteryConnectionStatus.ERROR
                 _statusMessage.value = "Service discovery failed (status=$status)."
@@ -185,7 +185,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             if (resolved == null) {
                 _connectionStatus.value = BatteryConnectionStatus.ERROR
                 _statusMessage.value = "No compatible battery GATT service found (expected FFF0, FFE0, Nordic UART, or 180F)."
-                _rawLogs.tryEmit("ERR: Services found = ${gatt.services.joinToString { it.uuid.toString().take(8) }}")
+                _rawLogs.tryEmit("ERR: Services found = ${gatt.services.orEmpty().joinToString { it.uuid.toString().take(8) }}")
                 return
             }
             writeChar = resolved.write
@@ -231,7 +231,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             val nChar = notifyChar
             if (status == BluetoothGatt.GATT_SUCCESS && notifyIsStandardBas && nChar != null) {
                 // Issue initial BAS read only after CCCD write completes (Android allows one GATT op at a time).
@@ -243,6 +243,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (activeGatt !== gatt) return
             @Suppress("DEPRECATION")
             val bytes = characteristic.value ?: return
             handleIncomingBytes(bytes)
@@ -253,6 +254,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
+            if (activeGatt !== gatt) return
             handleIncomingBytes(value)
         }
 

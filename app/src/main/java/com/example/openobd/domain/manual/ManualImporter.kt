@@ -5,11 +5,12 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.nio.charset.Charset
+import java.util.Locale
 
 data class ImportedManualPayload(
     val title: String,
@@ -18,6 +19,7 @@ data class ImportedManualPayload(
     val pageCount: Int,
     val sizeBytes: Long,
     val chunks: List<ManualChunkItem>,
+    val truncatedFromPages: Int? = null,
 )
 
 /**
@@ -26,8 +28,12 @@ data class ImportedManualPayload(
  */
 class ManualImporter(private val context: Context) {
 
-    @Volatile
-    private var pdfBoxInitialized = false
+    companion object {
+        private const val MAX_PDF_PAGES = 250
+        private const val MAX_PLAIN_BYTES = 12 * 1024 * 1024 // 12 MB safety cap
+        private val pdfBoxLock = Any()
+        @Volatile private var pdfBoxInitialized = false
+    }
 
     suspend fun importDocument(
         uri: Uri,
@@ -35,27 +41,29 @@ class ManualImporter(private val context: Context) {
     ): ImportedManualPayload = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val (fileName, sizeBytes) = queryMeta(uri)
-        val mimeType = resolver.getType(uri) ?: guessMime(fileName)
+        val mimeType = runCatching { resolver.getType(uri) }.getOrNull() ?: guessMime(fileName)
         val title = fileName.substringBeforeLast('.').ifBlank { "Technical Manual" }
 
         onProgress("Reading $fileName…")
         val isPdf = mimeType.contains("pdf", ignoreCase = true) || fileName.endsWith(".pdf", ignoreCase = true)
 
-        val pageTexts: List<Pair<Int, String>> = if (isPdf) {
-            extractPdfPages(uri, onProgress)
+        val (pageTexts, truncatedFromPages) = if (isPdf) {
+            extractPdfPages(uri, fileName, onProgress)
         } else {
-            extractPlainTextPages(uri)
+            extractPlainTextPages(uri, fileName) to null
         }
 
         onProgress("Indexing ${pageTexts.size} pages for instant search…")
         val chunks = mutableListOf<ManualChunkItem>()
         for ((pageNum, rawText) in pageTexts) {
             val cleaned = rawText
+                .replace("\uFEFF", "")
                 .replace("\r\n", "\n")
+                .replace('\r', '\n')
                 .replace(Regex("[ \t]+"), " ")
                 .replace(Regex("\n{3,}"), "\n\n")
                 .trim()
-            if (cleaned.length < 20) continue
+            if (cleaned.length < 15) continue
             splitIntoOverlappingChunks(cleaned, maxChars = 950, overlap = 140).forEach { chunkText ->
                 chunks.add(
                     ManualChunkItem(
@@ -81,43 +89,72 @@ class ManualImporter(private val context: Context) {
             pageCount = pageTexts.size.coerceAtLeast(1),
             sizeBytes = sizeBytes,
             chunks = chunks,
+            truncatedFromPages = truncatedFromPages,
         )
     }
 
-    private fun extractPdfPages(uri: Uri, onProgress: (String) -> Unit): List<Pair<Int, String>> {
-        if (!pdfBoxInitialized) {
-            PDFBoxResourceLoader.init(context.applicationContext)
-            pdfBoxInitialized = true
+    private fun extractPdfPages(
+        uri: Uri,
+        fileName: String,
+        onProgress: (String) -> Unit,
+    ): Pair<List<Pair<Int, String>>, Int?> {
+        synchronized(pdfBoxLock) {
+            if (!pdfBoxInitialized) {
+                PDFBoxResourceLoader.init(context.applicationContext)
+                pdfBoxInitialized = true
+            }
         }
         val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Unable to open selected document.")
+            ?: throw IllegalStateException("Unable to open $fileName.")
         val result = mutableListOf<Pair<Int, String>>()
-        input.use { stream ->
-            PDDocument.load(stream).use { doc ->
-                val total = doc.numberOfPages.coerceAtMost(250) // Safe cap for mobile RAM
-                val stripper = PDFTextStripper()
-                for (page in 1..total) {
-                    if (page == 1 || page % 10 == 0 || page == total) {
-                        onProgress("Extracting PDF page $page / $total…")
+        var truncatedFrom: Int? = null
+        try {
+            input.use { stream ->
+                PDDocument.load(stream).use { doc ->
+                    val realTotal = doc.numberOfPages
+                    if (realTotal > MAX_PDF_PAGES) {
+                        truncatedFrom = realTotal
                     }
-                    stripper.startPage = page
-                    stripper.endPage = page
-                    val text = runCatching { stripper.getText(doc) }.getOrDefault("")
-                    if (text.isNotBlank()) {
-                        result.add(page to text)
+                    val total = realTotal.coerceAtMost(MAX_PDF_PAGES)
+                    val stripper = PDFTextStripper()
+                    for (page in 1..total) {
+                        if (page == 1 || page % 10 == 0 || page == total) {
+                            onProgress("Extracting PDF page $page / $total…")
+                        }
+                        stripper.startPage = page
+                        stripper.endPage = page
+                        val text = runCatching { stripper.getText(doc) }.getOrDefault("")
+                        if (text.isNotBlank()) {
+                            result.add(page to text)
+                        }
                     }
                 }
             }
+        } catch (_: InvalidPasswordException) {
+            throw IllegalStateException("$fileName is password-protected. Unlock the PDF before importing.")
         }
-        return result
+        return result to truncatedFrom
     }
 
-    private fun extractPlainTextPages(uri: Uri): List<Pair<Int, String>> {
+    private fun extractPlainTextPages(uri: Uri, fileName: String): List<Pair<Int, String>> {
         val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Unable to open selected document.")
-        val content = input.use { stream ->
-            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
+            ?: throw IllegalStateException("Unable to open $fileName.")
+        val rawBytes = input.use { stream ->
+            val buf = java.io.ByteArrayOutputStream()
+            val tmp = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = stream.read(tmp)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_PLAIN_BYTES) {
+                    throw IllegalStateException("$fileName exceeds the 12 MB text manual limit.")
+                }
+                buf.write(tmp, 0, n)
+            }
+            buf.toByteArray()
         }
+        val content = decodeTextBytes(rawBytes)
         val sections = content.split("\u000C").filter { it.isNotBlank() }
         return if (sections.size > 1) {
             sections.mapIndexed { idx, s -> (idx + 1) to s }
@@ -125,6 +162,26 @@ class ManualImporter(private val context: Context) {
             // Paginate plain text every ~2800 chars so citations carry usable section/page numbers
             splitIntoOverlappingChunks(content, maxChars = 2800, overlap = 0)
                 .mapIndexed { idx, s -> (idx + 1) to s }
+        }
+    }
+
+    private fun decodeTextBytes(bytes: ByteArray): String {
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE"))
+            if (b0 == 0xFE && b1 == 0xFF) return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16BE"))
+        }
+        val startOffset = if (bytes.size >= 3 &&
+            (bytes[0].toInt() and 0xFF) == 0xEF &&
+            (bytes[1].toInt() and 0xFF) == 0xBB &&
+            (bytes[2].toInt() and 0xFF) == 0xBF
+        ) 3 else 0
+        val utf8 = String(bytes, startOffset, bytes.size - startOffset, Charsets.UTF_8)
+        return if (utf8.count { it == '\uFFFD' } > utf8.length / 20 + 2) {
+            String(bytes, startOffset, bytes.size - startOffset, Charsets.ISO_8859_1)
+        } else {
+            utf8
         }
     }
 
@@ -148,20 +205,26 @@ class ManualImporter(private val context: Context) {
     }
 
     private fun queryMeta(uri: Uri): Pair<String, Long> {
-        var name = "manual_document.pdf"
+        var name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "manual_document.pdf"
         var size = 0L
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
-                if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    }
+                }
             }
         }
         return name to size
     }
 
-    private fun guessMime(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
+    private fun guessMime(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase(Locale.US)) {
         "pdf" -> "application/pdf"
         "md" -> "text/markdown"
         "csv" -> "text/csv"

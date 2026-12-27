@@ -94,3 +94,14 @@ Per the upstream OBDb README & signalset `notice`: if you ship a commercial/publ
   - `app/src/main/java/com/example/openobd/ui/caruspex/` — 5-tab `CaruspexHubScreen` (`Vehicles`, `DTC Safety`, `Recalls`, `EV & ECUs`, `Service`).
 
 > Adapted datasets under `CC BY-SA 4.0` (OBDb-derived PID packs, engine codes, world vehicle catalogs, WMI subsets) remain licensed under `CC BY-SA 4.0` (<https://creativecommons.org/licenses/by-sa/4.0/>), not the MIT license of the Caruspex code. No GPL-3.0 or CC BY-NC PID packs are included in `pids.bin`.
+
+---
+
+## Dear Gormint (Dear Government)
+
+- **Original Concept & Credit:** **Pankaj Tanwar** (`@the2ndfloorguy`, <https://x.com/the2ndfloorguy>) — original project: <https://github.com/Pankajtanwarbanna/dear-gormint> (`MIT`).
+- **Open-Source Website, Live Map & Authority Directory:** <https://deargormint.com> (<https://deargormint.com/map>) — `aieduservices/dear-gormint-web` (<https://github.com/aieduservices/dear-gormint-web>, `MIT`) and `aieduservices/dear-gormint-android` (<https://github.com/aieduservices/dear-gormint-android>, `MIT`).
+- **Integrated Components:**
+  - `app/src/main/assets/deargormint/authorities.json` — Bundled MIT open directory (`version: 2026-12-17`, 72.8 KB) covering `MoRTH`, `NHAI` (`1033`), `NHIDCL`, **36** Indian State PWDs, **34** Municipal Corporations (with match aliases), and statutory legal-basis citations (`NH`, `SH`, `MDR`, `URBAN`, `RURAL`, `UNKNOWN`).
+  - `app/src/main/java/com/example/openobd/domain/deargormint/` & `data/deargormint/` — Pure-Kotlin Bump Bill engine (`₹10` Minor / `₹50` Major / `₹200` Severe / `₹250` bad-stretch surcharge), offline road-authority resolver, email draft composer, ride history & photo mark store, and optional opt-in `API.md` v1 client.
+- **Disclaimer:** Satire with a purpose — not affiliated with, endorsed by, or connected to any government body. Amounts are humorous estimates, not real legal claims.

@@ -45,4 +45,19 @@
     <usb-device vendor-id="11914" product-id="10" /> <!-- 0x2E8A:0x000A RP2040 -->
     <usb-device vendor-id="1240" product-id="10" /> <!-- 0x04D8:0x000A Microchip CDC -->
     <usb-device class="2" subclass="2" /> <!-- Generic CDC-ACM Abstract Control Model -->
+
+    <!-- USB Bluetooth HCI Adapters (TP-Link UB400/UB500, Mercusys, Realtek, CSR8510, Broadcom, Barrot, Actions, Intel, MediaTek) -->
+    <usb-device vendor-id="9047" product-id="1540" /> <!-- 0x2357:0x0604 TP-Link UB500 / UB5A (RTL8761BU) -->
+    <usb-device vendor-id="9047" product-id="1537" /> <!-- 0x2357:0x0601 TP-Link UB500 Rev 2 -->
+    <usb-device vendor-id="11342" product-id="277" /> <!-- 0x2C4E:0x0115 Mercusys MA530 -->
+    <usb-device vendor-id="2578" product-id="1" /> <!-- 0x0A12:0x0001 TP-Link UB400 / CSR8510 A10 -->
+    <usb-device vendor-id="13306" product-id="1" /> <!-- 0x33FA:0x0001 Barrot BR8551 BT 5.x -->
+    <usb-device vendor-id="4311" product-id="45074" /> <!-- 0x10D7:0xB012 Actions ATS2851 BT 5.3 -->
+    <usb-device vendor-id="3034" product-id="34673" /> <!-- 0x0BDA:0x8771 Realtek RTL8761B/BU -->
+    <usb-device vendor-id="3034" product-id="42793" /> <!-- 0x0BDA:0xA729 Realtek RTL8761B -->
+    <usb-device vendor-id="3034" product-id="34683" /> <!-- 0x0BDA:0x877B Realtek RTL8761BU -->
+    <usb-device vendor-id="2821" product-id="6414" /> <!-- 0x0B05:0x190E ASUS USB-BT500 -->
+    <usb-device vendor-id="2821" product-id="6091" /> <!-- 0x0B05:0x17CB ASUS USB-BT400 -->
+    <usb-device vendor-id="2652" product-id="8680" /> <!-- 0x0A5C:0x21E8 Broadcom BCM20702A0 -->
+    <usb-device class="224" subclass="1" protocol="1" /> <!-- Generic USB Bluetooth HCI (E0:01:01) -->
 </resources>

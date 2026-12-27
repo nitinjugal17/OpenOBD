@@ -116,6 +116,9 @@ class AndroidTpmsClient(private val context: Context) {
     )
     val debugPackets: SharedFlow<TpmsDebugPacket> = _debugPackets.asSharedFlow()
 
+    private val _gattServices = MutableStateFlow<List<com.example.openobd.domain.tpms.GattServiceSnapshot>>(emptyList())
+    val gattServices: StateFlow<List<com.example.openobd.domain.tpms.GattServiceSnapshot>> = _gattServices.asStateFlow()
+
     private val nextDebugPacketId = java.util.concurrent.atomic.AtomicLong(1L)
     private val lastUnmappedDebugEmitMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -135,6 +138,9 @@ class AndroidTpmsClient(private val context: Context) {
     @Volatile private var subscribedNotifyCount: Int = 0
     @Volatile private var completedNotifyCount: Int = 0
     @Volatile private var markedConnectedForCurrentGatt: Boolean = false
+    @Volatile private var isGattProbeOnly: Boolean = false
+    private val _gattProbeStatus = MutableStateFlow<String?>(null)
+    val gattProbeStatus: StateFlow<String?> = _gattProbeStatus.asStateFlow()
     private val gattOpQueue = ArrayDeque<GattOp>()
     private val gattOpSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var gattOpWatchdogJob: Job? = null
@@ -559,7 +565,7 @@ class AndroidTpmsClient(private val context: Context) {
                     if (calibrated != null) {
                         _readings.tryEmit(calibrated)
                         emitLog(
-                            "ADV ${effectiveSaved!!.name} [${calibrated.decoderUsed}]: ${calibrated.position.shortLabel} ${"%.1f".format(Locale.US, calibrated.pressurePsi)} PSI · ${calibrated.temperatureC.toInt()}°C"
+                            "ADV ${effectiveSaved?.name ?: "TPMS"} [${calibrated.decoderUsed}]: ${calibrated.position.shortLabel} ${"%.1f".format(Locale.US, calibrated.pressurePsi)} PSI · ${calibrated.temperatureC.toInt()}°C"
                         )
                         if (_connectionStatus.value == TpmsConnectionStatus.SCANNING) {
                             _connectionStatus.value = TpmsConnectionStatus.CONNECTED_BLE
@@ -696,7 +702,7 @@ class AndroidTpmsClient(private val context: Context) {
                     if (calibrated != null) {
                         _readings.tryEmit(calibrated)
                         emitLog(
-                            "SVC ${effectiveSaved!!.name} [${calibrated.decoderUsed}]: ${calibrated.position.shortLabel} ${"%.1f".format(Locale.US, calibrated.pressurePsi)} PSI · ${calibrated.temperatureC.toInt()}°C"
+                            "SVC ${effectiveSaved?.name ?: "TPMS"} [${calibrated.decoderUsed}]: ${calibrated.position.shortLabel} ${"%.1f".format(Locale.US, calibrated.pressurePsi)} PSI · ${calibrated.temperatureC.toInt()}°C"
                         )
                         if (_connectionStatus.value == TpmsConnectionStatus.SCANNING) {
                             _connectionStatus.value = TpmsConnectionStatus.CONNECTED_BLE
@@ -878,7 +884,7 @@ class AndroidTpmsClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             runCatching {
-                if (activeGatt !== null && activeGatt !== gatt) return
+                if (activeGatt !== gatt) return
                 when (newState) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -907,8 +913,23 @@ class AndroidTpmsClient(private val context: Context) {
                             activeGatt = null
                         }
                         _linkedReceiverAddress.value = null
+                        val wasProbe = isGattProbeOnly
+                        isGattProbeOnly = false
                         val relinkTarget = lastReceiverDevice
-                        if (!userRequestedDisconnect && relinkTarget != null) {
+                        if (wasProbe) {
+                            val svcCount = _gattServices.value.size
+                            _gattProbeStatus.value = if (svcCount > 0) {
+                                "GATT probe finished ($svcCount service(s) read) · $reason. Resumed passive BLE scan."
+                            } else {
+                                "GATT probe ended: $reason. Sensor may be passive-only or sleeping — resumed BLE scan."
+                            }
+                            if (_connectionStatus.value == TpmsConnectionStatus.CONNECTED_BLE ||
+                                _connectionStatus.value == TpmsConnectionStatus.CONNECTING
+                            ) {
+                                _connectionStatus.value = TpmsConnectionStatus.DISCONNECTED
+                            }
+                            startScan(clearPrevious = false)
+                        } else if (!userRequestedDisconnect && relinkTarget != null) {
                             _connectionStatus.value = TpmsConnectionStatus.DISCONNECTED
                             _statusMessage.value = "$reason — will auto-relink."
                             scheduleAutoRelink(relinkTarget, reason)
@@ -930,7 +951,7 @@ class AndroidTpmsClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             runCatching {
-                if (activeGatt !== null && activeGatt !== gatt) return
+                if (activeGatt !== gatt) return
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     connectTimeoutJob?.cancel()
                     connectTimeoutJob = null
@@ -947,13 +968,25 @@ class AndroidTpmsClient(private val context: Context) {
                 val preferredOrder = listOf(SERVICE_TPMS_FBB0, SERVICE_HM10_FFE0, SERVICE_OBD_FFF0, SERVICE_NORDIC_UART, SERVICE_BATTERY_180F)
                 val allServices = gatt.services.orEmpty()
                 emitLog("GATT-TABLE $addr (${allServices.size} services):")
+                val serviceSnapshots = mutableListOf<com.example.openobd.domain.tpms.GattServiceSnapshot>()
                 for (svc in allServices) {
                     val svcTag = svc.uuid?.let(::shortUuid) ?: "?"
-                    val charsSummary = svc.characteristics.orEmpty().joinToString(", ") { ch ->
-                        "${ch.uuid?.let(::shortUuid) ?: "?"}[${formatProps(ch.properties)}]"
-                    }.ifEmpty { "none" }
+                    val charSnaps = svc.characteristics.orEmpty().map { ch ->
+                        com.example.openobd.domain.tpms.GattCharSnapshot(
+                            uuid = ch.uuid?.let(::shortUuid) ?: "?",
+                            propsLabel = formatProps(ch.properties),
+                        )
+                    }
+                    serviceSnapshots.add(
+                        com.example.openobd.domain.tpms.GattServiceSnapshot(
+                            serviceUuid = svcTag,
+                            characteristics = charSnaps,
+                        )
+                    )
+                    val charsSummary = charSnaps.joinToString(", ") { "${it.uuid}[${it.propsLabel}]" }.ifEmpty { "none" }
                     emitLog("GATT-SVC $svcTag: $charsSummary")
                 }
+                _gattServices.value = serviceSnapshots
 
                 val prioritizedServices = allServices.sortedBy { svc ->
                     val idx = preferredOrder.indexOf(svc.uuid)
@@ -1006,7 +1039,7 @@ class AndroidTpmsClient(private val context: Context) {
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             runCatching {
                 awaitingCccdWrite = false
                 val label = formatCharLabel(descriptor.characteristic)
@@ -1032,7 +1065,7 @@ class AndroidTpmsClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             runCatching {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     @Suppress("DEPRECATION")
@@ -1054,7 +1087,7 @@ class AndroidTpmsClient(private val context: Context) {
             value: ByteArray,
             status: Int,
         ) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             runCatching {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     handleBytes(value, gatt.device?.address ?: "GATT", characteristic, isRead = true)
@@ -1069,7 +1102,7 @@ class AndroidTpmsClient(private val context: Context) {
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             runCatching {
                 @Suppress("DEPRECATION")
                 characteristic.value?.let {
@@ -1081,7 +1114,7 @@ class AndroidTpmsClient(private val context: Context) {
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            if (activeGatt !== null && activeGatt !== gatt) return
+            if (activeGatt !== gatt) return
             runCatching {
                 handleBytes(value, gatt.device?.address ?: "GATT", characteristic, isRead = false)
             }.onFailure { err ->
@@ -1101,6 +1134,23 @@ class AndroidTpmsClient(private val context: Context) {
         val svcUuid = characteristic?.service?.uuid
         val chrTag = if (svcUuid != null && chrUuid != null) "${shortUuid(svcUuid)}/${shortUuid(chrUuid)}" else "GATT"
         val prefix = if (isRead) "GATT-RD" else "GATT-NTF"
+        if (svcUuid != null && chrUuid != null) {
+            val sTag = shortUuid(svcUuid)
+            val cTag = shortUuid(chrUuid)
+            val preview = bytes.take(12).joinToString(" ") { "%02X".format(Locale.US, it) }
+            _gattServices.value = _gattServices.value.map { svc ->
+                if (svc.serviceUuid != sTag) svc else svc.copy(
+                    characteristics = svc.characteristics.map { ch ->
+                        if (ch.uuid != cTag) ch else ch.copy(
+                            cccdEnabled = ch.cccdEnabled || !isRead,
+                            readCount = if (isRead) ch.readCount + 1 else ch.readCount,
+                            notifyCount = if (!isRead) ch.notifyCount + 1 else ch.notifyCount,
+                            lastHex = preview,
+                        )
+                    }
+                )
+            }
+        }
 
         // Explicit standard BLE Battery Level characteristic (0x2A19)
         if (chrUuid == CHAR_BATTERY_LEVEL_2A19 && bytes.size == 1) {
@@ -1316,6 +1366,96 @@ class AndroidTpmsClient(private val context: Context) {
         }
     }
 
+    /**
+     * Performs a safe single stop+250ms+start refresh cycle for periodic built-in BLE polling
+     * without hitting Android's 5-starts/30s scan throttle (callers enforce >= 15s cadence).
+     */
+    @SuppressLint("MissingPermission")
+    fun refreshPassiveScanOnce() {
+        val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return
+        if (!hasBlePermissions() || bluetoothAdapter?.isEnabled != true) return
+        scope.launch {
+            runCatching { scanner.stopScan(scanCallback) }
+            delay(250L)
+            if (userRequestedDisconnect) return@launch
+            runCatching {
+                val builder = ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setReportDelay(0L)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    builder.setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                        .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                        .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+                }
+                scanner.startScan(null, builder.build(), scanCallback)
+                _isScanning.value = true
+                if (_connectionStatus.value != TpmsConnectionStatus.CONNECTED_BLE) {
+                    _connectionStatus.value = TpmsConnectionStatus.SCANNING
+                }
+                emitLog("SYS: Periodic built-in BLE scan refreshed.")
+            }
+        }
+    }
+
+    /**
+     * Performs a one-shot read-only GATT service/characteristic probe on any discovered BLE
+     * sensor MAC using the built-in Android adapter. Populates [gattServices] and resumes
+     * passive BLE scanning automatically without saving it as a receiver bridge.
+     */
+    @SuppressLint("MissingPermission")
+    fun probeGattReadOnly(address: String, label: String = "BLE Sensor") {
+        val normMac = TpmsProtocolParser.normalizeTpmsAddressOrId(address)
+        if (normMac == null || !normMac.contains(":")) {
+            _gattProbeStatus.value = "Invalid MAC address for GATT probe: $address"
+            return
+        }
+        val adapter = bluetoothAdapter
+        if (adapter == null || !adapter.isEnabled) {
+            _gattProbeStatus.value = "Turn on Bluetooth to run GATT probe on $normMac."
+            return
+        }
+        if (!hasBlePermissions()) {
+            _gattProbeStatus.value = "Bluetooth permission is required to probe $normMac."
+            return
+        }
+        reconnectJob?.cancel()
+        reconnectJob = null
+        userRequestedDisconnect = false
+        lastReceiverDevice = null
+        isGattProbeOnly = true
+        stopScan()
+        closeActiveGattOnly()
+        _gattServices.value = emptyList()
+        _gattProbeStatus.value = "Probing GATT on $normMac ($label) via built-in BLE…"
+        _connectionStatus.value = TpmsConnectionStatus.CONNECTING
+        _statusMessage.value = "Probing GATT on $normMac…"
+        runCatching {
+            val remote = adapter.getRemoteDevice(normMac)
+            val gatt = remote.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                ?: throw IllegalStateException("Android Bluetooth stack returned null GATT handle")
+            activeGatt = gatt
+            connectTimeoutJob?.cancel()
+            connectTimeoutJob = scope.launch {
+                delay(GATT_CONNECT_TIMEOUT_MS)
+                if (activeGatt === gatt && isGattProbeOnly && _gattServices.value.isEmpty()) {
+                    isGattProbeOnly = false
+                    clearGattQueue()
+                    closeGattSafely(gatt, refresh = false)
+                    activeGatt = null
+                    _gattProbeStatus.value = "GATT probe timed out on $normMac (sensor likely broadcast-only / sleeping). Resumed passive BLE scan."
+                    emitLog("SYS: GATT probe timed out on $normMac")
+                    _connectionStatus.value = TpmsConnectionStatus.DISCONNECTED
+                    startScan(clearPrevious = false)
+                }
+            }
+        }.onFailure { err ->
+            isGattProbeOnly = false
+            _gattProbeStatus.value = "GATT probe failed on $normMac: ${err.localizedMessage ?: "error"}"
+            _connectionStatus.value = TpmsConnectionStatus.DISCONNECTED
+            startScan(clearPrevious = false)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun stopScan() {
         scanRefreshJob?.cancel()
@@ -1488,6 +1628,7 @@ class AndroidTpmsClient(private val context: Context) {
         activeGatt = null
         clearGattQueue()
         _linkedReceiverAddress.value = null
+        _gattServices.value = emptyList()
         synchronized(asciiBuffer) { asciiBuffer.clear() }
         if (old != null) {
             closeGattSafely(old, refresh = false, closeImmediately = closeImmediately)

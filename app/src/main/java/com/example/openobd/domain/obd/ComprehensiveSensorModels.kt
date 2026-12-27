@@ -448,27 +448,30 @@ object ComprehensiveSensorCatalog {
     }
 
     fun isNegativeOrEmpty(rawResponse: String): Boolean {
-        val up = rawResponse.replace('\u0000', ' ').trim().uppercase(Locale.US).replace(" ", "")
-        if (up.isEmpty() ||
-            up.contains("NODATA") ||
-            up.contains("TIMEOUT") ||
-            up.contains("DISCONNECTED") ||
-            up.contains("ERROR") ||
-            up.contains("UNABLE") ||
-            up.contains("STOPPED") ||
-            up.contains("BUFFERFULL") ||
-            up.contains("BUSINIT") ||
-            up.contains("ACTALERT") ||
-            up.contains("LVRESET") ||
-            up == "?"
-        ) {
-            return true
-        }
-        val hexLines = up.split(Regex("[\r\n]+"))
-            .map { it.replace(Regex("[^0-9A-F]"), "") }
+        val up = rawResponse.replace('\u0000', ' ').trim().uppercase(Locale.US)
+        if (up.isEmpty()) return true
+        // Evaluate per line so a secondary ECU replying "NO DATA" never discards a valid 7E8/41xx reply.
+        val lines = up.split(Regex("[\r\n]+"))
+            .map { it.trim() }
             .filter { it.isNotEmpty() }
-        if (hexLines.isEmpty()) return true
-        return hexLines.all { isNegativeHexLine(it) }
+        if (lines.isEmpty()) return true
+        return lines.all { line ->
+            val compact = line.replace(" ", "")
+            val statusOnly = compact.contains("NODATA") ||
+                compact.contains("TIMEOUT") ||
+                compact.contains("DISCONNECTED") ||
+                compact.contains("ERROR") ||
+                compact.contains("UNABLE") ||
+                compact.contains("STOPPED") ||
+                compact.contains("BUFFERFULL") ||
+                compact.contains("BUSINIT") ||
+                compact.contains("ACTALERT") ||
+                compact.contains("LVRESET") ||
+                compact == "?"
+            if (statusOnly) return@all true
+            val hex = compact.replace(Regex("[^0-9A-F]"), "")
+            hex.isEmpty() || isNegativeHexLine(hex)
+        }
     }
 
     fun extractPayloadBytes(command: String, rawResponse: String, expectedPositivePrefix: String): List<Int>? {

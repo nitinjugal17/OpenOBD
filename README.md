@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%20–%2017%20(API%2024–37)-10D88A?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-00D1FF?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit%20Tests-241%20passing-10D88A?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit%20Tests-376%20passing-10D88A?style=flat-square)
 ![Lint](https://img.shields.io/badge/Android%20Lint-0%20errors-10D88A?style=flat-square)
 
 [Features](#-feature-suite) · [Screenshots](#-screenshots) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Specs](#-documentation) · [GitHub CI & Releases](#-github-ci--releases)
@@ -278,7 +278,7 @@ flowchart LR
 | Layer | Highlights |
 | --- | --- |
 | **UI** | Material 3 Compose, adaptive `NavigationBar` / `NavigationRail`, `WindowInsets.safeDrawing`, custom Canvas gauges & charts |
-| **Domain** | Pure-Kotlin engines covered by 241 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
+| **Domain** | Pure-Kotlin engines covered by 376 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
 | **Data** | Room v4 (`openobd_ai.db`), `EncryptedSharedPreferences` with per-provider isolated API keys, SAF/Photo Picker (no broad storage permissions) |
 | **Hardware** | BLE GATT (with `GATT_SUCCESS`, stale-callback & indication handling), Classic BT SPP, Wi-Fi TCP, `LocationManager` GPS, `AudioRecord` FFT |
 
@@ -335,7 +335,7 @@ Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Si
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 241 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
+| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 347 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
 | [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | Git tag `v*.*.*` | Decodes signing secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), tests, builds signed `.apk` & `.aab`, publishes GitHub Release |
 
 See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete setup guide for GitHub Secrets, branching, PR checks, and cutting releases.

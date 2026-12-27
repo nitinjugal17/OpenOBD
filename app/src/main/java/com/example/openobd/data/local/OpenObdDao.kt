@@ -60,6 +60,19 @@ interface OpenObdDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertManualChunks(chunks: List<ManualChunkEntity>)
 
+    @androidx.room.Transaction
+    suspend fun insertManualWithChunks(
+        doc: ManualDocumentEntity,
+        chunksBuilder: (Long) -> List<ManualChunkEntity>,
+    ): Long {
+        val docId = insertManualDocument(doc)
+        val chunks = chunksBuilder(docId)
+        chunks.chunked(500).forEach { batch ->
+            insertManualChunks(batch)
+        }
+        return docId
+    }
+
     @Query("SELECT * FROM manual_chunks")
     suspend fun getAllManualChunks(): List<ManualChunkEntity>
 

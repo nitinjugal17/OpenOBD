@@ -119,7 +119,7 @@ fun OpendbcScreen(
     var index by remember { mutableStateOf(DbcIndexSnapshot()) }
     var metadata by remember { mutableStateOf(DbcSyncMetadata()) }
     var isLoading by remember { mutableStateOf(true) }
-    var selectedDbcName by remember { mutableStateOf(initialDbcName.ifBlank { "honda_civic_touring_2016_can_generated" }) }
+    var selectedDbcName by remember { mutableStateOf(initialDbcName) }
     var selectedDbc by remember { mutableStateOf<DbcFile?>(null) }
     var syncingName by remember { mutableStateOf<String?>(null) }
     var syncStatus by remember { mutableStateOf("") }
@@ -129,9 +129,9 @@ fun OpendbcScreen(
         metadata = repository.loadMetadata()
         if (selectedDbc == null) {
             val target = initialDbcName.takeIf { it.isNotBlank() }
-                ?: activeSnifferDbcName
-                ?: index.entries.firstOrNull { it.name.contains("honda_civic") }?.name
-                ?: index.entries.firstOrNull()?.name
+                ?: activeSnifferDbcName?.takeIf { it.isNotBlank() }
+                ?: index.entries.firstOrNull { initialMakeFilter.isNotBlank() && it.make.contains(initialMakeFilter, ignoreCase = true) }?.name
+                ?: (if (initialMakeFilter.isBlank()) index.entries.firstOrNull()?.name else null)
                 ?: ""
             if (target.isNotBlank()) {
                 selectedDbcName = target

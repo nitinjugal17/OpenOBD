@@ -241,11 +241,11 @@ object OneClickDiagnosisEngine {
                     .ifBlank { ecuInfo?.vinInfo?.shortSummary.orEmpty() }
                     .ifBlank { "Vehicle" }
             }
+            val (normMake, normModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(vehicleLabel)
             makeHint = (vinGen?.brand
                 ?: vinDecode?.brands?.substringBefore(',')?.trim()?.takeIf { it.isNotBlank() }
-                ?: vehicleLabel.split(Regex("\\s+")).firstOrNull { !it.all(Char::isDigit) }.orEmpty()).trim()
-            modelHint = (vinGen?.model
-                ?: vehicleLabel.replaceFirst(Regex("^\\d{4}\\s+"), "").substringAfter(' ', "").trim()).trim()
+                ?: normMake).trim()
+            modelHint = (vinGen?.model ?: normModel).trim()
             isHonda = makeHint.contains("honda", ignoreCase = true) ||
                 makeHint.contains("acura", ignoreCase = true) ||
                 vehicleLabel.contains("honda", ignoreCase = true) ||
@@ -380,7 +380,17 @@ object OneClickDiagnosisEngine {
                         modules = scanProfile.modules,
                     )
                 }
-                if (scanned != null) fullScanReport = scanned
+                if (scanned != null) {
+                    fullScanReport = scanned
+                    // Merge ALL non-ECM module findings (TCM/ABS/SRS/EPS/HVAC/BMS/BCM/IPC) into collated DTCs
+                    val merged = dtcs.toMutableList()
+                    scanned.allFindings.forEach { finding ->
+                        if (merged.none { it.code.equals(finding.dtc.code, ignoreCase = true) && it.mode == finding.dtc.mode }) {
+                            merged.add(finding.dtc)
+                        }
+                    }
+                    dtcs = merged
+                }
             }
             val rep = fullScanReport
             val ccPreview = CaringCaribouScriptBuilder.buildReadOnlyScript(scanProfile)
@@ -449,13 +459,30 @@ object OneClickDiagnosisEngine {
                         if (probe != null) {
                             val answered = probe.ecus.count { it.answeredPhysical }
                             liveProbeLine = "29-bit VCAN Probe: $answered/${probe.ecus.size} physical · ${probe.summary.take(72)}"
+                            // Merge Honda VCAN discovered DTCs into collated DTC list for downstream triage/wiring/AI stages
+                            val merged = dtcs.toMutableList()
+                            probe.ecus.forEach { ecu ->
+                                if (vin.isBlank() && !ecu.vin.isNullOrBlank()) vin = ecu.vin.trim().uppercase(Locale.US)
+                                val sysLabel = ecu.matchedSystemTypes.firstOrNull() ?: "VCAN 0x${ecu.address.toString(16).uppercase(Locale.US)}"
+                                ecu.dtcs.forEach { rec ->
+                                    val cleanCode = rec.code.trim().uppercase(Locale.US)
+                                    if (cleanCode.isNotEmpty() && merged.none { it.code.equals(cleanCode, ignoreCase = true) }) {
+                                        val (sys, desc) = com.example.openobd.domain.obd.DtcDecoder.lookup(cleanCode, "Honda")
+                                        merged.add(DtcRecord(code = cleanCode, mode = com.example.openobd.domain.obd.DtcMode.STORED_03, description = desc, system = "$sysLabel · $sys"))
+                                    }
+                                }
+                            }
+                            dtcs = merged
                         }
                     }
                 }
                 for (d in dtcs.distinctBy { it.code.uppercase(Locale.US) }.take(4)) {
                     val hits = safeCall {
-                        hds.searchDtcs(query = d.code, onlyWithHelp = false, hideTemporary = true, limit = 3)
-                            .filter { it.code.equals(d.code, ignoreCase = true) || it.hondaCode.equals(d.code, ignoreCase = true) }
+                        hds.lookupDtc(d.code)
+                            .ifEmpty {
+                                hds.searchDtcs(query = d.code, onlyWithHelp = false, hideTemporary = false, limit = 3)
+                                    .filter { it.code.equals(d.code, ignoreCase = true) || it.hondaCode.equals(d.code, ignoreCase = true) }
+                            }
                     }.orEmpty()
                     val best = hits.firstOrNull { it.helpKey.isNotBlank() || it.helpText.isNotBlank() } ?: hits.firstOrNull()
                     if (best != null) {
@@ -507,14 +534,18 @@ object OneClickDiagnosisEngine {
             (fromVin + searched).distinctBy { it.key }.take(5)
         }.orEmpty()
         val obdbAliases = safeCall { caruspexRepository?.loadObdbAliases().orEmpty() }.orEmpty()
+        val cpxPidPacks = safeCall { caruspexRepository?.loadPidPacks().orEmpty() }.orEmpty()
         val obdbCatalog = safeCall { obdbRepository?.loadCatalog()?.vehicles.orEmpty() }.orEmpty()
         val dbcIndex = safeCall { opendbcRepository?.loadIndex()?.entries.orEmpty() }.orEmpty()
+        val modelYear = vinDecode?.modelYear ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(vehicleLabel)
         val bridge = UnifiedVehicleLibraryBridge.matchVehicle(
-            vehicleLabel = vehicleLabel.ifBlank { "Honda Civic" },
+            vehicleLabel = vehicleLabel.takeUnless { it.equals("Vehicle", ignoreCase = true) }.orEmpty(),
             obdbCatalog = obdbCatalog,
             dbcEntries = dbcIndex,
             caruspexGenerations = cpxGens,
+            caruspexPidPacks = cpxPidPacks,
             obdbAliases = obdbAliases,
+            modelYear = modelYear,
             maxPerLibrary = 5,
         )
 
@@ -524,7 +555,10 @@ object OneClickDiagnosisEngine {
             var liveReadOk = 0
             if (obdbRepository != null && matchedRepos.isNotEmpty()) {
                 val top = matchedRepos.first()
-                val ss = safeCall { obdbRepository.loadSignalSet(top.repo) }
+                val ss = safeCall {
+                    if (modelYear != null) obdbRepository.loadBestSignalSetForYear(top.repo, modelYear)
+                    else obdbRepository.loadSignalSet(top.repo)
+                }
                 if (ss != null) {
                     pidLines.add("Matched ${top.repo} (${ss.commands.size} commands / ${ss.totalSignals} signals)")
                     val safeCmds = ss.commands.filter { ObdbSignalDecoder.isAllowedReadService(it.service) }.take(2)
@@ -852,13 +886,18 @@ object OneClickDiagnosisEngine {
             val breakdown = TirePressureCalculator.calculate(tpms.loadConfig)
             val wheelEvals = TirePressureCalculator.evaluateWheels(tpms.readings, breakdown)
             val hasAnySensor = tpms.readings.isNotEmpty()
+            val hasVehicleWeight = input.vehicleProfile.isConfigured || hasAnySensor
             val critWheels = wheelEvals.filter { it.severity == WheelActionSeverity.CRITICAL }
             val warnWheels = wheelEvals.filter { it.severity == WheelActionSeverity.WARNING || it.severity == WheelActionSeverity.ADJUST }
             val tempWarns = wheelEvals.filter { it.tempWarning }
             val battWarns = wheelEvals.filter { it.lowBatteryWarning }
 
             val lines = buildList {
-                add(String.format(Locale.US, "Load-adjusted target: Front %.1f PSI / Rear %.1f PSI (total %.0f kg)", breakdown.recommendedFrontPsi, breakdown.recommendedRearPsi, breakdown.totalVehicleMassKg))
+                if (hasVehicleWeight) {
+                    add(String.format(Locale.US, "Load-adjusted target: Front %.1f PSI / Rear %.1f PSI (total %.0f kg)", breakdown.recommendedFrontPsi, breakdown.recommendedRearPsi, breakdown.totalVehicleMassKg))
+                } else {
+                    add("Vehicle curb weight & placard PSI not set — configure your vehicle in TPMS before using load targets.")
+                }
                 if (hasAnySensor) {
                     val readingStr = TirePosition.entries.joinToString(" · ") { pos ->
                         val r = tpms.readings[pos]
@@ -913,7 +952,9 @@ object OneClickDiagnosisEngine {
             if (liveEngine != null && liveSnap != null) {
                 val bundle = safeCall { liveEngine.readEgtSensorBundle(input.supportedPids) } ?: EgtObdSensorBundle()
                 val snapNonNull = liveSnap
-                if (snapNonNull != null) {
+                val hasCoreInputs = snapNonNull != null && snapNonNull.rpm != null &&
+                    (snapNonNull.mafGramsPerSec != null || snapNonNull.mapKpa != null || bundle.egtBank1C != null)
+                if (snapNonNull != null && hasCoreInputs) {
                     val calc = EgtAndTurbineCalculator()
                     egtSample = calc.calculate(snapNonNull, bundle, input.egtFuelType, input.egtUiState.turbineConfig, isSimulation = input.isSimulator)
                 }

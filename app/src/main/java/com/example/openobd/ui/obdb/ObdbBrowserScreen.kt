@@ -129,7 +129,7 @@ fun ObdbBrowserScreen(
     var isLoading by remember { mutableStateOf(true) }
     var isSyncing by remember { mutableStateOf(false) }
     var syncMessage by remember { mutableStateOf("") }
-    var selectedRepo by remember { mutableStateOf("Honda-Civic") }
+    var selectedRepo by remember { mutableStateOf("") }
     var selectedSignalSet by remember { mutableStateOf<ObdbSignalSet?>(null) }
     var loadingRepo by remember { mutableStateOf<String?>(null) }
 
@@ -143,11 +143,12 @@ fun ObdbBrowserScreen(
         }?.repo
         if (selectedSignalSet == null) {
             val target = localHit
-                ?: if (meta.records.containsKey(meta.recordKey("Honda-Civic"))) "Honda-Civic"
-                else meta.records.values.firstOrNull()?.repo
-                ?: "Honda-Civic"
-            selectedRepo = target
-            selectedSignalSet = repository.loadSignalSet(target)
+                ?: if (vehicleHint.isBlank()) meta.records.values.firstOrNull()?.repo
+                else null
+            if (!target.isNullOrBlank()) {
+                selectedRepo = target
+                selectedSignalSet = repository.loadSignalSet(target)
+            }
         }
         isLoading = false
     }

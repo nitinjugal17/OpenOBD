@@ -22,7 +22,7 @@ object TpmsProtocolParser {
 
     val KNOWN_MFG_COMPANY_IDS: Set<Int> = setOf(
         0x0001, 0x00AC, 0x0100, 0x0000, 0x05A7, 0xFF00, 0xFFFF,
-        0x00FF, 0x0118, 0x0131, 0x0157, 0x0211, 0x0272, 0x038F, 0x0499, 0x0610,
+        0x00FF, 0x0118, 0x0131, 0x0211, 0x0272, 0x038F, 0x0499, 0x0610,
     )
 
     val NON_TPMS_COMPANY_IDS: Set<Int> = setOf(
@@ -34,6 +34,7 @@ object TpmsProtocolParser {
         0x00D2, // Dialog Semiconductor
         0x012D, // Sony
         0x0087, // Garmin
+        0x0157, // Huami / Amazfit / Zepp smartwatches
     )
 
     /**
@@ -142,29 +143,40 @@ object TpmsProtocolParser {
         } else {
             ByteArray(0)
         }
+        val revMacBytes = if (macBytes.size == 6) macBytes.reversedArray() else ByteArray(0)
         val hasFfe0 = serviceUuids.any { it.contains("ffe0", ignoreCase = true) } ||
             rawAdHex.replace(" ", "").contains("0302E0FF", ignoreCase = true)
 
-        // Case 1: Android SparseArray split (companyId = mac[0..1] LE, bytes = mac[2..5] + 16B cipher)
-        if (macBytes.size == 6 && bytes.size == 20 && companyId != null) {
-            val cidLo = companyId and 0xFF
-            val cidHi = (companyId ushr 8) and 0xFF
-            val cidMatchesMac = cidLo == (macBytes[0].toInt() and 0xFF) &&
-                cidHi == (macBytes[1].toInt() and 0xFF)
-            val tailMatchesMac = (0 until 4).all { bytes[it] == macBytes[it + 2] }
-            if (cidMatchesMac && tailMatchesMac) {
-                val cipher = bytes.copyOfRange(4, 20)
-                return EncryptedFfe0MacFrame(
-                    macHex = macHex,
-                    cipherBlockBytes = cipher,
-                    cipherBlockHex = cipher.joinToString(" ") { "%02X".format(Locale.US, it) },
-                    hasFfe0Uuid = hasFfe0,
-                )
+        fun matchesEitherMac(cid: Int?, tail: ByteArray): Boolean {
+            if (macBytes.size != 6) return false
+            for (cand in listOf(macBytes, revMacBytes)) {
+                val cidOk = cid == null || (
+                    (cid and 0xFF) == (cand[0].toInt() and 0xFF) &&
+                        ((cid ushr 8) and 0xFF) == (cand[1].toInt() and 0xFF)
+                    )
+                val tailOk = if (cid != null) {
+                    tail.size >= 4 && (0 until 4).all { tail[it] == cand[it + 2] }
+                } else {
+                    matchesMac6(tail, 0, cand)
+                }
+                if (cidOk && tailOk) return true
             }
+            return false
         }
 
-        // Case 2: Unsplit 22-byte manufacturer payload (mac[0..5] + 16B cipher)
-        if (macBytes.size == 6 && bytes.size == 22 && matchesMac6(bytes, 0, macBytes)) {
+        // Case 1: Android SparseArray split (companyId = mac[0..1] LE, bytes = mac[2..5] + 16B cipher; forward or reversed MAC)
+        if (bytes.size == 20 && companyId != null && matchesEitherMac(companyId, bytes)) {
+            val cipher = bytes.copyOfRange(4, 20)
+            return EncryptedFfe0MacFrame(
+                macHex = macHex,
+                cipherBlockBytes = cipher,
+                cipherBlockHex = cipher.joinToString(" ") { "%02X".format(Locale.US, it) },
+                hasFfe0Uuid = hasFfe0,
+            )
+        }
+
+        // Case 2: Unsplit 22-byte manufacturer payload (mac[0..5] + 16B cipher; forward or reversed MAC)
+        if (bytes.size == 22 && matchesEitherMac(null, bytes)) {
             val cipher = bytes.copyOfRange(6, 22)
             return EncryptedFfe0MacFrame(
                 macHex = macHex,
@@ -184,7 +196,9 @@ object TpmsProtocolParser {
                 val type = adBytes[idx + 1].toInt() and 0xFF
                 if (type == 0xFF && len == 0x17 && idx + 24 <= adBytes.size) {
                     val mfgStart = idx + 2
-                    val macOk = macBytes.size != 6 || matchesMac6(adBytes, mfgStart, macBytes)
+                    val macOk = macBytes.size != 6 ||
+                        matchesMac6(adBytes, mfgStart, macBytes) ||
+                        matchesMac6(adBytes, mfgStart, revMacBytes)
                     if (macOk && (hasFfe0 || macBytes.size == 6)) {
                         val foundMac = (0 until 6).joinToString("") { "%02X".format(Locale.US, adBytes[mfgStart + it]) }
                         val cipher = adBytes.copyOfRange(mfgStart + 6, mfgStart + 22)
@@ -277,8 +291,10 @@ object TpmsProtocolParser {
                 ((work[0].toInt() and 0xFF) == 0x00 && (work[1].toInt() and 0xFF) == 0x01) ||
                     ((work[0].toInt() and 0xFF) == 0x01 && (work[1].toInt() and 0xFF) == 0x00)
                 ) -> Triple(2, false, "TREEL-18B?")
-            work.size >= 16 && (companyId == 0x0001 || companyId == 0x0100 || companyId == 0x00AC || companyId == null) ->
-                Triple(0, false, "TREEL-16B?")
+            work.size in 16..24 && (
+                companyId == 0x0001 || companyId == 0x0100 || companyId == 0x00AC ||
+                    (companyId == null && serviceUuids.any { u -> TPMS_UUID_HINTS.any { hint -> u.contains(hint, ignoreCase = true) } })
+                ) -> Triple(0, false, "TREEL-16B?")
             else -> return null
         }
         if (work.size < baseOff + 16) return null
@@ -315,7 +331,7 @@ object TpmsProtocolParser {
     }
 
     private val TPMS_UUID_HINTS = listOf(
-        "fbb0", "fba0", "ffe0", "fff0", "6e400001", "1809", "27a5", "fee0",
+        "fbb0", "fba0", "ffe0", "fff0", "6e400001", "1809", "27a5",
     )
 
     fun isLikelyTpmsDevice(name: String, serviceUuids: List<String> = emptyList()): Boolean {
@@ -334,9 +350,11 @@ object TpmsProtocolParser {
         if (companyId in KNOWN_MFG_COMPANY_IDS) return true
         val strippedEaCa = bytes.size >= 16 &&
             (bytes[1].toInt() and 0xFF) == 0xEA && (bytes[2].toInt() and 0xFF) == 0xCA
+        val shiftedEaCa = bytes.size >= 17 &&
+            (bytes[2].toInt() and 0xFF) == 0xEA && (bytes[3].toInt() and 0xFF) == 0xCA
         val fullEaCa = bytes.size >= 18 &&
             (bytes[3].toInt() and 0xFF) == 0xEA && (bytes[4].toInt() and 0xFF) == 0xCA
-        return strippedEaCa || fullEaCa
+        return strippedEaCa || shiftedEaCa || fullEaCa
     }
 
     /**
@@ -763,8 +781,10 @@ object TpmsProtocolParser {
         val idxRaw = bytes[baseOffset].toInt() and 0xFF
         val battRaw = bytes[baseOffset + 14].toInt() and 0xFF
         val flags = bytes[baseOffset + 15].toInt() and 0xFF
+        val hasEaCaMarker = (bytes[baseOffset + 1].toInt() and 0xFF) == 0xEA &&
+            (bytes[baseOffset + 2].toInt() and 0xFF) == 0xCA
         if (battRaw !in 0..100) return null
-        if (!explicitProfile && (flags and 0xF0) != 0) return null
+        if (!explicitProfile && !hasEaCaMarker && (flags and 0xF0) != 0) return null
 
         val pos = decodeBrIndex(idxRaw, deviceAddress)
         val sensorId = "%02X%02X%02X".format(

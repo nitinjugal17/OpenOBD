@@ -40,13 +40,17 @@ object MotorsportDtcAnalyst {
         opendbcRepository: OpendbcRepository? = null,
     ): MotorsportDtcReport {
         val code = rawCode.trim().uppercase(Locale.US)
-        val makeHint = vehicleLabel.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
-        val isHonda = vehicleLabel.contains("honda", ignoreCase = true) ||
+        val (makeHint, modelPart) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(vehicleLabel)
+        val modelYear = com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(vehicleLabel)
+        val recallBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.canonicalRecallBrand(makeHint)
+        val isHonda = makeHint.contains("honda", ignoreCase = true) ||
+            makeHint.contains("acura", ignoreCase = true) ||
+            vehicleLabel.contains("honda", ignoreCase = true) ||
             vehicleLabel.contains("acura", ignoreCase = true)
         val badges = mutableListOf<LocalLibSourceBadge>()
 
-        // 1. OpenOBD Core DtcDatabase
-        val coreEntry = DtcDatabase.lookupBest(code)
+        // 1. OpenOBD Core DtcDatabase (make-aware so shared OEM P1xxx like Hyundai P1326 resolve accurately!)
+        val coreEntry = DtcDatabase.lookupBest(code, com.example.openobd.domain.obd.DtcManufacturer.fromMakeHint(makeHint))
         val coreStruct = DtcDatabase.decodeStructure(code)
         if (coreEntry != null || coreStruct != null) {
             badges.add(LocalLibSourceBadge("Core DB", if (coreEntry != null) 1 else 0, coreEntry?.title ?: coreStruct?.categoryLabel.orEmpty()))
@@ -60,9 +64,8 @@ object MotorsportDtcAnalyst {
         }.getOrDefault(emptyList())
         val cpxSocket = cpxGens.firstOrNull { it.socketSpot != null }?.socketSpot?.label.orEmpty()
         val cpxRecalls = runCatching {
-            if (makeHint.length >= 2) {
-                val modelPart = vehicleLabel.trim().substringAfter(' ', "").trim()
-                caruspexRepository?.loadRecallsForBrand(makeHint, modelFilter = modelPart, limit = 5).orEmpty()
+            if (recallBrand.length >= 2) {
+                caruspexRepository?.loadRecallsForBrand(recallBrand, modelFilter = modelPart.substringBefore(' ').trim(), yearFilter = modelYear ?: 0, limit = 5).orEmpty()
             } else emptyList()
         }.getOrDefault(emptyList())
         val recallSummary = if (cpxRecalls.isNotEmpty()) {
@@ -77,13 +80,16 @@ object MotorsportDtcAnalyst {
             badges.add(LocalLibSourceBadge("Caruspex", hits.coerceAtLeast(1), cpxDtc?.severityLabel ?: "Catalog"))
         }
 
-        // 3. HondaDiagnosticSuite (when Honda/Acura OR exact hit exists in HDS)
+        // 3. HondaDiagnosticSuite (indexed exact lookup when Honda/Acura OR exact hit exists in HDS)
         var hondaSummary = ""
         var hondaHelpExcerpt = ""
         if (hondaDatabaseStore != null && code.isNotEmpty()) {
             val hdsHits = runCatching {
-                hondaDatabaseStore.searchDtcs(query = code, onlyWithHelp = false, hideTemporary = true, limit = 6)
-                    .filter { it.code.equals(code, ignoreCase = true) || it.hondaCode.equals(code, ignoreCase = true) }
+                hondaDatabaseStore.lookupDtc(code)
+                    .ifEmpty {
+                        hondaDatabaseStore.searchDtcs(query = code, onlyWithHelp = false, hideTemporary = false, limit = 6)
+                            .filter { it.code.equals(code, ignoreCase = true) || it.hondaCode.equals(code, ignoreCase = true) }
+                    }
             }.getOrDefault(emptyList())
             val best = if (isHonda) hdsHits.firstOrNull { it.helpKey.isNotBlank() || it.helpText.isNotBlank() } ?: hdsHits.firstOrNull()
             else hdsHits.firstOrNull { it.code.equals(code, ignoreCase = true) && (it.helpKey.isNotBlank() || it.helpText.isNotBlank()) }
@@ -113,23 +119,29 @@ object MotorsportDtcAnalyst {
             ?: "Powertrain"
         val domainKeywords = buildDomainKeywords(code, "$officialTitle $systemLabel")
 
-        // 4. Unified bridge -> OBDb related PIDs & opendbc related CAN messages
+        // 4. Unified bridge -> OBDb related PIDs & opendbc related CAN messages (NO hardcoded Honda Civic fallback!)
         val obdbCatalog = runCatching { obdbRepository?.loadCatalog()?.vehicles.orEmpty() }.getOrDefault(emptyList())
         val dbcIndex = runCatching { opendbcRepository?.loadIndex()?.entries.orEmpty() }.getOrDefault(emptyList())
         val obdbAliases = runCatching { caruspexRepository?.loadObdbAliases().orEmpty() }.getOrDefault(emptyList())
+        val cpxPidPacks = runCatching { caruspexRepository?.loadPidPacks().orEmpty() }.getOrDefault(emptyList())
         val bridge = UnifiedVehicleLibraryBridge.matchVehicle(
-            vehicleLabel = vehicleLabel.ifBlank { "Honda Civic" },
+            vehicleLabel = vehicleLabel,
             obdbCatalog = obdbCatalog,
             dbcEntries = dbcIndex,
             caruspexGenerations = cpxGens,
+            caruspexPidPacks = cpxPidPacks,
             obdbAliases = obdbAliases,
+            modelYear = modelYear,
             maxPerLibrary = 4,
         )
 
         val relatedPids = mutableListOf<RelatedObdbPid>()
         if (obdbRepository != null) {
             for (entry in bridge.obdbMatches.take(2)) {
-                val ss = runCatching { obdbRepository.loadSignalSet(entry.repo) }.getOrNull() ?: continue
+                val ss = runCatching {
+                    if (modelYear != null) obdbRepository.loadBestSignalSetForYear(entry.repo, modelYear)
+                    else obdbRepository.loadSignalSet(entry.repo)
+                }.getOrNull() ?: continue
                 for (cmd in ss.commands) {
                     for (sig in cmd.signals) {
                         val hay = "${sig.name} ${sig.id} ${sig.path}".lowercase(Locale.US)

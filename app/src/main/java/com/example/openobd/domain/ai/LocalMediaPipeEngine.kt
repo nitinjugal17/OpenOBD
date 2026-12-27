@@ -76,15 +76,21 @@ class LocalMediaPipeEngine(
 
             mutex.withLock {
                 pendingUnload.set(false)
-                when (val loadResult = ensureLoadedUnsafe(modelPath, onStatus)) {
-                    is LoadOutcome.Ready -> _runtimeStatus.value
-                    is LoadOutcome.Failure -> {
-                        val failed = _runtimeStatus.value.copy(
-                            phase = LocalEnginePhase.FAILED,
-                            lastError = loadResult.message,
-                        )
-                        _runtimeStatus.value = failed
-                        failed
+                try {
+                    when (val loadResult = ensureLoadedUnsafe(modelPath, onStatus)) {
+                        is LoadOutcome.Ready -> _runtimeStatus.value
+                        is LoadOutcome.Failure -> {
+                            val failed = _runtimeStatus.value.copy(
+                                phase = LocalEnginePhase.FAILED,
+                                lastError = loadResult.message,
+                            )
+                            _runtimeStatus.value = failed
+                            failed
+                        }
+                    }
+                } finally {
+                    if (pendingUnload.compareAndSet(true, false)) {
+                        performUnloadUnsafe()
                     }
                 }
             }

@@ -61,6 +61,7 @@ data class AiDiagnosticRequest(
     val attachedImage: PartImageAttachment? = null,
     val identifiedPart: PartIdentificationResult? = null,
     val checkOfficialSources: Boolean = true,
+    val crossLibraryContext: String? = null,
 )
 
 sealed class AiDiagnosticResult {

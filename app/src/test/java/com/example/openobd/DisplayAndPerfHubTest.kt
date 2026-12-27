@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.openobd.data.settings.SettingsRepository
 import com.example.openobd.domain.display.HoldToUnlockPreset
+import com.example.openobd.domain.display.PerformanceHubMode
 import com.example.openobd.domain.display.TouchLockHoldState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,5 +63,15 @@ class DisplayAndPerfHubTest {
         repo.setKeepScreenAwake(false)
         repo.setShowOverLockScreen(false)
         repo.setTouchLockHoldMs(1500)
+    }
+
+    @Test
+    fun performanceHubMode_includesAllFourZeroScrollViews() {
+        val modes = PerformanceHubMode.entries
+        assertEquals(4, modes.size)
+        assertTrue(modes.contains(PerformanceHubMode.ALL))
+        assertTrue(modes.contains(PerformanceHubMode.DYNO_G))
+        assertTrue(modes.contains(PerformanceHubMode.THERM_NVH))
+        assertTrue(modes.contains(PerformanceHubMode.VITALS))
     }
 }

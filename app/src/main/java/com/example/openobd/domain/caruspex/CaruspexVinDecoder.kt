@@ -36,9 +36,18 @@ object CaruspexVinDecoder {
         val idx = YEAR_CODES.indexOf(code)
         if (idx < 0) return null
         val base = 1980 + idx
-        // ISO 3779: if position 7 is a letter (North American 2010+ convention), shift +30 years
+        val maxYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1
+        // ISO 3779: Position 7 letter forces 2010–2039 cycle in North America.
+        // Outside NA (EU/Asia/India), digit pos 7 is still valid for 2010–2039 models, so prefer
+        // the modern +30 cycle whenever (base + 30) <= currentYear + 1 and base < 2000.
+        val shifted = base + 30
         val use2010Plus = seventhChar != null && seventhChar in 'A'..'Z'
-        return if (use2010Plus && base < 2010) base + 30 else if (base <= 1995) base + 30 else base
+        return when {
+            use2010Plus && base < 2010 && shifted <= maxYear -> shifted
+            base < 2000 && shifted <= maxYear -> shifted
+            base > maxYear -> base - 30
+            else -> base
+        }
     }
 
     fun decode(

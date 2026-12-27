@@ -133,7 +133,7 @@ data class ObdbCommandDef(
     val signals: List<ObdbSignalDef> = emptyList(),
 ) {
     val is29Bit: Boolean
-        get() = hdr.length == 4 || proto == "15765-4-29bit"
+        get() = hdr.length == 4 || hdr.length == 8 || proto == "15765-4-29bit"
 
     val requestHex: String
         get() = when (service) {

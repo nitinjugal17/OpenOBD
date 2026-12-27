@@ -115,6 +115,12 @@ Follow these strict rules for every answer:
             sb.appendLine()
         }
 
+        if (!request.crossLibraryContext.isNullOrBlank()) {
+            sb.appendLine("### COLLATED OFFLINE VEHICLE LIBRARIES (Caruspex · HDS · OBDb · opendbc · Multi-ECU)")
+            sb.appendLine(request.crossLibraryContext.trim().take(2800))
+            sb.appendLine()
+        }
+
         sb.appendLine("### USER REQUEST")
         sb.appendLine(request.userMessage.ifBlank {
             "Correlate the live telemetry, anomalies, DTCs, and any attached manual/photo. Explain root causes, exact verified parts/specs, safety warnings, and a step-by-step DIY verification & fix checklist."

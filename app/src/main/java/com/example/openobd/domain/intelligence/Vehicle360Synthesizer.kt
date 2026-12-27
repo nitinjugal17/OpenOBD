@@ -57,13 +57,13 @@ object Vehicle360Synthesizer {
             vinGen != null -> listOfNotNull(vinDecode.modelYear?.toString(), vinGen.brand, vinGen.model).joinToString(" ").trim()
             else -> listOf(vinDecode?.manufacturer.orEmpty(), vinDecode?.modelCodeHint.orEmpty())
                 .filter { it.isNotBlank() }.joinToString(" ")
-                .ifBlank { "Honda Civic" }
         }
+        val (normMake, normModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(effectiveLabel)
+        val modelYear = vinDecode?.modelYear ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(effectiveLabel)
         val makeHint = (vinGen?.brand
             ?: vinDecode?.brands?.substringBefore(',')?.trim()?.takeIf { it.isNotBlank() }
-            ?: effectiveLabel.split(Regex("\\s+")).firstOrNull { !it.all(Char::isDigit) }.orEmpty()).trim()
-        val modelHint = (vinGen?.model
-            ?: effectiveLabel.replaceFirst(Regex("^\\d{4}\\s+"), "").substringAfter(' ', "").trim()).trim()
+            ?: normMake).trim()
+        val modelHint = (vinGen?.model ?: normModel).trim()
         val isHonda = makeHint.contains("honda", ignoreCase = true) ||
             makeHint.contains("acura", ignoreCase = true) ||
             effectiveLabel.contains("honda", ignoreCase = true) ||
@@ -171,8 +171,11 @@ object Vehicle360Synthesizer {
             }
             for (dtc in input.activeDtcs.distinctBy { it.code.uppercase(Locale.US) }.take(4)) {
                 val hits = runCatching {
-                    hondaDatabaseStore.searchDtcs(query = dtc.code, onlyWithHelp = false, hideTemporary = true, limit = 3)
-                        .filter { it.code.equals(dtc.code, ignoreCase = true) || it.hondaCode.equals(dtc.code, ignoreCase = true) }
+                    hondaDatabaseStore.lookupDtc(dtc.code)
+                        .ifEmpty {
+                            hondaDatabaseStore.searchDtcs(query = dtc.code, onlyWithHelp = false, hideTemporary = false, limit = 3)
+                                .filter { it.code.equals(dtc.code, ignoreCase = true) || it.hondaCode.equals(dtc.code, ignoreCase = true) }
+                        }
                 }.getOrDefault(emptyList())
                 val best = hits.firstOrNull { it.helpKey.isNotBlank() || it.helpText.isNotBlank() } ?: hits.firstOrNull()
                 if (best != null) {
@@ -200,13 +203,17 @@ object Vehicle360Synthesizer {
             caruspexGenerations = cpxGens,
             caruspexPidPacks = pidPacks,
             obdbAliases = obdbAliases,
+            modelYear = modelYear,
             maxPerLibrary = 5,
         )
 
         val obdbPids = mutableListOf<Vehicle360ObdbPidSummary>()
         if (obdbRepository != null) {
             for (entry in bridge.obdbMatches.take(2)) {
-                val ss = runCatching { obdbRepository.loadSignalSet(entry.repo) }.getOrNull() ?: continue
+                val ss = runCatching {
+                    if (modelYear != null) obdbRepository.loadBestSignalSetForYear(entry.repo, modelYear)
+                    else obdbRepository.loadSignalSet(entry.repo)
+                }.getOrNull() ?: continue
                 for (cmd in ss.commands.take(16)) {
                     val sig = cmd.signals.firstOrNull() ?: continue
                     obdbPids.add(
@@ -298,11 +305,11 @@ object Vehicle360Synthesizer {
             )
         )
 
-        // 8. Saved External AI Results linked to this vehicle
+        // 8. Saved External AI Results linked to this vehicle (guard blank makeHint!)
         val matchingExtAi = input.savedExternalAi.filter { res ->
             res.vehicleLabel.isBlank() ||
-                res.vehicleLabel.contains(makeHint, ignoreCase = true) ||
-                effectiveLabel.contains(res.vehicleLabel, ignoreCase = true)
+                (makeHint.isNotBlank() && res.vehicleLabel.contains(makeHint, ignoreCase = true)) ||
+                (res.vehicleLabel.isNotBlank() && effectiveLabel.contains(res.vehicleLabel, ignoreCase = true))
         }
         sources.add(
             SourceCoverageItem(

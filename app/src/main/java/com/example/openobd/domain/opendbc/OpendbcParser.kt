@@ -45,12 +45,12 @@ object OpendbcParser {
     private const val CAN_29BIT_MASK = 0x1FFFFFFFL
 
     fun parse(name: String, dbcText: String): DbcFile {
-        val msgBuilders = linkedMapOf<Long, MsgBuilder>()
-        val valTables = HashMap<Pair<Long, String>, MutableMap<Long, String>>()
-        val msgComments = HashMap<Long, String>()
-        val sigComments = HashMap<Pair<Long, String>, String>()
+        val msgBuilders = linkedMapOf<Pair<Boolean, Long>, MsgBuilder>()
+        val valTables = HashMap<Triple<Boolean, Long, String>, MutableMap<Long, String>>()
+        val msgComments = HashMap<Pair<Boolean, Long>, String>()
+        val sigComments = HashMap<Triple<Boolean, Long, String>, String>()
 
-        var currentAddr: Long? = null
+        var currentKey: Pair<Boolean, Long>? = null
         val lines = dbcText.lineSequence()
         for (rawLine in lines) {
             val line = rawLine.trim()
@@ -64,18 +64,19 @@ object OpendbcParser {
                     val msgName = m.groupValues[2]
                     val size = m.groupValues[3].toIntOrNull()?.coerceIn(0, 64) ?: 8
                     val sender = m.groupValues[4]
-                    msgBuilders[addr] = MsgBuilder(addr, isExt, msgName, size, sender)
-                    currentAddr = addr
+                    val key = isExt to addr
+                    msgBuilders[key] = MsgBuilder(addr, isExt, msgName, size, sender)
+                    currentKey = key
                 }
                 line.startsWith("SG_ ") -> {
-                    val addr = currentAddr ?: continue
-                    val builder = msgBuilders[addr] ?: continue
+                    val key = currentKey ?: continue
+                    val builder = msgBuilders[key] ?: continue
                     val m = SG_REGEX.find(line) ?: continue
                     val sigName = m.groupValues[1]
                     val muxToken = m.groupValues[2]
                     val startBit = m.groupValues[3].toIntOrNull() ?: continue
                     val size = m.groupValues[4].toIntOrNull() ?: continue
-                    if (size <= 0 || size > 64 || startBit < 0 || startBit >= BE_BITS.size) continue
+                    if (size <= 0 || size > 62 || startBit < 0 || startBit >= BE_BITS.size) continue
                     val isLittleEndian = m.groupValues[5] == "1"
                     val isSigned = m.groupValues[6] == "-"
                     val factor = m.groupValues[7].toDoubleOrNull() ?: 1.0
@@ -121,10 +122,11 @@ object OpendbcParser {
                 line.startsWith("VAL_ ") -> {
                     val m = VAL_REGEX.find(line) ?: continue
                     val rawId = parseLongFlexible(m.groupValues[1]) ?: continue
+                    val isExt = rawId >= EXTENDED_FLAG
                     val addr = rawId and CAN_29BIT_MASK
                     val sigName = m.groupValues[2]
                     val defs = m.groupValues[3]
-                    val map = valTables.getOrPut(addr to sigName) { linkedMapOf() }
+                    val map = valTables.getOrPut(Triple(isExt, addr, sigName)) { linkedMapOf() }
                     for (pair in VAL_PAIR_REGEX.findAll(defs)) {
                         val v = pair.groupValues[1].toLongOrNull() ?: continue
                         map[v] = pair.groupValues[2].trim()
@@ -132,13 +134,14 @@ object OpendbcParser {
                 }
                 line.startsWith("CM_ BO_ ") -> {
                     val m = CM_BO_REGEX.find(line) ?: continue
-                    val addr = (parseLongFlexible(m.groupValues[1]) ?: continue) and CAN_29BIT_MASK
-                    msgComments[addr] = m.groupValues[2]
+                    val rawId = parseLongFlexible(m.groupValues[1]) ?: continue
+                    val key = (rawId >= EXTENDED_FLAG) to (rawId and CAN_29BIT_MASK)
+                    msgComments[key] = m.groupValues[2]
                 }
                 line.startsWith("CM_ SG_ ") -> {
                     val m = CM_SG_REGEX.find(line) ?: continue
-                    val addr = (parseLongFlexible(m.groupValues[1]) ?: continue) and CAN_29BIT_MASK
-                    sigComments[addr to m.groupValues[2]] = m.groupValues[3]
+                    val rawId = parseLongFlexible(m.groupValues[1]) ?: continue
+                    sigComments[Triple(rawId >= EXTENDED_FLAG, rawId and CAN_29BIT_MASK, m.groupValues[2])] = m.groupValues[3]
                 }
             }
         }
@@ -146,14 +149,15 @@ object OpendbcParser {
         val byAddr = linkedMapOf<Long, DbcMessage>()
         val byName = linkedMapOf<String, DbcMessage>()
         var totalSigs = 0
-        for ((addr, b) in msgBuilders) {
+        for ((key, b) in msgBuilders) {
+            val (isExt, addr) = key
             val enrichedSignals = b.signals.map { sig ->
-                val cmt = sigComments[addr to sig.name].orEmpty()
+                val cmt = sigComments[Triple(isExt, addr, sig.name)].orEmpty()
                 if (cmt.isEmpty()) sig else sig.copy(comment = cmt)
             }
             val msgVals = linkedMapOf<String, Map<Long, String>>()
             for (sig in enrichedSignals) {
-                val t = valTables[addr to sig.name]
+                val t = valTables[Triple(isExt, addr, sig.name)]
                 if (!t.isNullOrEmpty()) msgVals[sig.name] = t
             }
             val msg = DbcMessage(
@@ -164,9 +168,12 @@ object OpendbcParser {
                 sender = b.sender,
                 signals = enrichedSignals,
                 valueTables = msgVals,
-                comment = msgComments[addr].orEmpty(),
+                comment = msgComments[key].orEmpty(),
             )
-            byAddr[addr] = msg
+            // Avoid extended frame overwriting an 11-bit standard message on address collision
+            if (!byAddr.containsKey(addr) || !b.isExtended) {
+                byAddr[addr] = msg
+            }
             byName[msg.name] = msg
             totalSigs += enrichedSignals.size
         }
@@ -181,18 +188,24 @@ object OpendbcParser {
     }
 
     /**
-     * Exact port of `commaai/opendbc/opendbc/can/dbc.py::Signal.get_raw_value`.
+     * Exact port of `commaai/opendbc/opendbc/can/dbc.py::Signal.get_raw_value` with short-frame guard.
      */
-    fun extractRawValue(sig: DbcSignal, data: ByteArray): Long {
-        if (data.isEmpty() || sig.size <= 0 || sig.size > 62) return 0L
+    fun extractRawValue(sig: DbcSignal, data: ByteArray): Long =
+        extractRawValueOrNull(sig, data) ?: 0L
+
+    fun extractRawValueOrNull(sig: DbcSignal, data: ByteArray): Long? {
+        if (data.isEmpty() || sig.size <= 0 || sig.size > 62) return null
+        val startByte = sig.msb / 8
+        val endByte = sig.lsb / 8
+        if (startByte < 0 || endByte < 0 || startByte >= data.size || endByte >= data.size) return null
         var ret = 0L
-        var byteIdx = sig.msb / 8
+        var byteIdx = startByte
         var bitsRemaining = sig.size
         while (byteIdx >= 0 && byteIdx < data.size && bitsRemaining > 0) {
             val lsbInFrame = if ((sig.lsb / 8) == byteIdx) sig.lsb else byteIdx * 8
             val msbInFrame = if ((sig.msb / 8) == byteIdx) sig.msb else (byteIdx + 1) * 8 - 1
             val chunkBits = msbInFrame - lsbInFrame + 1
-            if (chunkBits <= 0 || chunkBits > 8) break
+            if (chunkBits <= 0 || chunkBits > 8) return null
             val shiftInByte = lsbInFrame - (byteIdx * 8)
             val mask = (1L shl chunkBits) - 1L
             val extracted = ((data[byteIdx].toLong() and 0xFFL) ushr shiftInByte) and mask
@@ -203,7 +216,7 @@ object OpendbcParser {
             bitsRemaining -= chunkBits
             byteIdx = if (sig.isLittleEndian) byteIdx - 1 else byteIdx + 1
         }
-        return ret
+        return if (bitsRemaining == 0) ret else null
     }
 
     fun decodeSignal(sig: DbcSignal, data: ByteArray, valTable: Map<Long, String>? = null): DbcDecodedSignal {
@@ -239,10 +252,13 @@ object OpendbcParser {
     /** Decodes all matching (including multiplexed!) signals of a `DbcMessage`. */
     fun decodeMessage(msg: DbcMessage, data: ByteArray): DbcDecodedMessage {
         val muxSig = msg.signals.firstOrNull { it.isMultiplexor }
-        val activeMuxValue = muxSig?.let { extractRawValue(it, data).toInt() }
+        val activeMuxValue = muxSig?.let { extractRawValueOrNull(it, data)?.toInt() }
         val decoded = msg.signals
             .filter { it.muxSelectorValue == null || it.muxSelectorValue == activeMuxValue }
-            .map { sig -> decodeSignal(sig, data, msg.valueTables[sig.name]) }
+            .mapNotNull { sig ->
+                extractRawValueOrNull(sig, data) ?: return@mapNotNull null
+                decodeSignal(sig, data, msg.valueTables[sig.name])
+            }
         return DbcDecodedMessage(
             address = msg.address,
             addressHex = msg.addressHex,

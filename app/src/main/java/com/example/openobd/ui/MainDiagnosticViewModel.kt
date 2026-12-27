@@ -185,7 +185,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private var batteryTestJob: Job? = null
     private var batteryStartMs: Long = System.currentTimeMillis()
     private val tpmsClient = com.example.openobd.data.transport.AndroidTpmsClient(application)
+    private val usbBtClient = com.example.openobd.data.transport.UsbBluetoothHciClient(application)
     private var tpmsSimJob: Job? = null
+    private var tpmsLiveTestJob: Job? = null
 
     private val cloudEngine = CloudAiEngine(configProvider = { settingsRepository.settings.value.toCloudAiConfig() })
     private val localEngine = LocalMediaPipeEngine(
@@ -502,6 +504,16 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     val isOneClickDiagOpen: StateFlow<Boolean> = _isOneClickDiagOpen.asStateFlow()
     private val _isToolHubOpen = MutableStateFlow(false)
     val isToolHubOpen: StateFlow<Boolean> = _isToolHubOpen.asStateFlow()
+    private val _isLiveCaptureOpen = MutableStateFlow(false)
+    val isLiveCaptureOpen: StateFlow<Boolean> = _isLiveCaptureOpen.asStateFlow()
+    private val _liveCaptureTargetDevice = MutableStateFlow<ObdDevice?>(null)
+    val liveCaptureTargetDevice: StateFlow<ObdDevice?> = _liveCaptureTargetDevice.asStateFlow()
+    private val _liveCaptureReport = MutableStateFlow<com.example.openobd.domain.obd.LiveCaptureReport?>(null)
+    val liveCaptureReport: StateFlow<com.example.openobd.domain.obd.LiveCaptureReport?> = _liveCaptureReport.asStateFlow()
+    private val _bleDiagnostics = MutableStateFlow<com.example.openobd.domain.transport.BleLinkDiagnostics?>(null)
+    val bleDiagnostics: StateFlow<com.example.openobd.domain.transport.BleLinkDiagnostics?> = _bleDiagnostics.asStateFlow()
+    private var liveCaptureJob: Job? = null
+    private var bleDiagJob: Job? = null
     private val _dashboardCustomizerRequest = MutableStateFlow(0)
     val dashboardCustomizerRequest: StateFlow<Int> = _dashboardCustomizerRequest.asStateFlow()
     private val _oneClickReport = MutableStateFlow<com.example.openobd.domain.intelligence.OneClickDiagnosisReport?>(null)
@@ -666,7 +678,21 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private val _tollNotice = MutableStateFlow<String?>(null)
     val tollNotice: StateFlow<String?> = _tollNotice.asStateFlow()
 
+    private val _paceAdvisorState = MutableStateFlow(com.example.openobd.domain.toll.PaceRouteAdvisorState())
+    val paceAdvisorState: StateFlow<com.example.openobd.domain.toll.PaceRouteAdvisorState> = _paceAdvisorState.asStateFlow()
+
     private var tollTickerJob: Job? = null
+    private var recorderCollectJob: Job? = null
+    private var paceSearchJob: Job? = null
+    private var paceAnalyzeJob: Job? = null
+    private var paceOriginJob: Job? = null
+    private var paceLiveRoadJob: Job? = null
+    private var lastOriginGeocodeLat: Double? = null
+    private var lastOriginGeocodeLon: Double? = null
+    private var lastOriginGeocodeMs: Long = 0L
+    private var lastLiveAheadLat: Double? = null
+    private var lastLiveAheadLon: Double? = null
+    private var lastLiveAheadMs: Long = 0L
     private var tollLastPersistMs: Long = 0L
     private var tollLastStopAtMs: Long = 0L
     private var tollEarlyWarnedForRun = false
@@ -737,6 +763,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     private val _manualSearchResults = MutableStateFlow<List<ManualCitation>>(emptyList())
     val manualSearchResults: StateFlow<List<ManualCitation>> = _manualSearchResults.asStateFlow()
+    private var manualImportJob: Job? = null
+    private var manualSearchJob: Job? = null
+    private var lastManualSearchQuery: String = ""
 
     private val _modelImportStatus = MutableStateFlow<String?>(null)
     val modelImportStatus: StateFlow<String?> = _modelImportStatus.asStateFlow()
@@ -989,8 +1018,32 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             tpmsClient.debugPackets.collect { pkt ->
                 _tpmsUiState.value = _tpmsUiState.value.copy(
-                    debugPackets = (_tpmsUiState.value.debugPackets + pkt).takeLast(120),
+                    debugPackets = retainTpmsDebugPackets(_tpmsUiState.value.debugPackets, pkt),
                 )
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.gattServices.collect { svcs ->
+                _tpmsUiState.value = _tpmsUiState.value.copy(gattServices = svcs)
+            }
+        }
+        viewModelScope.launch {
+            tpmsClient.gattProbeStatus.collect { msg ->
+                if (msg != null) {
+                    _tpmsUiState.value = _tpmsUiState.value.copy(
+                        liveTestState = _tpmsUiState.value.liveTestState.copy(gattProbeMessage = msg),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            usbBtClient.state.collect { st ->
+                _tpmsUiState.value = _tpmsUiState.value.copy(usbBtState = st)
+            }
+        }
+        viewModelScope.launch {
+            usbBtClient.advReports.collect { report ->
+                handleUsbBtAdvReport(report)
             }
         }
         viewModelScope.launch {
@@ -1007,7 +1060,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             gForceTracker.readings.collect { reading ->
-                if (reading == null || !_isGForceOpen.value || _gForceUiState.value.isSimulating) return@collect
+                if (reading == null || (!_isGForceOpen.value && !_isPerfHubOpen.value) || _gForceUiState.value.isSimulating) return@collect
                 val sample = gForceProcessor.processHardwareReading(reading)
                 publishGForceSample(sample, reading.sampleRateHz)
             }
@@ -1090,15 +1143,220 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun handleUsbDeviceAttached(deviceName: String?) {
         val found = scanner.refreshUsbDevices()
         val match = if (deviceName != null) found.firstOrNull { it.id == "usb:$deviceName" } else found.firstOrNull()
+        val btMatch = usbBtClient.detectAttachedAdapter()
         val liveReal = _connectionState.value.linkHealth.isRealVehicleConnected &&
             _connectionState.value.state == ConnectionState.CONNECTED
+        if (btMatch != null) {
+            _uiMessages.tryEmit("USB BT adapter detected: ${btMatch.second.displayName} — open TPMS → Debug HUD → Guide & USB BT.")
+            return
+        }
         if (!liveReal) {
             _currentTab.value = AppTab.SCANNER
         }
         _uiMessages.tryEmit(
             if (match != null) "USB adapter plugged in: ${match.name} — tap to connect."
-            else "USB device attached — check Scanner → USB Cable (OTG)."
+            else "USB device attached — check Scanner → USB Cable (OTG) or TPMS → USB BT."
         )
+    }
+
+    fun handleUsbBtAction(action: String) {
+        when {
+            action == "detect" -> {
+                val res = usbBtClient.detectAttachedAdapter()
+                _uiMessages.tryEmit(
+                    if (res != null) "Detected ${res.second.displayName} (${res.second.vidPidHex})"
+                    else "No USB OTG Bluetooth adapter detected."
+                )
+            }
+            action == "probe" -> usbBtClient.probeAndStartLeScan(enableLeScan = true)
+            action == "stop" -> usbBtClient.stopLeScan()
+            action == "radio:builtin" -> {
+                usbBtClient.stopLeScan()
+                _tpmsUiState.value = _tpmsUiState.value.copy(
+                    liveTestState = _tpmsUiState.value.liveTestState.copy(
+                        radioMode = com.example.openobd.domain.tpms.TpmsRadioMode.BUILTIN_BLE,
+                    ),
+                )
+                tpmsClient.startScan(clearPrevious = false)
+                _uiMessages.tryEmit("Using Built-in Android BLE (zero extra driver).")
+            }
+            action == "radio:usb" -> {
+                val curUsb = _tpmsUiState.value.usbBtState
+                if (curUsb.detected && curUsb.driverMode == com.example.openobd.domain.transport.UsbBtDriverMode.FIRMWARE_PATCH_REQUIRED) {
+                    _uiMessages.tryEmit("${curUsb.deviceName} needs ${curUsb.requiredFirmwareFile ?: "firmware"} — stay on Built-in BLE.")
+                } else {
+                    _tpmsUiState.value = _tpmsUiState.value.copy(
+                        liveTestState = _tpmsUiState.value.liveTestState.copy(
+                            radioMode = com.example.openobd.domain.tpms.TpmsRadioMode.USB_BT_OTG,
+                        ),
+                    )
+                    usbBtClient.probeAndStartLeScan(enableLeScan = true)
+                }
+            }
+            action.startsWith("gatt_probe:") -> {
+                val mac = action.removePrefix("gatt_probe:").trim()
+                val label = _tpmsUiState.value.discoveredDevices
+                    .firstOrNull { it.address.equals(mac, ignoreCase = true) }?.name ?: "BLE Sensor"
+                _tpmsUiState.value = _tpmsUiState.value.copy(
+                    liveTestState = _tpmsUiState.value.liveTestState.copy(
+                        gattProbeTargetMac = mac,
+                        gattProbeMessage = "Probing GATT on $mac via built-in BLE…",
+                    ),
+                )
+                tpmsClient.probeGattReadOnly(mac, label)
+            }
+            action.startsWith("live_test_start:") -> {
+                val parts = action.removePrefix("live_test_start:").split(":")
+                val durationSec = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 600) ?: 60
+                val refreshSec = parts.getOrNull(1)?.toIntOrNull()?.let { if (it in 15..120) it else 0 } ?: 0
+                startBuiltinBleLiveTest(durationSec, refreshSec)
+            }
+            action == "live_test_stop" -> {
+                tpmsLiveTestJob?.cancel()
+                tpmsLiveTestJob = null
+                _tpmsUiState.value = _tpmsUiState.value.copy(
+                    liveTestState = _tpmsUiState.value.liveTestState.copy(running = false),
+                )
+            }
+        }
+    }
+
+    private fun startBuiltinBleLiveTest(durationSec: Int, refreshIntervalSec: Int) {
+        tpmsLiveTestJob?.cancel()
+        usbBtClient.stopLeScan()
+        val startMs = System.currentTimeMillis()
+        _tpmsUiState.value = _tpmsUiState.value.copy(
+            liveTestState = com.example.openobd.domain.tpms.TpmsLiveTestState(
+                running = true,
+                completed = false,
+                durationSec = durationSec,
+                refreshIntervalSec = refreshIntervalSec,
+                startedAtMs = startMs,
+                elapsedSec = 0,
+                radioMode = com.example.openobd.domain.tpms.TpmsRadioMode.BUILTIN_BLE,
+                gattProbeTargetMac = _tpmsUiState.value.liveTestState.gattProbeTargetMac,
+                gattProbeMessage = _tpmsUiState.value.liveTestState.gattProbeMessage,
+            ),
+        )
+        tpmsClient.startScan(clearPrevious = false)
+        tpmsLiveTestJob = viewModelScope.launch {
+            var elapsed = 0
+            while (true) {
+                delay(1_000L)
+                elapsed += 1
+                if (refreshIntervalSec >= 15 && elapsed % refreshIntervalSec == 0) {
+                    tpmsClient.refreshPassiveScanOnce()
+                }
+                val done = durationSec > 0 && elapsed >= durationSec
+                _tpmsUiState.value = _tpmsUiState.value.copy(
+                    liveTestState = _tpmsUiState.value.liveTestState.copy(
+                        running = !done,
+                        completed = done,
+                        elapsedSec = elapsed,
+                    ),
+                )
+                if (done) {
+                    _uiMessages.tryEmit("Built-in BLE live test complete (${durationSec}s).")
+                    break
+                }
+            }
+        }
+    }
+
+    private fun handleUsbBtAdvReport(report: com.example.openobd.domain.transport.HciLeAdvReport) {
+        val hexStr = report.rawAdBytes.take(31).joinToString(" ") { "%02X".format(java.util.Locale.US, it) }
+        val savedMatch = com.example.openobd.domain.tpms.TpmsProtocolParser.resolveSavedSensor(
+            _tpmsUiState.value.savedSensors,
+            report.address,
+        )
+        var decoded: com.example.openobd.domain.tpms.TpmsSensorReading? = null
+        var encNote: String? = null
+        val userKey = savedMatch?.aesKeyHex.orEmpty()
+        for ((cid, payload) in report.manufacturerData) {
+            decoded = com.example.openobd.domain.tpms.TpmsProtocolParser.parseManufacturerAdvertisement(
+                bytes = payload,
+                deviceAddress = report.address,
+                forcedProfile = savedMatch?.decoderProfile ?: com.example.openobd.domain.tpms.TpmsDecoderProfile.AUTO,
+                companyId = cid,
+                deviceName = report.localName.orEmpty(),
+                serviceUuids = report.serviceUuids16,
+                aesKeyHex = userKey,
+                rawAdHex = hexStr,
+            )
+            if (decoded != null) break
+            val enc = com.example.openobd.domain.tpms.TpmsProtocolParser.detectEncryptedFfe0MacFrame(
+                bytes = payload,
+                companyId = cid,
+                deviceAddress = report.address,
+                serviceUuids = report.serviceUuids16,
+                rawAdHex = hexStr,
+            )
+            if (enc != null) {
+                encNote = if (com.example.openobd.domain.tpms.TpmsProtocolParser.normalizeAes128KeyHex(userKey).length == 32) {
+                    val plain = com.example.openobd.domain.tpms.TpmsProtocolParser.tryDecryptFfe0Aes128Block(enc.cipherBlockBytes, userKey, report.address)?.second
+                    if (plain != null) "AES plaintext: $plain" else "Encrypted 0xFFE0 · invalid key"
+                } else {
+                    "Encrypted JK/0xFFE0 MAC+16B AES block · ${enc.cipherBlockHex}"
+                }
+            }
+        }
+        if (decoded == null) {
+            for ((svcUuid, payload) in report.serviceData16) {
+                decoded = com.example.openobd.domain.tpms.TpmsProtocolParser.parseServiceDataAdvertisement(
+                    bytes = payload,
+                    deviceAddress = report.address,
+                    forcedProfile = savedMatch?.decoderProfile ?: com.example.openobd.domain.tpms.TpmsDecoderProfile.AUTO,
+                    deviceName = report.localName.orEmpty(),
+                    serviceUuid = svcUuid,
+                )
+                if (decoded != null) break
+            }
+        }
+        val pkt = com.example.openobd.domain.tpms.TpmsDebugPacket(
+            id = System.nanoTime(),
+            timestampMs = System.currentTimeMillis(),
+            sourceType = "USB-BT",
+            deviceName = report.localName ?: savedMatch?.name ?: "USB-BT LE",
+            deviceAddress = report.address,
+            rssi = report.rssi,
+            companyId = report.manufacturerData.keys.firstOrNull(),
+            serviceUuids = report.serviceUuids16,
+            payloadHex = hexStr,
+            rawAdHex = hexStr,
+            byteCount = report.rawAdBytes.size,
+            mappedPosition = savedMatch?.position,
+            mappedName = savedMatch?.name,
+            profileUsed = savedMatch?.decoderProfile ?: com.example.openobd.domain.tpms.TpmsDecoderProfile.AUTO,
+            decodedOk = decoded != null,
+            decoderUsed = decoded?.decoderUsed.orEmpty(),
+            rawPsi = decoded?.pressurePsi,
+            rawTempC = decoded?.temperatureC,
+            calibratedPsi = decoded?.pressurePsi,
+            calibratedTempC = decoded?.temperatureC,
+            batteryPct = decoded?.batteryPct,
+            sensorId = decoded?.sensorId.orEmpty(),
+            isLeaking = decoded?.isLeaking == true,
+            note = when {
+                decoded != null -> "USB-BT HCI OK"
+                encNote != null -> encNote
+                else -> "USB-BT raw ADV"
+            },
+        )
+        _tpmsUiState.value = _tpmsUiState.value.copy(
+            debugPackets = retainTpmsDebugPackets(_tpmsUiState.value.debugPackets, pkt),
+        )
+        if (decoded != null && savedMatch != null && savedMatch.enabled) {
+            val mapped = decoded.copy(
+                position = savedMatch.position,
+                pressurePsi = (decoded.pressurePsi + savedMatch.pressureOffsetPsi).coerceAtLeast(0.0),
+                temperatureC = decoded.temperatureC + savedMatch.tempOffsetC,
+                sourceLabel = "USB-BT",
+                rssi = report.rssi,
+            )
+            _tpmsUiState.value = _tpmsUiState.value.copy(
+                readings = _tpmsUiState.value.readings + (savedMatch.position to mapped),
+            )
+        }
     }
 
     fun handleUsbDeviceDetached(deviceName: String) {
@@ -1128,6 +1386,10 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startSimulator(scenario: SimulatorScenario = _connectionState.value.simulatorScenario) {
+        if (isRealVehicleActive()) {
+            _uiMessages.tryEmit("Disconnect the real vehicle adapter before starting Simulator demo mode.")
+            return
+        }
         _connectionState.value = _connectionState.value.copy(simulatorScenario = scenario)
         connectToDevice(scanner.getSimulatorDevice())
     }
@@ -1214,7 +1476,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             gForceSimJob?.cancel()
             gForceSimJob = null
             _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false)
-            if (_isGForceOpen.value) gForceTracker.start()
+            if (_isGForceOpen.value || _isPerfHubOpen.value) gForceTracker.start()
         }
 
         if (egtSimJob?.isActive == true || _egtUiState.value.isSimulating) {
@@ -1282,6 +1544,28 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _dpfSnapshot.value = null
         _dpfCleanupReport.value = null
         _dpfCleanupSteps.value = emptyList()
+        _allSensorsReport.value = null
+        _customPidReadings.value = emptyMap()
+        _hondaLiveProbeReport.value = null
+        _obdbLiveReadResult.value = null
+        _motorsportDtcReport.value = null
+        _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Idle
+        _oilProbeResult.value = com.example.openobd.domain.oil.OilSensorProbeResult()
+        _oilAssessment.value = null
+        _cleanupReport.value = null
+        _cleanupProgress.value = emptyList()
+        _dtcAiAdviceMap.value = emptyMap()
+        _dtcVerificationMap.value = emptyMap()
+        _activeSnifferDbc.value = null
+        _selectedScanProfile.value = com.example.openobd.domain.obd.EcuScanProfile.STANDARD_ISO
+        _egtUiState.value = _egtUiState.value.copy(latest = null, history = emptyList(), peaks = com.example.openobd.domain.egt.EgtPeakSummary(), sensorBundle = com.example.openobd.domain.egt.EgtObdSensorBundle())
+        _batteryUiState.value = _batteryUiState.value.copy(
+            obdBatterySnapshot = null,
+            connectionStatus = if (_batteryUiState.value.connectionStatus == com.example.openobd.domain.battery.BatteryConnectionStatus.OBD_FEED) {
+                com.example.openobd.domain.battery.BatteryConnectionStatus.DISCONNECTED
+            } else _batteryUiState.value.connectionStatus,
+        )
+        _tpmsUiState.value = _tpmsUiState.value.copy(obdProbeResult = null)
     }
 
     fun connectToDevice(device: ObdDevice) {
@@ -1433,6 +1717,19 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
 
         activeTransport = transport
+        bleDiagJob?.cancel()
+        bleDiagJob = if (transport is BleObdTransport) {
+            viewModelScope.launch {
+                transport.diagnostics.collect { diag ->
+                    if (activeTransport === transport) {
+                        _bleDiagnostics.value = diag
+                    }
+                }
+            }
+        } else {
+            _bleDiagnostics.value = null
+            null
+        }
         if (!isAutoReconnect || switchingDevice) {
             clearVehicleSessionTelemetry()
         }
@@ -1550,6 +1847,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                                 if (attemptId == connectAttemptId && activeTransport === transport) {
                                     _dtcs.value = list
                                 }
+                            }
+                            if (attemptId == connectAttemptId && activeTransport === transport) {
+                                scanDeepEcuInfo(autoSyncProfile = true)
                             }
                         }
                     } else {
@@ -1687,6 +1987,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         canSnifferJob?.cancel()
         canSnifferJob = null
         _isSniffingCan.value = false
+        liveCaptureJob?.cancel()
+        liveCaptureJob = null
+        bleDiagJob?.cancel()
+        bleDiagJob = null
+        _bleDiagnostics.value = null
         telemetryAlertEvaluator.reset()
         _activeCustomAlerts.value = emptyList()
         pollingJob?.cancel()
@@ -1717,6 +2022,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         canSnifferJob?.cancel()
         canSnifferJob = null
         _isSniffingCan.value = false
+        liveCaptureJob?.cancel()
+        liveCaptureJob = null
+        bleDiagJob?.cancel()
+        bleDiagJob = null
+        _bleDiagnostics.value = null
         telemetryAlertEvaluator.reset()
         _activeCustomAlerts.value = emptyList()
         if (cancelPollingJob) pollingJob?.cancel()
@@ -2082,6 +2392,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     // --- Offline OBDb Signal Catalog Controls ---
     fun openObdbBrowser() {
         _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isFullScanOpen.value = false
         _isHondaSuiteOpen.value = false
         _isOpendbcOpen.value = false
         _isCaruspexOpen.value = false
@@ -2105,6 +2417,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _opendbcInitialName.value = dbcName.trim()
         _opendbcInitialMake.value = makeFilter.trim()
         _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isFullScanOpen.value = false
         _isHondaSuiteOpen.value = false
         _isObdbOpen.value = false
         _isCaruspexOpen.value = false
@@ -2139,6 +2453,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _caruspexInitialQuery.value = query.trim()
         _caruspexInitialBrand.value = brand.trim()
         _isToolHubOpen.value = false
+        _isDtcDatabaseOpen.value = false
+        _isFullScanOpen.value = false
         _isHondaSuiteOpen.value = false
         _isObdbOpen.value = false
         _isOpendbcOpen.value = false
@@ -2164,9 +2480,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _isVehicle360Open.value = false
         _isOneClickDiagOpen.value = false
         _motorsportAiState.value = com.example.openobd.domain.dtc.MotorsportAiState.Idle
-        if (initialCode.isNotBlank()) {
-            _motorsportDtcReport.value = null
-        }
+        _motorsportDtcReport.value = null
         _isMotorsportDtcOpen.value = true
     }
 
@@ -2178,10 +2492,80 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun openPerfHub() {
         _isToolHubOpen.value = false
         _isPerfHubOpen.value = true
+        // Activate live hardware sensors feeding the One-Page Wall (never leave dead panels!)
+        if (!_gForceUiState.value.isSimulating) {
+            gForceTracker.start()
+        }
+        if (gpsTracker.hasLocationPermission()) {
+            gpsTracker.startTracking()
+        }
+        acousticManager.refreshDevices()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = acousticManager.hasRecordPermission(),
+            availableMics = acousticManager.devices.value,
+        )
+        val connected = _connectionState.value.state == ConnectionState.CONNECTED
+        val snap = _snapshot.value
+        _egtUiState.value = _egtUiState.value.copy(isObdConnected = connected)
+        if (connected && snap != null && !_egtUiState.value.isSimulating) {
+            val cur = _egtUiState.value
+            val sample = egtCalculator.calculate(
+                snapshot = snap,
+                bundle = cur.sensorBundle,
+                fuelType = cur.fuelType,
+                config = cur.turbineConfig,
+                isSimulation = false,
+            )
+            _egtUiState.value = cur.copy(
+                isObdConnected = true,
+                latest = sample,
+                history = egtCalculator.historySnapshot(),
+                peaks = egtCalculator.peakSummary(),
+            )
+        }
     }
 
     fun closePerfHub() {
         _isPerfHubOpen.value = false
+        if (!_isGForceOpen.value && !_gForceUiState.value.isSimulating) {
+            gForceTracker.stop()
+        }
+        if (!_isAcousticOpen.value && _acousticUiState.value.isCapturing) {
+            acousticManager.stopCapture()
+            _acousticUiState.value = _acousticUiState.value.copy(
+                isCapturing = false,
+                parallelActiveCount = 0,
+            )
+        }
+        stopGpsIfUnused()
+    }
+
+    fun resetPerfHubPeaks() {
+        _livePowerPeak.value = com.example.openobd.domain.dyno.LivePowerPeakSummary()
+        _sessionPeaks.value = emptyMap()
+        resetGForcePeaks()
+        resetEgtPeaks()
+        showUiMessage("All One-Page Wall peaks reset.")
+    }
+
+    fun togglePerfHubMic() {
+        acousticManager.refreshDevices()
+        val hasPerm = acousticManager.hasRecordPermission()
+        _acousticUiState.value = _acousticUiState.value.copy(
+            hasMicPermission = hasPerm,
+            availableMics = acousticManager.devices.value,
+        )
+        if (!hasPerm) {
+            closePerfHub()
+            openAcousticScreen()
+            showUiMessage("Grant microphone permission to stream live Noise & Acoustics.")
+            return
+        }
+        if (_acousticUiState.value.isCapturing) {
+            stopAcousticCapture()
+        } else {
+            startAcousticCapture()
+        }
     }
 
     // --- Vehicle 360° Hub & External AI Handoff/Import Controls ---
@@ -2296,6 +2680,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     manualChunks = manualChunks,
                     savedExternalAiResults = savedExternalAiResults.value,
                     anomalyTitles = _anomalies.value.map { it.title },
+                    isMilFlashing = _ecuInfo.value?.milReadiness?.milOn == true && _dtcs.value.any { it.code.startsWith("P030") },
+                    hasRedWarningLight = _dtcs.value.any { it.code in setOf("P0217", "P0524", "P1326") || it.code.startsWith("B00") },
                 )
                 val finalReport = withContext(Dispatchers.IO) {
                     com.example.openobd.domain.intelligence.OneClickDiagnosisEngine.runFullDiagnosis(
@@ -2389,6 +2775,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                         manualChunks = manualChunks,
                         liveToolSnapshot = toolSnap,
                         savedExternalAi = savedExternalAiResults.value,
+                        isMilFlashing = _ecuInfo.value?.milReadiness?.milOn == true && _dtcs.value.any { it.code.startsWith("P030") },
+                        hasRedWarningLight = _dtcs.value.any { it.code in setOf("P0217", "P0524", "P1326") || it.code.startsWith("B00") },
                     ),
                     caruspexRepository = caruspexRepository,
                     hondaDatabaseStore = hondaDatabaseStore,
@@ -2512,6 +2900,12 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         settingsRepository.setKeepScreenAwake(enabled)
     }
 
+    fun toggleKeepScreenAwake() {
+        val next = !settingsRepository.settings.value.keepScreenAwake
+        settingsRepository.setKeepScreenAwake(next)
+        _uiMessages.tryEmit(if (next) "Always-On Screen ON — display stays awake" else "Always-On Screen OFF — normal screen timeout")
+    }
+
     fun toggleSimpleMode() {
         val next = !settingsRepository.settings.value.simpleModeEnabled
         settingsRepository.setSimpleModeEnabled(next)
@@ -2531,6 +2925,145 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     fun closeToolHub() {
         _isToolHubOpen.value = false
+    }
+
+    fun openLiveCaptureGuide(targetDevice: ObdDevice? = null) {
+        _isToolHubOpen.value = false
+        _liveCaptureTargetDevice.value = targetDevice ?: _connectionState.value.activeDevice
+        _isLiveCaptureOpen.value = true
+    }
+
+    fun closeLiveCaptureGuide() {
+        _isLiveCaptureOpen.value = false
+    }
+
+    fun stopLiveProtocolCapture() {
+        liveCaptureJob?.cancel()
+        liveCaptureJob = null
+        _liveCaptureReport.value = _liveCaptureReport.value?.copy(isRunning = false, completedAtMs = System.currentTimeMillis())
+        manualTerminalPause = false
+        syncPollingPausedFlag()
+        _uiMessages.tryEmit("Live capture stopped.")
+    }
+
+    fun runLiveProtocolCapture() {
+        if (_connectionState.value.state != ConnectionState.CONNECTED) {
+            _uiMessages.tryEmit("Connect an adapter (or Demo Mode) before running live capture.")
+            return
+        }
+        val active = _connectionState.value.activeDevice ?: return
+        val isSim = active.transportType == TransportType.SIMULATOR
+        liveCaptureJob?.cancel()
+        val frames = mutableListOf<com.example.openobd.domain.obd.CaptureFrameEntry>()
+        val checks = mutableListOf<com.example.openobd.domain.obd.SensorDecodeCheck>()
+        val pidMasks = mutableListOf<String>()
+        val supportedPids = mutableSetOf<Int>()
+        val startMs = System.currentTimeMillis()
+        val initial = com.example.openobd.domain.obd.LiveCaptureReport(
+            startedAtMs = startMs,
+            isRunning = true,
+            adapterName = active.name,
+            transportLabel = active.transportType.label,
+            isSimulator = isSim,
+            bleDiagnostics = _bleDiagnostics.value,
+        )
+        _liveCaptureReport.value = initial
+
+        liveCaptureJob = viewModelScope.launch(Dispatchers.IO) {
+            manualTerminalPause = true
+            syncPollingPausedFlag()
+            var fw = _connectionState.value.initReport?.adapterVersion ?: "ELM327"
+            var rawAtdpn = ""
+            var rawAtdp = ""
+            var battV: Double? = null
+            try {
+                suspend fun exec(cmd: String, timeoutMs: Long = 2_200L): Pair<String, Long> {
+                    val t0 = System.currentTimeMillis()
+                    val reply = protocolEngine.sendCommand(cmd, timeoutMs = timeoutMs, retries = 0)
+                    val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    val st = com.example.openobd.domain.obd.LiveCaptureProtocolAnalyzer.classifyReplyStatus(reply)
+                    frames.add(com.example.openobd.domain.obd.CaptureFrameEntry(System.currentTimeMillis(), cmd, reply, dt, st))
+                    return reply to dt
+                }
+
+                val (ati, _) = exec("ATI", 2_500L)
+                if (ati.isNotBlank() && ati != "TIMEOUT" && ati != "NO DATA") {
+                    fw = ati.replace('\n', ' ').trim()
+                }
+                val (atrv, _) = exec("ATRV", 1_800L)
+                battV = com.example.openobd.domain.obd.ObdPidRegistry.parseAtrvVoltage(atrv)
+                val (dpn, _) = exec("ATDPN", 1_800L)
+                rawAtdpn = dpn
+                val (dp, _) = exec("ATDP", 1_800L)
+                rawAtdp = dp
+                val protoSpec = com.example.openobd.domain.obd.LiveCaptureProtocolAnalyzer.decodeProtocolCode(rawAtdpn, rawAtdp)
+
+                val (m00, _) = exec("0100", 2_500L)
+                pidMasks.add(m00.replace('\n', ' ').trim())
+                supportedPids.addAll(com.example.openobd.domain.obd.ObdPidRegistry.parseSupportedPidsBitmask(0x00, m00))
+                if (0x20 in supportedPids) {
+                    val (m20, _) = exec("0120", 2_200L)
+                    pidMasks.add(m20.replace('\n', ' ').trim())
+                    supportedPids.addAll(com.example.openobd.domain.obd.ObdPidRegistry.parseSupportedPidsBitmask(0x20, m20))
+                }
+                if (0x40 in supportedPids) {
+                    val (m40, _) = exec("0140", 2_200L)
+                    pidMasks.add(m40.replace('\n', ' ').trim())
+                    supportedPids.addAll(com.example.openobd.domain.obd.ObdPidRegistry.parseSupportedPidsBitmask(0x40, m40))
+                }
+
+                fun publish(running: Boolean) {
+                    _liveCaptureReport.value = com.example.openobd.domain.obd.LiveCaptureReport(
+                        startedAtMs = startMs,
+                        completedAtMs = if (running) null else System.currentTimeMillis(),
+                        isRunning = running,
+                        adapterName = active.name,
+                        transportLabel = active.transportType.label,
+                        isSimulator = isSim,
+                        adapterVersion = fw,
+                        batteryVoltageV = battV,
+                        protocolSpec = protoSpec,
+                        supportedPidCount = supportedPids.size,
+                        supportedPidsHex = pidMasks.toList(),
+                        bleDiagnostics = _bleDiagnostics.value,
+                        frames = frames.toList(),
+                        sensorChecks = checks.toList(),
+                    )
+                }
+                publish(running = true)
+
+                val unitSys = settings.value.unitSystem
+                for (pid in com.example.openobd.domain.obd.PidId.entries) {
+                    if (!isActive) break
+                    val (raw, dt) = exec(pid.command, 2_200L)
+                    checks.add(
+                        com.example.openobd.domain.obd.LiveCaptureProtocolAnalyzer.auditSensorResponse(
+                            pid = pid,
+                            rawReply = raw,
+                            latencyMs = dt,
+                            unitSystem = unitSys,
+                        )
+                    )
+                    publish(running = true)
+                }
+                publish(running = false)
+                _uiMessages.tryEmit(
+                    "Live capture done: ${checks.count { it.verdict == com.example.openobd.domain.obd.AuditVerdict.PASS }}/${checks.size} PIDs verified (${protoSpec.name})."
+                )
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _liveCaptureReport.value = _liveCaptureReport.value?.copy(
+                    isRunning = false,
+                    completedAtMs = System.currentTimeMillis(),
+                    summaryNote = "Capture error: ${t.localizedMessage ?: "unknown"}",
+                )
+                _uiMessages.tryEmit("Live capture error: ${t.localizedMessage ?: "failed"}")
+            } finally {
+                manualTerminalPause = false
+                syncPollingPausedFlag()
+            }
+        }
     }
 
     fun openDashboardCustomizer() {
@@ -2627,14 +3160,12 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         val entries = _opendbcEntries.value
         if (entries.isEmpty()) return null
         val hint = obdbRepo.replace('-', ' ')
-        val tokens = hint.lowercase(java.util.Locale.US).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
-        if (tokens.isEmpty()) return null
-        return entries.mapNotNull { e ->
-            val hay = "${e.make} ${e.title} ${e.name}".lowercase(java.util.Locale.US)
-            val hits = tokens.count { hay.contains(it) }
-            if (hits == 0) null else e to hits
-        }.maxWithOrNull(compareBy<Pair<com.example.openobd.domain.opendbc.DbcIndexEntry, Int>> { it.second }.thenBy { it.first.sigCount })
-            ?.first?.name
+        return com.example.openobd.domain.bridge.UnifiedVehicleLibraryBridge.matchVehicle(
+            vehicleLabel = hint,
+            obdbCatalog = emptyList(),
+            dbcEntries = entries,
+            maxPerLibrary = 1,
+        ).dbcMatches.firstOrNull()?.name
     }
 
     fun runObdbLiveRead(command: com.example.openobd.domain.obdb.ObdbCommandDef) {
@@ -2669,6 +3200,21 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             try {
                 val report = protocolEngine.probeHondaVcanReadOnly()
                 _hondaLiveProbeReport.value = report
+                // Merge discovered Honda VCAN DTCs into _dtcs so all modules collate them cleanly
+                val merged = _dtcs.value.toMutableList()
+                var added = 0
+                report.ecus.forEach { ecu ->
+                    val sysLabel = ecu.matchedSystemTypes.firstOrNull() ?: "VCAN 0x${ecu.address.toString(16).uppercase(java.util.Locale.US)}"
+                    ecu.dtcs.forEach { rec ->
+                        val cleanCode = rec.code.trim().uppercase(java.util.Locale.US)
+                        if (cleanCode.isNotEmpty() && merged.none { it.code.equals(cleanCode, ignoreCase = true) }) {
+                            val (sys, desc) = com.example.openobd.domain.obd.DtcDecoder.lookup(cleanCode, "Honda")
+                            merged.add(DtcRecord(code = cleanCode, mode = com.example.openobd.domain.obd.DtcMode.STORED_03, description = desc, system = "$sysLabel · $sys"))
+                            added++
+                        }
+                    }
+                }
+                if (added > 0) _dtcs.value = merged
                 _uiMessages.tryEmit(report.summary)
             } finally {
                 releaseExclusiveObdBus()
@@ -2820,9 +3366,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch(Dispatchers.IO) {
             var dbc = _activeSnifferDbc.value
             if (dbc == null) {
-                val hint = "${vehicleProfile.value.make} ${vehicleProfile.value.model}".ifBlank { "Honda Civic" }
-                val entry = opendbcRepository.findMatchingEntries(hint, limit = 1).firstOrNull()
-                    ?: opendbcRepository.loadIndex().entries.firstOrNull { it.name.contains("honda_civic", ignoreCase = true) }
+                val hint = "${vehicleProfile.value.make} ${vehicleProfile.value.model}".trim()
+                val entry = (if (hint.isNotBlank()) opendbcRepository.findMatchingEntries(hint, limit = 1).firstOrNull() else null)
                     ?: opendbcRepository.loadIndex().entries.firstOrNull()
                 if (entry != null) {
                     dbc = opendbcRepository.loadDbc(entry.name)
@@ -3134,6 +3679,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                         speedKmh = liveSnap?.speedKmh,
                         batteryVoltageV = liveSnap?.voltageV,
                         activeDtcs = _dtcs.value,
+                        knownFuelTypeLabel = _ecuInfo.value?.fuelTypeLabel,
+                        knownCompressionIgnition = _ecuInfo.value?.milReadiness?.compressionIgnition,
                         onStepProgress = { steps, dpf ->
                             _dpfCleanupSteps.value = steps
                             if (dpf != null) _dpfSnapshot.value = dpf
@@ -3246,13 +3793,12 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     )
                 }
                 _fullScanReport.value = report
-                // Sync ECM DTCs back to main dashboard list too
-                val ecmDtcs = report.modules
-                    .firstOrNull { it.module.id == "ECM" }
-                    ?.findings
-                    ?.map { it.dtc }
-                    .orEmpty()
-                _dtcs.value = ecmDtcs
+                // Collate ALL responding ECU findings (ECM + TCM + ABS + SRS + EPS + HVAC + BMS + BCM + IPC) into _dtcs
+                val collated = report.allFindings.map { f ->
+                    val taggedSys = if (f.moduleId == "ECM") f.dtc.system else "${f.moduleId} · ${f.dtc.system}"
+                    f.dtc.copy(system = taggedSys)
+                }.distinctBy { "${it.code.uppercase(java.util.Locale.US)}:${it.mode.name}:${it.system}" }
+                _dtcs.value = collated
                 _uiMessages.tryEmit("Full scan (${activeProfile.shortLabel}) complete: ${report.allFindings.size} fault(s) across ${report.respondingCount}/${activeProfile.modules.size} ECUs")
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
@@ -3476,6 +4022,14 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     // --- Engine Oil ("Mobil") Change Check & Car Model Capacity ---
     fun openOilCheck() {
         _isOilCheckOpen.value = true
+        val prof = vehicleProfile.value
+        val oilProf = settings.value.oilServiceProfile
+        if (!oilProf.useCustomCar && (prof.make.isNotBlank() || prof.model.isNotBlank())) {
+            val matched = com.example.openobd.domain.oil.CarOilCapacityCatalog.findMatchForVehicle(prof.make, prof.model, prof.engine)
+            if (matched != null && matched.id != oilProf.selectedCarId) {
+                settingsRepository.updateOilServiceProfile(oilProf.copy(selectedCarId = matched.id))
+            }
+        }
         recomputeOilAssessment()
         if (_connectionState.value.state == ConnectionState.CONNECTED && _oilProbeResult.value.supportedSensorCount == 0) {
             runLiveOilSensorCheck()
@@ -5201,6 +5755,23 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         )
     }
 
+    private fun retainTpmsDebugPackets(
+        existing: List<com.example.openobd.domain.tpms.TpmsDebugPacket>,
+        next: com.example.openobd.domain.tpms.TpmsDebugPacket,
+    ): List<com.example.openobd.domain.tpms.TpmsDebugPacket> {
+        fun isPriority(p: com.example.openobd.domain.tpms.TpmsDebugPacket): Boolean =
+            p.decodedOk || p.mappedPosition != null ||
+                p.sourceType.startsWith("GATT") || p.sourceType == "USB-BT" ||
+                p.note.contains("Encrypted", ignoreCase = true) ||
+                p.note.contains("AES", ignoreCase = true) ||
+                p.note.contains("Known TPMS", ignoreCase = true)
+        val combined = existing + next
+        val priority = combined.filter(::isPriority).takeLast(120)
+        val priorityIds = priority.mapTo(HashSet(priority.size)) { it.id }
+        val other = combined.filter { it.id !in priorityIds }.takeLast(120)
+        return (priority + other).sortedBy { it.id }
+    }
+
     fun clearTpmsDebugPackets() {
         _tpmsUiState.value = _tpmsUiState.value.copy(debugPackets = emptyList())
     }
@@ -5718,9 +6289,8 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         if (_specVerificationState.value is com.example.openobd.domain.ai.OfficialVerificationState.Loading) return
         val clean = query.trim()
         if (clean.isEmpty()) {
-            _specVerificationState.value = com.example.openobd.domain.ai.OfficialVerificationState.Error(
-                "Enter a DTC code or technical spec (e.g., lug nut torque, oil capacity, P0171)."
-            )
+            _specVerificationState.value = com.example.openobd.domain.ai.OfficialVerificationState.Idle
+            _uiMessages.tryEmit("Enter a DTC code or technical spec (e.g., lug nut torque, oil capacity, P0171).")
             return
         }
         viewModelScope.launch {
@@ -5748,6 +6318,14 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         _isEcuScreenOpen.value = false
         _isAllSensorsOpen.value = false
         _isDtcDatabaseOpen.value = false
+        _isFullScanOpen.value = false
+        _isMotorsportDtcOpen.value = false
+        _isOneClickDiagOpen.value = false
+        _isVehicle360Open.value = false
+        _isHondaSuiteOpen.value = false
+        _isCaruspexOpen.value = false
+        _isObdbOpen.value = false
+        _isOpendbcOpen.value = false
         manualTerminalPause = false
         syncPollingPausedFlag()
         _currentTab.value = AppTab.AI_MECHANIC
@@ -5981,7 +6559,10 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 if (isDiesel) {
                     refreshDpfStatus(silent = true)
                 }
-                if (autoSyncProfile && info.vinInfo != null && vehicleProfile.value.vin.isBlank()) {
+                val isRealHw = _connectionState.value.activeDevice?.transportType != TransportType.SIMULATOR
+                if (autoSyncProfile && isRealHw && info.vinInfo != null &&
+                    (vehicleProfile.value.vin.isBlank() || vehicleProfile.value.vin != info.vinInfo.vin)
+                ) {
                     syncVinToVehicleProfile(silent = true)
                 } else if (!autoSyncProfile) {
                     _uiMessages.tryEmit(
@@ -6000,22 +6581,34 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         val vin = ecu.vinInfo ?: return
         val fuelLabel = ecu.fuelTypeLabel
         val current = vehicleProfile.value
+        val vinChanged = current.vin.isNotBlank() && !current.vin.equals(vin.vin, ignoreCase = true)
         viewModelScope.launch {
             val cpx = runCatching { caruspexRepository.decodeVin(vin.vin) }.getOrNull()
+            val newMake = cpx?.matchedGeneration?.brand ?: vin.manufacturer
+            val newModel = cpx?.matchedGeneration?.model.orEmpty()
+            val newYear = cpx?.modelYear?.toString() ?: vin.modelYear.orEmpty()
             val updated = current.copy(
                 vin = vin.vin,
-                make = current.make.ifBlank { cpx?.matchedGeneration?.brand ?: vin.manufacturer },
-                model = current.model.ifBlank { cpx?.matchedGeneration?.model.orEmpty() },
-                year = if (current.year.isBlank()) {
-                    cpx?.modelYear?.toString() ?: vin.modelYear.orEmpty()
-                } else current.year,
-                engine = if (current.engine.isBlank() && fuelLabel != null) fuelLabel else current.engine,
+                make = if (vinChanged) newMake.ifBlank { current.make } else current.make.ifBlank { newMake },
+                model = if (vinChanged) newModel else current.model.ifBlank { newModel },
+                year = if (vinChanged) newYear.ifBlank { current.year } else current.year.ifBlank { newYear },
+                engine = if (vinChanged) fuelLabel.orEmpty() else if (current.engine.isBlank() && fuelLabel != null) fuelLabel else current.engine,
             )
-            repository.saveVehicleProfile(updated)
+            // Keep simulator demo VIN ephemeral — never persist simulated Honda Accord into Room!
+            val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+            if (!isSim) {
+                repository.saveVehicleProfile(updated)
+            }
+            val suggested = com.example.openobd.domain.obd.EcuScanProfile.suggestForVehicle(
+                listOf(updated.make, updated.model).filter { it.isNotBlank() }.joinToString(" "),
+            )
+            if (vinChanged || _selectedScanProfile.value == com.example.openobd.domain.obd.EcuScanProfile.STANDARD_ISO) {
+                _selectedScanProfile.value = suggested
+            }
             if (_isVehicle360Open.value) refreshVehicle360Dossier()
             if (!silent) {
                 val label = listOf(updated.year, updated.make, updated.model).filter { it.isNotBlank() }.joinToString(" ")
-                _uiMessages.tryEmit("Synced $label & VIN across all tools")
+                _uiMessages.tryEmit(if (isSim) "Synced demo $label for this session only" else "Synced $label & VIN across all tools")
             }
         }
     }
@@ -6220,7 +6813,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun importManualUri(uri: Uri) {
-        viewModelScope.launch {
+        if (manualImportJob?.isActive == true) {
+            _uiMessages.tryEmit("A manual import is already in progress…")
+            return
+        }
+        manualImportJob = viewModelScope.launch {
             try {
                 _manualImportStatus.value = "Starting import…"
                 val payload = manualImporter.importDocument(uri) { progress ->
@@ -6228,11 +6825,19 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 }
                 repository.saveImportedManual(payload)
                 _manualImportStatus.value = null
-                _uiMessages.tryEmit("Indexed ${payload.title} (${payload.pageCount} pages, ${payload.chunks.size} sections)")
+                val truncNote = payload.truncatedFromPages?.let { " (first 250 of $it pages)" }.orEmpty()
+                _uiMessages.tryEmit("Indexed ${payload.title} (${payload.pageCount} pages, ${payload.chunks.size} sections)$truncNote")
+                if (lastManualSearchQuery.isNotBlank()) {
+                    searchManuals(lastManualSearchQuery)
+                }
             } catch (t: Throwable) {
-                _manualImportStatus.value = null
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                _uiMessages.tryEmit(t.localizedMessage ?: "Manual import failed")
+                if (t is kotlinx.coroutines.CancellationException) {
+                    _manualImportStatus.value = null
+                    throw t
+                }
+                val errMsg = t.localizedMessage ?: "Manual import failed"
+                _manualImportStatus.value = "ERROR: $errMsg"
+                _uiMessages.tryEmit(errMsg)
             }
         }
     }
@@ -6240,21 +6845,29 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun deleteManual(docId: Long) {
         viewModelScope.launch {
             repository.deleteManual(docId)
+            if (lastManualSearchQuery.isNotBlank()) {
+                searchManuals(lastManualSearchQuery)
+            } else {
+                _manualSearchResults.value = emptyList()
+            }
             _uiMessages.tryEmit("Manual removed from library")
         }
     }
 
     fun searchManuals(query: String) {
-        if (query.isBlank()) {
+        lastManualSearchQuery = query
+        manualSearchJob?.cancel()
+        val clean = query.trim()
+        if (clean.isBlank()) {
             _manualSearchResults.value = emptyList()
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        manualSearchJob = viewModelScope.launch(Dispatchers.IO) {
             val allChunks = repository.getAllManualChunks()
             val hits = ManualRetriever.retrieve(
-                query = query,
-                dtcCodes = _dtcs.value.map { it.code },
-                anomalyTitles = _anomalies.value.map { it.title },
+                query = clean,
+                dtcCodes = ManualRetriever.extractDtcTokens(clean),
+                anomalyTitles = emptyList(),
                 chunks = allChunks,
                 maxResults = 8,
             )
@@ -6476,6 +7089,20 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 }
             } else emptyList()
 
+            val crossLibSummary = buildString {
+                _vehicle360Dossier.value?.let { d ->
+                    append(d.buildExternalAiContextBlock().take(2000))
+                } ?: run {
+                    _oneClickReport.value?.let { r -> append(r.buildExternalAiContextBlock().take(2000)) }
+                    _fullScanReport.value?.let { fs ->
+                        if (fs.modules.isNotEmpty()) {
+                            appendLine("Multi-ECU Scan: ${fs.respondingCount}/${fs.modules.size} ECUs · Health ${fs.healthScore}/100 · Faults: ${fs.allFindings.take(6).joinToString(", ") { "${it.moduleId}:${it.dtc.code}" }}")
+                        }
+                    }
+                    _hondaLiveProbeReport.value?.takeIf { it.summary.isNotBlank() }?.let { appendLine("Honda VCAN: ${it.summary}") }
+                }
+            }.trim().takeIf { it.isNotEmpty() }
+
             val request = AiDiagnosticRequest(
                 userMessage = promptText,
                 vehicleProfile = vehicleProfile.value,
@@ -6488,6 +7115,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 attachedImage = image,
                 identifiedPart = identifiedPart,
                 checkOfficialSources = _aiState.value.checkOfficialSources,
+                crossLibraryContext = crossLibSummary,
             )
 
             val result = aiRouter.diagnose(request) { status ->
@@ -6551,7 +7179,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     private fun stopGpsIfUnused() {
         val tollActive = settings.value.tollSessionState.isActive
-        if (!_isDragSuiteOpen.value && !_isDynoOpen.value && !_isTollMonitorOpen.value && !tollActive) {
+        if (!_isDragSuiteOpen.value && !_isDynoOpen.value && !_isTollMonitorOpen.value && !_isPerfHubOpen.value && !tollActive) {
             gpsTracker.stopTracking()
         }
     }
@@ -6577,22 +7205,137 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         stopGpsIfUnused()
     }
 
-    // --- Safe Pace Guard (Average-Speed Toll Corridor Monitor) ---
+    // --- Safe Pace Guard (Average-Speed Toll Corridor Monitor + Live Road Intelligence) ---
     fun openTollMonitor() {
         _isTollMonitorOpen.value = true
         gpsTracker.refreshProviderFlags()
         if (gpsTracker.hasLocationPermission()) {
             gpsTracker.startTracking()
         }
+        val persistedAnalysis = settings.value.tollSessionState.lastRouteAnalysis
+        if (persistedAnalysis != null && _paceAdvisorState.value.routeAnalysis == null) {
+            val dgRepo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+            val resolver = dgRepo.resolver()
+            val curState = _paceAdvisorState.value
+            val enrichedGates = if (persistedAnalysis.tollGates.any { it.authorityName.isBlank() }) {
+                com.example.openobd.domain.deargormint.DearGormintTollEnricher.enrichTollGates(
+                    gates = persistedAnalysis.tollGates,
+                    resolver = resolver,
+                    fallbackHighwayClass = curState.liveRoadAhead.highwayClass.ifBlank { "trunk" },
+                    fallbackArea = curState.liveRoadAhead.areaLabel.ifBlank { curState.originInfo?.areaLabel.orEmpty() },
+                    fallbackRegion = curState.liveRoadAhead.regionLabel.ifBlank { curState.originInfo?.regionLabel.orEmpty() },
+                )
+            } else {
+                persistedAnalysis.tollGates
+            }
+            val enrichedAnalysis = persistedAnalysis.copy(tollGates = enrichedGates)
+            val fix = gpsTracker.status.value.latestFix
+            val liveProg = if (fix?.latitude != null && fix.longitude != null) {
+                com.example.openobd.domain.toll.RoadTimingAnalyzer.computeLiveNavProgress(
+                    fix.latitude, fix.longitude, fix.speedKmh, enrichedAnalysis,
+                )
+            } else null
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                routeAnalysis = enrichedAnalysis,
+                routeOptions = listOf(enrichedAnalysis),
+                selectedRouteIndex = 0,
+                liveNavProgress = liveProg,
+                selectedDestination = enrichedAnalysis.destination,
+                destinationQuery = enrichedAnalysis.destination.name,
+            )
+        }
         recomputeTollMetrics()
+        ensureTripRecorderCollecting()
+        refreshDearGormintState()
+        refreshLiveOriginAndRoad(force = false)
         ensureTollTicker()
+    }
+
+    private fun refreshDearGormintState(statusMsg: String? = null) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val app = getApplication<android.app.Application>()
+            val dgRepo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(app)
+            val recCtrl = com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(app)
+            val cur = _paceAdvisorState.value
+            val resolver = dgRepo.resolver()
+            val roadName = cur.liveRoadAhead.currentRoadName
+                .ifBlank { cur.tripRecorder.autoDetectedRoadName }
+                .ifBlank { cur.originInfo?.roadName.orEmpty() }
+            val hwClass = cur.liveRoadAhead.highwayClass
+                .ifBlank { cur.tripRecorder.autoDetectedHighwayClass }
+                .ifBlank { cur.originInfo?.highwayType.orEmpty() }
+            val area = cur.liveRoadAhead.areaLabel.ifBlank { cur.originInfo?.areaLabel.orEmpty() }
+            val region = cur.liveRoadAhead.regionLabel.ifBlank { cur.originInfo?.regionLabel.orEmpty() }
+            val authority = resolver.resolve(roadName, hwClass, area, region)
+            val events = recCtrl.loadAllMotionEvents()
+            val marks = dgRepo.loadMarks()
+            val spots = com.example.openobd.domain.deargormint.DearGormintBillingEngine.buildSpots(events, marks)
+            val distKm = cur.tripRecorder.gpsTotalDistanceKm.coerceAtLeast(settings.value.tollSessionState.gpsDistanceDrivenKm)
+            val routeGates = (cur.routeAnalysis ?: settings.value.tollSessionState.lastRouteAnalysis)?.tollGates.orEmpty()
+            val sectionBumpStats = com.example.openobd.domain.deargormint.DearGormintTollEnricher.computeSectionBumpStats(routeGates, spots)
+            val tollSummary = if (routeGates.isNotEmpty()) {
+                val names = routeGates.take(4).joinToString(" → ") { it.name.take(26) }
+                val more = if (routeGates.size > 4) " (+${routeGates.size - 4} more)" else ""
+                val help = routeGates.firstOrNull { it.authorityPhone.isNotBlank() }?.let {
+                    " (${it.authorityName.substringBefore('(').trim()} ${it.authorityPhone})"
+                }.orEmpty()
+                "$names$more$help"
+            } else ""
+            val invoice = com.example.openobd.domain.deargormint.DearGormintBillingEngine.computeInvoice(
+                spots = spots,
+                distanceKm = distKm,
+                roadName = roadName,
+                areaLabel = listOfNotNull(area.takeIf { it.isNotBlank() }, region.takeIf { it.isNotBlank() }).joinToString(" · "),
+                authority = authority,
+            ).copy(tollCorridorSummary = tollSummary)
+            val savedInvoices = dgRepo.loadInvoices()
+            val allTimeBill = savedInvoices.sumOf { it.totalBillRs.toLong() }
+            val allTimeJolts = savedInvoices.sumOf { (it.minorCount + it.majorCount + it.severeCount).toLong() }
+            val cfg = dgRepo.loadConfig()
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                tollSectionBumpStats = sectionBumpStats,
+                dearGormint = _paceAdvisorState.value.dearGormint.copy(
+                    config = cfg,
+                    currentInvoice = invoice,
+                    currentAuthority = authority,
+                    rideSpots = spots,
+                    manualMarks = marks,
+                    savedInvoices = savedInvoices,
+                    allTimeBillRs = allTimeBill,
+                    allTimeJolts = allTimeJolts,
+                    directoryVersion = resolver.version,
+                    statusMessage = statusMsg ?: _paceAdvisorState.value.dearGormint.statusMessage,
+                ),
+            )
+        }
+    }
+
+    private fun ensureTripRecorderCollecting() {
+        val controller = com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+        controller.updateSettingsContext(
+            forceOffline = settings.value.forceOfflineMode,
+            bufferSec = settings.value.tollSessionState.safetyBufferSeconds,
+        )
+        if (recorderCollectJob?.isActive == true) return
+        recorderCollectJob = viewModelScope.launch {
+            controller.state.collect { rec ->
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(tripRecorder = rec)
+                rec.statusNotice?.let { note ->
+                    if (note != _tollNotice.value) _tollNotice.value = note
+                }
+            }
+        }
     }
 
     fun closeTollMonitor() {
         _isTollMonitorOpen.value = false
+        paceSearchJob?.cancel()
+        paceSearchJob = null
         if (!settings.value.tollSessionState.isActive) {
             tollTickerJob?.cancel()
             tollTickerJob = null
+            paceOriginJob?.cancel()
+            paceLiveRoadJob?.cancel()
         }
         stopGpsIfUnused()
     }
@@ -6603,7 +7346,654 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             gpsTracker.startTracking()
         }
         recomputeTollMetrics()
+        refreshLiveOriginAndRoad(force = true)
         ensureTollTicker()
+    }
+
+    fun onPaceGuardAction(action: com.example.openobd.ui.toll.PaceGuardAction) {
+        when (action) {
+            com.example.openobd.ui.toll.PaceGuardAction.RefreshLiveLocation -> {
+                gpsTracker.refreshProviderFlags()
+                if (gpsTracker.hasLocationPermission()) {
+                    gpsTracker.startTracking()
+                }
+                refreshLiveOriginAndRoad(force = true)
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.DestinationQueryChanged -> {
+                val q = action.query
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    destinationQuery = q,
+                    selectedDestination = if (q == _paceAdvisorState.value.selectedDestination?.name) _paceAdvisorState.value.selectedDestination else null,
+                    routeError = null,
+                )
+                paceSearchJob?.cancel()
+                if (q.trim().length < 2) {
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        suggestions = emptyList(),
+                        isSearchingDestinations = false,
+                    )
+                    return
+                }
+                paceSearchJob = viewModelScope.launch {
+                    delay(320L)
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(isSearchingDestinations = true)
+                    val fix = gpsTracker.status.value.latestFix
+                    val results = runCatching {
+                        com.example.openobd.data.location.OnlineRoadIntelligenceClient.searchDestinations(
+                            query = q,
+                            biasLat = fix?.latitude,
+                            biasLon = fix?.longitude,
+                            forceOffline = settings.value.forceOfflineMode,
+                        )
+                    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        suggestions = results,
+                        isSearchingDestinations = false,
+                    )
+                }
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SelectDestination -> {
+                paceSearchJob?.cancel()
+                val dest = action.destination
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    selectedDestination = dest,
+                    destinationQuery = dest.name,
+                    suggestions = emptyList(),
+                    isSearchingDestinations = false,
+                    routeError = null,
+                )
+                saveRecentPaceDestination(dest)
+                analyzePaceRouteTo(dest)
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.ClearDestination -> {
+                paceSearchJob?.cancel()
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    destinationQuery = "",
+                    selectedDestination = null,
+                    suggestions = emptyList(),
+                    isSearchingDestinations = false,
+                    routeError = null,
+                )
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.AnalyzeCurrentDestination -> {
+                val adv = _paceAdvisorState.value
+                val target = adv.selectedDestination ?: adv.suggestions.firstOrNull()
+                if (target != null) {
+                    paceSearchJob?.cancel()
+                    _paceAdvisorState.value = adv.copy(
+                        selectedDestination = target,
+                        destinationQuery = target.name,
+                        suggestions = emptyList(),
+                    )
+                    saveRecentPaceDestination(target)
+                    analyzePaceRouteTo(target)
+                } else {
+                    val q = adv.destinationQuery.trim()
+                    if (q.length < 2) {
+                        _paceAdvisorState.value = adv.copy(routeError = "Type a destination name or paste a Google Maps link first.")
+                        return
+                    }
+                    paceAnalyzeJob?.cancel()
+                    paceAnalyzeJob = viewModelScope.launch {
+                        _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                            isAnalyzingRoute = true,
+                            analyzeProgressLabel = "Searching \"$q\"…",
+                            routeError = null,
+                        )
+                        val fix = gpsTracker.status.value.latestFix
+                        val results = runCatching {
+                            com.example.openobd.data.location.OnlineRoadIntelligenceClient.searchDestinations(
+                                query = q,
+                                biasLat = fix?.latitude,
+                                biasLon = fix?.longitude,
+                                forceOffline = settings.value.forceOfflineMode,
+                            )
+                        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            .getOrDefault(emptyList())
+                        val first = results.firstOrNull()
+                        if (first == null) {
+                            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                                isAnalyzingRoute = false,
+                                analyzeProgressLabel = "",
+                                routeError = if (settings.value.forceOfflineMode) {
+                                    "Offline Mode is on — paste a 'lat, lon' coordinate or disable Force Offline Mode in Settings."
+                                } else {
+                                    "No matching place found for \"$q\". Try adding the city name or paste a Google Maps link."
+                                },
+                            )
+                            return@launch
+                        }
+                        _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                            selectedDestination = first,
+                            destinationQuery = first.name,
+                            suggestions = emptyList(),
+                        )
+                        saveRecentPaceDestination(first)
+                        analyzePaceRouteToInternal(first)
+                    }
+                }
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.ClearRouteAnalysis -> {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    routeAnalysis = null,
+                    routeOptions = emptyList(),
+                    selectedRouteIndex = 0,
+                    liveNavProgress = null,
+                    selectedLimiter = null,
+                    routeError = null,
+                )
+                settingsRepository.updateTollSessionState(settings.value.tollSessionState.copy(lastRouteAnalysis = null))
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SetPresetsSheetVisible -> {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(showPresetsSheet = action.visible)
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.RemoveRecentDestination -> {
+                val cur = settings.value.tollSessionState
+                val updated = cur.recentDestinations.filterNot {
+                    it.name == action.destination.name && kotlin.math.abs(it.lat - action.destination.lat) < 0.0005
+                }
+                settingsRepository.updateTollSessionState(cur.copy(recentDestinations = updated))
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SelectRouteOption -> {
+                val opts = _paceAdvisorState.value.routeOptions
+                val chosen = opts.getOrNull(action.index) ?: return
+                val fix = gpsTracker.status.value.latestFix
+                val liveProg = if (fix?.latitude != null && fix.longitude != null) {
+                    com.example.openobd.domain.toll.RoadTimingAnalyzer.computeLiveNavProgress(
+                        fix.latitude, fix.longitude, fix.speedKmh, chosen,
+                    )
+                } else null
+                val corridor = com.example.openobd.domain.toll.RoadTimingAnalyzer.toTollCorridor(chosen)
+                val bumpStats = com.example.openobd.domain.deargormint.DearGormintTollEnricher.computeSectionBumpStats(
+                    chosen.tollGates,
+                    _paceAdvisorState.value.dearGormint.rideSpots,
+                )
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    selectedRouteIndex = action.index,
+                    routeAnalysis = chosen,
+                    liveNavProgress = liveProg,
+                    selectedLimiter = null,
+                    selectedTollGate = null,
+                    tollSectionBumpStats = bumpStats,
+                )
+                settingsRepository.updateTollSessionState(
+                    settings.value.tollSessionState.copy(
+                        activeCorridor = corridor,
+                        lastRouteAnalysis = chosen,
+                    ),
+                )
+                _tollNotice.value = "Switched to ${chosen.routeLabel}: ${String.format(java.util.Locale.US, "%.1f", chosen.roadDistanceKm)} km · Safe ETA ${com.example.openobd.domain.toll.TollTimeCheckEngine.formatDurationMmSs(chosen.timings.realisticSafePaceSec)}"
+                recomputeTollMetrics()
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.TogglePreferTollRoads -> {
+                val enabled = action.enabled
+                val cur = _paceAdvisorState.value
+                val existingOpts = cur.routeOptions
+                if (existingOpts.isNotEmpty()) {
+                    val reordered = com.example.openobd.domain.toll.RoadTimingAnalyzer.labelRouteOptions(
+                        existingOpts,
+                        preferTollRoads = enabled,
+                    )
+                    val chosen = reordered.first()
+                    val hasTollAlt = reordered.any { it.hasTollRoad || it.expresswayCoveragePct >= 30 }
+                    val notice = if (enabled && !hasTollAlt) {
+                        "No toll/expressway road found on current routes — checking toll waypoint if available, otherwise keeping fastest."
+                    } else null
+                    val fix = gpsTracker.status.value.latestFix
+                    val liveProg = if (fix?.latitude != null && fix.longitude != null) {
+                        com.example.openobd.domain.toll.RoadTimingAnalyzer.computeLiveNavProgress(
+                            fix.latitude, fix.longitude, fix.speedKmh, chosen,
+                        )
+                    } else null
+                    val bumpStats = com.example.openobd.domain.deargormint.DearGormintTollEnricher.computeSectionBumpStats(
+                        chosen.tollGates,
+                        cur.dearGormint.rideSpots,
+                    )
+                    val corridor = com.example.openobd.domain.toll.RoadTimingAnalyzer.toTollCorridor(chosen)
+                    _paceAdvisorState.value = cur.copy(
+                        preferTollRoads = enabled,
+                        routeOptions = reordered,
+                        selectedRouteIndex = 0,
+                        routeAnalysis = chosen,
+                        liveNavProgress = liveProg,
+                        selectedTollGate = null,
+                        selectedLimiter = null,
+                        tollSectionBumpStats = bumpStats,
+                        tollPreferenceNotice = notice,
+                    )
+                    settingsRepository.updateTollSessionState(
+                        settings.value.tollSessionState.copy(
+                            activeCorridor = corridor,
+                            lastRouteAnalysis = chosen,
+                        ),
+                    )
+                    _tollNotice.value = if (enabled && hasTollAlt) {
+                        "Toll/Expressway priority ON · Selected ${chosen.routeLabel} (${chosen.tollGates.size} toll gate${if (chosen.tollGates.size == 1) "" else "s"})"
+                    } else if (!enabled) {
+                        "Fastest route priority active · Selected ${chosen.routeLabel}"
+                    } else {
+                        "Searching for a toll/expressway option…"
+                    }
+                    recomputeTollMetrics()
+                    if (enabled && !hasTollAlt) {
+                        val dest = cur.selectedDestination ?: chosen.destination
+                        analyzePaceRouteTo(dest)
+                    }
+                } else {
+                    _paceAdvisorState.value = cur.copy(
+                        preferTollRoads = enabled,
+                        tollPreferenceNotice = null,
+                    )
+                    _tollNotice.value = if (enabled) {
+                        "Toll / Expressway Only ON — fastest toll route will be selected automatically."
+                    } else {
+                        "Fastest route priority active."
+                    }
+                }
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SelectTollGate -> {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    selectedTollGate = action.gate,
+                    selectedLimiter = if (action.gate != null) null else _paceAdvisorState.value.selectedLimiter,
+                )
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SelectDetailTab -> {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(detailTab = action.tab)
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SelectLimiter -> {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    selectedLimiter = action.limiter,
+                    selectedTollGate = if (action.limiter != null) null else _paceAdvisorState.value.selectedTollGate,
+                )
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.RerouteFromCurrentGps -> {
+                val dest = _paceAdvisorState.value.selectedDestination
+                    ?: _paceAdvisorState.value.routeAnalysis?.destination
+                if (dest != null) {
+                    refreshLiveOriginAndRoad(force = true)
+                    analyzePaceRouteTo(dest)
+                }
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SetRecorderEnabled -> {
+                ensureTripRecorderCollecting()
+                val controller = com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                val cur = _paceAdvisorState.value
+                controller.updateSettingsContext(settings.value.forceOfflineMode, settings.value.tollSessionState.safetyBufferSeconds)
+                controller.updateRoadContext(
+                    roadName = cur.liveRoadAhead.currentRoadName.ifBlank { cur.originInfo?.roadName.orEmpty() },
+                    highwayClass = cur.liveRoadAhead.highwayClass.ifBlank { cur.originInfo?.highwayType.orEmpty() },
+                    speedLimitKmh = cur.liveRoadAhead.speedLimitKmh,
+                    countryCode = cur.originInfo?.countryCode,
+                    routeAnalysis = cur.routeAnalysis,
+                )
+                controller.setEnabled(action.enabled)
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.MarkTollPassedNow -> {
+                val fix = gpsTracker.status.value.latestFix
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .markManualTollPassed(fix?.latitude, fix?.longitude)
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SetBumpSensitivity -> {
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .setBumpSensitivity(action.sensitivity)
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.RefreshUpcomingTolls -> {
+                val gps = gpsTracker.status.value
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .refreshUpcomingTollsNow(gps.latestFix?.latitude, gps.latestFix?.longitude, gps.lastBearingDeg)
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.ExportTripData -> {
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .exportData(action.format, action.shareViaSheet)
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.ClearRecordedTripData -> {
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .clearAllRecordedData()
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.DismissRecorderNotices -> {
+                com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                    .dismissNotices()
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.RefreshDearGormint -> {
+                refreshDearGormintState()
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.AddManualPotholeMark -> {
+                val app = getApplication<android.app.Application>()
+                val fix = gpsTracker.status.value.latestFix
+                val cur = _paceAdvisorState.value
+                val lat = fix?.latitude ?: settings.value.tollSessionState.lastLat
+                val lon = fix?.longitude ?: settings.value.tollSessionState.lastLon
+                if (lat == null || lon == null) {
+                    refreshDearGormintState("Waiting for GPS lock to pin this pothole.")
+                    return
+                }
+                val mark = com.example.openobd.domain.deargormint.ManualPotholeMark(
+                    id = "pm-${System.currentTimeMillis()}",
+                    timestampMs = System.currentTimeMillis(),
+                    lat = lat,
+                    lon = lon,
+                    roadName = cur.liveRoadAhead.currentRoadName.ifBlank { cur.tripRecorder.autoDetectedRoadName },
+                    note = action.note,
+                    photoPath = action.photoPath,
+                    severity = action.severity,
+                )
+                com.example.openobd.data.deargormint.DearGormintRepository.getInstance(app).appendMark(mark)
+                refreshDearGormintState("Pothole marked (${action.severity.label} +₹${action.severity.rateRs})${if (action.photoPath != null) " with photo" else ""}.")
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.SaveCurrentDearGormintInvoice -> {
+                val inv = _paceAdvisorState.value.dearGormint.currentInvoice ?: return
+                com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication()).saveInvoice(inv)
+                refreshDearGormintState("Saved Ride Bill ${inv.reportId} (₹${inv.totalBillRs}) to History.")
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.DraftDearGormintEmail -> {
+                val target = action.invoice ?: _paceAdvisorState.value.dearGormint.currentInvoice ?: return
+                val spots = if (action.invoice != null && action.invoice.reportId != _paceAdvisorState.value.dearGormint.currentInvoice?.reportId) {
+                    action.invoice.worstSpots
+                } else {
+                    _paceAdvisorState.value.dearGormint.rideSpots
+                }
+                val ok = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                    .launchOfficeEmailDraft(target, spots)
+                if (!ok) refreshDearGormintState("No email app available to open the draft.")
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.DeleteDearGormintInvoice -> {
+                com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                    .deleteInvoice(action.reportId)
+                refreshDearGormintState("Deleted ${action.reportId}.")
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SetDearGormintSharing -> {
+                val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                repo.saveConfig(repo.loadConfig().copy(anonymousSharingEnabled = action.enabled))
+                refreshDearGormintState(
+                    if (action.enabled) "Anonymous pothole sharing enabled (opt-in)."
+                    else "Anonymous sharing turned OFF — data stays on device.",
+                )
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.SetDearGormintApiBaseUrl -> {
+                val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                repo.saveConfig(repo.loadConfig().copy(apiBaseUrl = action.url.trim()))
+                refreshDearGormintState(
+                    if (action.url.isBlank()) "Cleared API URL — using offline directory + deargormint.com/map."
+                    else "Saved API base URL.",
+                )
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.SyncDearGormintRemote -> {
+                viewModelScope.launch {
+                    val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                    val cfg = repo.loadConfig()
+                    val fix = gpsTracker.status.value.latestFix
+                    val lat = fix?.latitude ?: settings.value.tollSessionState.lastLat ?: 12.9716
+                    val lon = fix?.longitude ?: settings.value.tollSessionState.lastLon ?: 77.5946
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        dearGormint = _paceAdvisorState.value.dearGormint.copy(isSyncing = true),
+                    )
+                    val stats = repo.fetchRemoteStats(cfg.apiBaseUrl, settings.value.forceOfflineMode)
+                    val pins = repo.fetchRemotePotholes(cfg.apiBaseUrl, lat - 0.15, lon - 0.15, lat + 0.15, lon + 0.15, 12, settings.value.forceOfflineMode)
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        dearGormint = _paceAdvisorState.value.dearGormint.copy(
+                            isSyncing = false,
+                            remoteStats = stats,
+                            remotePotholes = pins,
+                            statusMessage = if (stats != null || pins.isNotEmpty()) {
+                                "Synced ${pins.size} pothole pins${stats?.let { " · ${it.potholes} total on server" }.orEmpty()}."
+                            } else {
+                                "Could not reach configured API — verify base URL or browse deargormint.com/map."
+                            },
+                        ),
+                    )
+                }
+            }
+            com.example.openobd.ui.toll.PaceGuardAction.UploadCurrentRideToDearGormint -> {
+                val dg = _paceAdvisorState.value.dearGormint
+                val inv = dg.currentInvoice ?: return
+                viewModelScope.launch {
+                    val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        dearGormint = _paceAdvisorState.value.dearGormint.copy(isSyncing = true),
+                    )
+                    val (_, msg) = repo.uploadAnonymousRideJolts(dg.config, inv, dg.rideSpots, settings.value.forceOfflineMode)
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        dearGormint = _paceAdvisorState.value.dearGormint.copy(isSyncing = false, statusMessage = msg),
+                    )
+                }
+            }
+            is com.example.openobd.ui.toll.PaceGuardAction.VerifyRemotePothole -> {
+                val dg = _paceAdvisorState.value.dearGormint
+                viewModelScope.launch {
+                    val repo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+                    val newStatus = repo.verifyPotholeStatus(dg.config.apiBaseUrl, action.id, action.stillThere, settings.value.forceOfflineMode)
+                    refreshDearGormintState(
+                        if (newStatus != null) "Updated spot status → $newStatus."
+                        else "Verification failed — check API connectivity.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun saveRecentPaceDestination(dest: com.example.openobd.domain.toll.PaceDestination) {
+        val cur = settings.value.tollSessionState
+        val deduped = (listOf(dest) + cur.recentDestinations.filterNot {
+            it.name.equals(dest.name, ignoreCase = true) ||
+                com.example.openobd.domain.toll.TollGeoUtils.haversineKm(it.lat, it.lon, dest.lat, dest.lon) < 0.1
+        }).take(8)
+        settingsRepository.updateTollSessionState(cur.copy(recentDestinations = deduped))
+    }
+
+    private fun analyzePaceRouteTo(dest: com.example.openobd.domain.toll.PaceDestination) {
+        paceAnalyzeJob?.cancel()
+        paceAnalyzeJob = viewModelScope.launch {
+            analyzePaceRouteToInternal(dest)
+        }
+    }
+
+    private suspend fun analyzePaceRouteToInternal(dest: com.example.openobd.domain.toll.PaceDestination) {
+        val gps = gpsTracker.status.value
+        val fix = gps.latestFix
+        val curSession = settings.value.tollSessionState
+        val originLat = fix?.latitude ?: curSession.lastLat
+        val originLon = fix?.longitude ?: curSession.lastLon
+        if (originLat == null || originLon == null || !com.example.openobd.domain.toll.TollGeoUtils.isValidCoord(originLat, originLon)) {
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                isAnalyzingRoute = false,
+                analyzeProgressLabel = "",
+                routeError = "Waiting for live GPS fix. Grant Location access or step outdoors, then tap Analyze again.",
+            )
+            return
+        }
+
+        _paceAdvisorState.value = _paceAdvisorState.value.copy(
+            isAnalyzingRoute = true,
+            analyzeProgressLabel = "Resolving current location…",
+            routeError = null,
+        )
+
+        val originInfo = _paceAdvisorState.value.originInfo?.takeIf {
+            com.example.openobd.domain.toll.TollGeoUtils.haversineKm(it.lat, it.lon, originLat, originLon) < 0.3
+        } ?: com.example.openobd.data.location.OnlineRoadIntelligenceClient.reverseGeocode(
+            context = getApplication(),
+            lat = originLat,
+            lon = originLon,
+            forceOffline = settings.value.forceOfflineMode,
+        ).also { resolved ->
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(originInfo = resolved)
+        }
+
+        val wantToll = _paceAdvisorState.value.preferTollRoads
+        val rawRouteOptions = com.example.openobd.data.location.OnlineRoadIntelligenceClient.analyzeRoutesOnline(
+            originName = originInfo.displayName,
+            originLat = originLat,
+            originLon = originLon,
+            originIsLiveGps = fix != null,
+            originCountryCode = originInfo.countryCode,
+            destination = dest,
+            safetyBufferSeconds = curSession.safetyBufferSeconds,
+            forceOffline = settings.value.forceOfflineMode,
+            preferTollRoads = wantToll,
+            onProgress = { label ->
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(analyzeProgressLabel = label)
+            },
+        )
+
+        val dgRepo = com.example.openobd.data.deargormint.DearGormintRepository.getInstance(getApplication())
+        val resolver = dgRepo.resolver()
+        val routeOptions = rawRouteOptions.map { opt ->
+            val dominantHw = opt.segments.maxByOrNull { it.distanceKm }?.highwayClass ?: originInfo.highwayType.orEmpty()
+            val enrichedGates = com.example.openobd.domain.deargormint.DearGormintTollEnricher.enrichTollGates(
+                gates = opt.tollGates,
+                resolver = resolver,
+                fallbackHighwayClass = dominantHw,
+                fallbackArea = originInfo.areaLabel,
+                fallbackRegion = originInfo.regionLabel,
+            )
+            opt.copy(tollGates = enrichedGates)
+        }
+
+        val analysis = routeOptions.first()
+        val hasTollOpt = routeOptions.any { it.hasTollRoad || it.expresswayCoveragePct >= 30 }
+        val tollNotice = if (wantToll && !hasTollOpt) {
+            "No toll/expressway route found for this trip — showing fastest available route."
+        } else null
+        val rideSpots = _paceAdvisorState.value.dearGormint.rideSpots
+        val bumpStats = com.example.openobd.domain.deargormint.DearGormintTollEnricher.computeSectionBumpStats(
+            analysis.tollGates,
+            rideSpots,
+        )
+        val liveProg = com.example.openobd.domain.toll.RoadTimingAnalyzer.computeLiveNavProgress(
+            lat = originLat,
+            lon = originLon,
+            liveSpeedKmh = fix?.speedKmh ?: 0.0,
+            analysis = analysis,
+        )
+        val corridor = com.example.openobd.domain.toll.RoadTimingAnalyzer.toTollCorridor(analysis)
+        _paceAdvisorState.value = _paceAdvisorState.value.copy(
+            isAnalyzingRoute = false,
+            analyzeProgressLabel = "",
+            routeAnalysis = analysis,
+            routeOptions = routeOptions,
+            selectedRouteIndex = 0,
+            liveNavProgress = liveProg,
+            selectedLimiter = null,
+            selectedTollGate = null,
+            tollSectionBumpStats = bumpStats,
+            tollPreferenceNotice = tollNotice,
+            detailTab = com.example.openobd.domain.toll.PaceDetailTab.SUMMARY,
+            routeError = null,
+        )
+        val updatedSession = settings.value.tollSessionState.copy(
+            activeCorridor = corridor,
+            isActive = false,
+            gateACrossedAtMs = 0L,
+            gpsDistanceDrivenKm = 0.0,
+            lastLat = originLat,
+            lastLon = originLon,
+            trailPoints = emptyList(),
+            lastRouteAnalysis = analysis,
+        )
+        settingsRepository.updateTollSessionState(updatedSession)
+        val altTxt = if (routeOptions.size > 1) "${routeOptions.size} routes · " else ""
+        _tollNotice.value = when {
+            analysis.isOfflineFallback ->
+                "Offline route estimate ready (${String.format(java.util.Locale.US, "%.1f", analysis.roadDistanceKm)} km)."
+            "OSM Overpass" !in analysis.dataSources ->
+                "${altTxt}Route ready (${String.format(java.util.Locale.US, "%.1f", analysis.roadDistanceKm)} km, nat'l rules) · Safe ETA ${com.example.openobd.domain.toll.TollTimeCheckEngine.formatDurationMmSs(analysis.timings.realisticSafePaceSec)}"
+            else ->
+                "${altTxt}Analyzed ${String.format(java.util.Locale.US, "%.1f", analysis.roadDistanceKm)} km · ${analysis.limiters.size} limiter(s) · Safe ETA ${com.example.openobd.domain.toll.TollTimeCheckEngine.formatDurationMmSs(analysis.timings.realisticSafePaceSec)}"
+        }
+        recomputeTollMetrics()
+        com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+            .updateRoadContext(
+                roadName = _paceAdvisorState.value.liveRoadAhead.currentRoadName.ifBlank { originInfo.roadName.orEmpty() },
+                highwayClass = _paceAdvisorState.value.liveRoadAhead.highwayClass.ifBlank { originInfo.highwayType.orEmpty() },
+                speedLimitKmh = _paceAdvisorState.value.liveRoadAhead.speedLimitKmh,
+                countryCode = originInfo.countryCode,
+                routeAnalysis = analysis,
+            )
+    }
+
+    private fun refreshLiveOriginAndRoad(force: Boolean) {
+        val fix = gpsTracker.status.value.latestFix ?: return
+        val lat = fix.latitude ?: return
+        val lon = fix.longitude ?: return
+        val nowMs = System.currentTimeMillis()
+        val liveSpeed = fix.speedKmh.coerceAtLeast(_snapshot.value?.speedKmh ?: 0.0)
+        val forceOffline = settings.value.forceOfflineMode
+
+        val movedOriginKm = if (lastOriginGeocodeLat != null && lastOriginGeocodeLon != null) {
+            com.example.openobd.domain.toll.TollGeoUtils.haversineKm(lastOriginGeocodeLat ?: lat, lastOriginGeocodeLon ?: lon, lat, lon)
+        } else Double.MAX_VALUE
+        if (force || movedOriginKm >= 0.25 || (nowMs - lastOriginGeocodeMs) >= 60_000L) {
+            if (paceOriginJob?.isActive != true || force) {
+                paceOriginJob?.cancel()
+                lastOriginGeocodeLat = lat
+                lastOriginGeocodeLon = lon
+                lastOriginGeocodeMs = nowMs
+                paceOriginJob = viewModelScope.launch {
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(isResolvingOrigin = true)
+                    val info = runCatching {
+                        com.example.openobd.data.location.OnlineRoadIntelligenceClient.reverseGeocode(
+                            context = getApplication(),
+                            lat = lat,
+                            lon = lon,
+                            forceOffline = forceOffline,
+                        )
+                    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull()
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        originInfo = info ?: _paceAdvisorState.value.originInfo,
+                        isResolvingOrigin = false,
+                    )
+                }
+            }
+        }
+
+        val movedAheadKm = if (lastLiveAheadLat != null && lastLiveAheadLon != null) {
+            com.example.openobd.domain.toll.TollGeoUtils.haversineKm(lastLiveAheadLat ?: lat, lastLiveAheadLon ?: lon, lat, lon)
+        } else Double.MAX_VALUE
+        if (force || movedAheadKm >= 0.25 || (nowMs - lastLiveAheadMs) >= 20_000L) {
+            if ((paceLiveRoadJob?.isActive != true || force) && !_paceAdvisorState.value.isAnalyzingRoute) {
+                paceLiveRoadJob?.cancel()
+                lastLiveAheadLat = lat
+                lastLiveAheadLon = lon
+                lastLiveAheadMs = nowMs
+                paceLiveRoadJob = viewModelScope.launch {
+                    _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                        liveRoadAhead = _paceAdvisorState.value.liveRoadAhead.copy(isLoading = true),
+                    )
+                    val curOrigin = _paceAdvisorState.value.originInfo
+                    val ahead = runCatching {
+                        com.example.openobd.data.location.OnlineRoadIntelligenceClient.fetchLiveRoadAhead(
+                            lat = lat,
+                            lon = lon,
+                            countryCode = curOrigin?.countryCode,
+                            liveSpeedKmh = liveSpeed,
+                            originRoadName = curOrigin?.roadName,
+                            originHighwayType = curOrigin?.highwayType,
+                            originAreaLabel = curOrigin?.areaLabel.orEmpty(),
+                            originRegionLabel = curOrigin?.regionLabel.orEmpty(),
+                            forceOffline = forceOffline,
+                        )
+                    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull()
+                    if (ahead != null) {
+                        _paceAdvisorState.value = _paceAdvisorState.value.copy(liveRoadAhead = ahead)
+                        com.example.openobd.data.location.TripTelemetryRecorderController.getInstance(getApplication())
+                            .updateRoadContext(
+                                roadName = ahead.currentRoadName,
+                                highwayClass = ahead.highwayClass,
+                                speedLimitKmh = ahead.speedLimitKmh,
+                                countryCode = curOrigin?.countryCode,
+                                routeAnalysis = _paceAdvisorState.value.routeAnalysis,
+                            )
+                    } else {
+                        _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                            liveRoadAhead = _paceAdvisorState.value.liveRoadAhead.copy(isLoading = false),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun dismissTollNotice() {
@@ -6636,9 +8026,19 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 sampleCount = 0,
                 lastAlertStage = "",
                 trailPoints = emptyList(),
+                lastRouteAnalysis = null,
             )
         } else {
             current.copy(activeCorridor = corridor)
+        }
+        if (isDifferent) {
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                routeAnalysis = null,
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
+                liveNavProgress = null,
+                selectedLimiter = null,
+            )
         }
         settingsRepository.updateTollSessionState(next)
         recomputeTollMetrics()
@@ -6790,7 +8190,40 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun updateTollSafetyBuffer(seconds: Int) {
         val safe = seconds.coerceIn(0, 600)
         val current = settings.value.tollSessionState
-        settingsRepository.updateTollSessionState(current.copy(safetyBufferSeconds = safe))
+        val oldBuf = current.safetyBufferSeconds
+        val updatedAnalysis = _paceAdvisorState.value.routeAnalysis?.let { a ->
+            val delta = (safe - oldBuf).toLong()
+            val nextReal = (a.timings.realisticSafePaceSec + delta).coerceAtLeast(a.timings.legalMinimumSec)
+            val restStops = (nextReal / 7_200L).toInt().coerceAtLeast(0)
+            val breakMin = restStops * 15
+            val totalWithBreaks = nextReal + (breakMin * 60L)
+            val nextCruise = if (nextReal > 0L) (a.roadDistanceKm / (nextReal / 3600.0)).coerceIn(15.0, a.effectiveAvgSpeedLimitKmh) else a.timings.suggestedCruiseKmh
+            a.copy(
+                timings = a.timings.copy(
+                    realisticSafePaceSec = nextReal,
+                    suggestedCruiseKmh = nextCruise,
+                    recommendedRestStops = restStops,
+                    restBreakMinutes = breakMin,
+                    totalWithBreaksSec = totalWithBreaks,
+                    etaWallClockEpochMs = System.currentTimeMillis() + totalWithBreaks * 1000L,
+                ),
+            )
+        }
+        if (updatedAnalysis != null) {
+            val curOpts = _paceAdvisorState.value.routeOptions
+            val selIdx = _paceAdvisorState.value.selectedRouteIndex
+            val nextOpts = curOpts.mapIndexed { idx, r -> if (idx == selIdx) updatedAnalysis else r }
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                routeAnalysis = updatedAnalysis,
+                routeOptions = if (nextOpts.isNotEmpty()) nextOpts else listOf(updatedAnalysis),
+            )
+        }
+        settingsRepository.updateTollSessionState(
+            current.copy(
+                safetyBufferSeconds = safe,
+                lastRouteAnalysis = updatedAnalysis ?: current.lastRouteAnalysis,
+            ),
+        )
         recomputeTollMetrics()
     }
 
@@ -6860,6 +8293,34 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
         var session = settings.value.tollSessionState
 
+        // Refresh live road name, posted limit & upcoming limiters (throttled internally)
+        if (_isTollMonitorOpen.value && fix != null) {
+            refreshLiveOriginAndRoad(force = false)
+        }
+        val curAhead = _paceAdvisorState.value.liveRoadAhead
+        val curAnalysis = _paceAdvisorState.value.routeAnalysis ?: session.lastRouteAnalysis
+        val nextNavProgress = if (curAnalysis != null && fix?.latitude != null && fix.longitude != null) {
+            com.example.openobd.domain.toll.RoadTimingAnalyzer.computeLiveNavProgress(
+                lat = fix.latitude,
+                lon = fix.longitude,
+                liveSpeedKmh = liveSpeed,
+                analysis = curAnalysis,
+            )
+        } else null
+        if (curAhead.speedLimitKmh != null) {
+            val (isOver, overBy) = com.example.openobd.domain.toll.RoadTimingAnalyzer.evaluateLiveOverspeed(
+                curAhead.speedLimitKmh, liveSpeed,
+            )
+            if (isOver != curAhead.isOverCurrentLimit || kotlin.math.abs(overBy - curAhead.overspeedKmh) >= 0.5 || nextNavProgress != null) {
+                _paceAdvisorState.value = _paceAdvisorState.value.copy(
+                    liveRoadAhead = curAhead.copy(isOverCurrentLimit = isOver, overspeedKmh = overBy),
+                    liveNavProgress = nextNavProgress ?: _paceAdvisorState.value.liveNavProgress,
+                )
+            }
+        } else if (nextNavProgress != null) {
+            _paceAdvisorState.value = _paceAdvisorState.value.copy(liveNavProgress = nextNavProgress)
+        }
+
         // Auto-start when passing near Gate A with a fresh accurate fix (with 60s cooldown after stop)
         if (!session.isActive && session.autoCrossGateA && isFixFresh && fix.latitude != null && fix.longitude != null &&
             fix.accuracyM <= 35f && (nowMs - tollLastStopAtMs) > 60_000L
@@ -6911,6 +8372,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                         lon = fix.longitude,
                         speedKmh = liveSpeed,
                         timestampMs = fix.timestampMs,
+                        limitKmh = curAhead.speedLimitKmh ?: nextNavProgress?.currentSegmentLimitKmh,
                     )).takeLast(120)
                 } else updated.trailPoints
 
@@ -7057,7 +8519,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         gForceSimJob?.cancel()
         gForceSimJob = null
         _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false, isLive = false)
-        gForceTracker.stop()
+        if (!_isPerfHubOpen.value) {
+            gForceTracker.stop()
+        }
     }
 
     fun setGForceRange(range: com.example.openobd.domain.gforce.GForceRange) {
@@ -7115,7 +8579,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             gForceSimJob?.cancel()
             gForceSimJob = null
             _gForceUiState.value = _gForceUiState.value.copy(isSimulating = false)
-            if (_isGForceOpen.value) gForceTracker.start()
+            if (_isGForceOpen.value || _isPerfHubOpen.value) gForceTracker.start()
             return
         }
         if (rejectSimIfRealVehicleConnected("G-Force")) return
@@ -7814,6 +9278,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
      * Exercises the exact same DragTimingEngine, split interpolation, and Room telemetry log.
      */
     fun runSafetySimulationPull() {
+        if (rejectSimIfRealVehicleConnected("Drag")) return
         dragSimJob?.cancel()
         dragEngine.arm(simulated = true, currentSpeedKmh = 0.0)
         _dragState.value = dragEngine.current()
@@ -8437,10 +9902,12 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
 
     private fun resolveFileName(uri: Uri): String {
         var name = "gemma_model.task"
-        getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) name = c.getString(idx) ?: name
+        runCatching {
+            getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) name = c.getString(idx) ?: name
+                }
             }
         }
         return name
@@ -8454,8 +9921,10 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         batteryTestJob?.cancel()
         batteryClient.disconnect()
         tpmsSimJob?.cancel()
+        tpmsLiveTestJob?.cancel()
         tpmsMonitorTickerJob?.cancel()
         tpmsClient.release()
+        usbBtClient.release()
         gForceSimJob?.cancel()
         gForceTracker.stop()
         egtSimJob?.cancel()

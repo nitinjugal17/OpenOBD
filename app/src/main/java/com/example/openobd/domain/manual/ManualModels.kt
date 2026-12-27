@@ -92,8 +92,12 @@ object OfficialLookupLinks {
             ),
             OfficialPortalLink(
                 title = "OBD-II Standard Reference",
-                subtitle = "Check DTC definition & freeze-frame guidance",
-                url = "https://www.google.com/search?q=${Uri.encode(topDtc ?: "P0171")}+site:obd-codes.com+OR+site:repairpal.com",
+                subtitle = if (!topDtc.isNullOrBlank()) "Check $topDtc definition & freeze-frame guidance" else "Browse OBD-II DTC definitions & freeze-frame guidance",
+                url = if (!topDtc.isNullOrBlank()) {
+                    "https://www.google.com/search?q=${Uri.encode(topDtc.trim().uppercase(java.util.Locale.US))}+site:obd-codes.com+OR+site:repairpal.com"
+                } else {
+                    "https://www.obd-codes.com/"
+                },
             ),
         )
     }

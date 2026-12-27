@@ -100,13 +100,15 @@ fun EgtMonitorScreen(
     val pillColor = when {
         uiState.isSimulating -> AmberWarning
         latest?.source == EgtDataSource.OBD_DIRECT_0178 -> TelemetryEmerald
-        uiState.isObdConnected -> OfficialCyan
+        uiState.isObdConnected && latest != null -> OfficialCyan
+        uiState.isObdConnected -> AmberWarning
         else -> GunmetalMuted
     }
     val pillLabel = when {
         uiState.isSimulating -> "SIM MODE"
         latest?.source == EgtDataSource.OBD_DIRECT_0178 -> "ECU 0178"
-        uiState.isObdConnected -> "MODEL LIVE"
+        uiState.isObdConnected && latest != null -> "MODEL LIVE"
+        uiState.isObdConnected -> "WAITING PID"
         else -> "STANDBY"
     }
 

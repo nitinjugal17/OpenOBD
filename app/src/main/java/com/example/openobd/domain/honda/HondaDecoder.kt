@@ -300,7 +300,7 @@ object HondaValueConverter {
                 if (idx < 0) return p.last().second
                 val (x0, y0) = p[idx - 1]
                 val (x1, y1) = p[idx]
-                y0 + (y1 - y0) / (x1 - x0) * (x - x0)
+                if (x1 == x0) y0 else y0 + (y1 - y0) / (x1 - x0) * (x - x0)
             }
             else -> null // Equation 3 (HcbConversion) is proprietary DLL logic and intentionally unsupported.
         }
@@ -728,6 +728,10 @@ object HondaUdsAllowlist {
             val c1 = data[i + 1].toInt() and 0xFF
             val c2 = data[i + 2].toInt() and 0xFF
             val c3 = data[i + 3].toInt() and 0xFF
+            if (c0 == 0 && c1 == 0 && c2 == 0) {
+                i += 4
+                continue
+            }
             out.add(
                 HondaUdsDtcRecord(
                     code = saeCode(c0, c1),

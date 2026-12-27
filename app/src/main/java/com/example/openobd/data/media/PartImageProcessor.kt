@@ -42,12 +42,15 @@ class PartImageProcessor(private val context: Context) {
             val outDir = File(context.filesDir, "part_photos").apply { mkdirs() }
             val savedFile = File(outDir, "part_${UUID.randomUUID()}.jpg")
 
-            val baos = ByteArrayOutputStream()
-            oriented.compress(Bitmap.CompressFormat.JPEG, 84, baos)
-            val jpegBytes = baos.toByteArray()
-
-            FileOutputStream(savedFile).use { it.write(jpegBytes) }
-            oriented.recycle()
+            val jpegBytes = try {
+                val baos = ByteArrayOutputStream()
+                oriented.compress(Bitmap.CompressFormat.JPEG, 84, baos)
+                val bytes = baos.toByteArray()
+                FileOutputStream(savedFile).use { it.write(bytes) }
+                bytes
+            } finally {
+                oriented.recycle()
+            }
 
             PartImageAttachment(
                 localPath = savedFile.absolutePath,

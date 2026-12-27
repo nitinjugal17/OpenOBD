@@ -70,6 +70,7 @@ data class TollTrailPoint(
     val lon: Double,
     val speedKmh: Double,
     val timestampMs: Long,
+    val limitKmh: Double? = null,
 )
 
 @Serializable
@@ -106,10 +107,12 @@ data class TollSessionState(
     val lastAlertStage: String = "",
     val trailPoints: List<TollTrailPoint> = emptyList(),
     val lastTripSummary: TollTripSummary? = null,
+    val recentDestinations: List<PaceDestination> = emptyList(),
+    val lastRouteAnalysis: RoadRouteAnalysis? = null,
 )
 
 enum class TollWaitStatus(val badge: String, val headline: String) {
-    IDLE("READY", "Select a corridor and tap Start at Gate A"),
+    IDLE("READY", "Enter destination to analyze road limits & pace"),
     ON_PACE_SAFE("SAFE PACE", "Within corridor average speed limit"),
     DRIVING_FAST_SLOW_DOWN("EASE OFF PACE", "Average speed above limit — slow down smoothly"),
     MUST_WAIT_AT_GATE("REST BEFORE EXIT", "Arriving ahead of safe corridor window"),

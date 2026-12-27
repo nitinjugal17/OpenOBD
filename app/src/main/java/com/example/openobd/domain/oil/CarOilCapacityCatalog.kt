@@ -203,5 +203,27 @@ object CarOilCapacityCatalog {
         }
     }
 
+    /** Finds the best catalog oil spec matching a connected vehicle's make/model/engine (null if unmatched). */
+    fun findMatchForVehicle(make: String, model: String, engine: String = ""): CarOilSpec? {
+        val mk = make.trim().lowercase(Locale.US)
+        val md = model.trim().lowercase(Locale.US)
+        val eng = engine.trim().lowercase(Locale.US)
+        if (mk.isBlank() && md.isBlank()) return null
+        val scored = allModels.mapNotNull { spec ->
+            val smk = spec.make.lowercase(Locale.US)
+            val smd = spec.model.lowercase(Locale.US)
+            val seng = spec.engine.lowercase(Locale.US)
+            val makeOk = mk.isNotBlank() && (smk.contains(mk) || mk.contains(smk.substringBefore(' ')))
+            val modelOk = md.isNotBlank() && (smd.contains(md) || md.contains(smd.substringBefore(' ')))
+            if (!makeOk && !modelOk) return@mapNotNull null
+            var score = 0
+            if (makeOk) score += 10
+            if (modelOk) score += 20
+            if (eng.isNotBlank() && seng.contains(eng.take(4))) score += 8
+            spec to score
+        }.maxByOrNull { it.second }
+        return scored?.takeIf { it.second >= 20 }?.first
+    }
+
     fun defaultSpec(): CarOilSpec = findById("ms-swift-12") ?: allModels.first()
 }

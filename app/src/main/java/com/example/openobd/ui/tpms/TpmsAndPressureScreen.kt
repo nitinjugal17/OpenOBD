@@ -179,6 +179,7 @@ fun TpmsAndPressureScreen(
     onSyncObdVehicleDetails: () -> Unit = {},
     onSaveCarDetails: (VehicleProfile, TireLoadConfig, Double, Boolean) -> Unit = { _, _, _, _ -> },
     onClearDebugPackets: () -> Unit = {},
+    onUsbBtAction: (String) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -210,6 +211,7 @@ fun TpmsAndPressureScreen(
     var manualAddPosition by remember { mutableStateOf<TirePosition?>(null) }
     var showSaveCarDialog by remember { mutableStateOf(false) }
     var showDebugHud by remember { mutableStateOf(false) }
+    var debugHudInitialMode by remember { mutableIntStateOf(0) }
 
     val requestScan = {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -370,7 +372,19 @@ fun TpmsAndPressureScreen(
                 onUpdateMonitoringConfig = onUpdateMonitoringConfig,
                 onSyncObdVehicle = onSyncObdVehicleDetails,
                 onOpenSaveCarDialog = { showSaveCarDialog = true },
-                onOpenDebugHud = { showDebugHud = true },
+                onOpenDebugHud = {
+                    debugHudInitialMode = 0
+                    showDebugHud = true
+                },
+                onOpenLiveTest = {
+                    debugHudInitialMode = 1
+                    showDebugHud = true
+                },
+                onProbeGatt = { addr ->
+                    onUsbBtAction("gatt_probe:$addr")
+                    debugHudInitialMode = 2
+                    showDebugHud = true
+                },
             )
             1 -> WeightAndCalcTab(
                 config = state.loadConfig,
@@ -404,6 +418,11 @@ fun TpmsAndPressureScreen(
         onStartScan = requestScan,
         onClear = onClearDebugPackets,
         onDismiss = { showDebugHud = false },
+        gattServices = state.gattServices,
+        usbBtState = state.usbBtState,
+        liveTestState = state.liveTestState,
+        initialMode = debugHudInitialMode,
+        onUsbBtAction = onUsbBtAction,
     )
     }
 
@@ -572,6 +591,8 @@ private fun LiveTpmsTab(
     onSyncObdVehicle: () -> Unit,
     onOpenSaveCarDialog: () -> Unit,
     onOpenDebugHud: () -> Unit = {},
+    onOpenLiveTest: () -> Unit = {},
+    onProbeGatt: (String) -> Unit = {},
 ) {
     val pUnit = state.monitoringConfig.pressureUnit
     val tUnit = state.monitoringConfig.tempUnit
@@ -762,6 +783,21 @@ private fun LiveTpmsTab(
                             Spacer(Modifier.width(4.dp))
                             Text("Add by MAC/ID", color = OfficialCyan, maxLines = 1)
                         }
+                        OutlinedButton(
+                            onClick = onOpenLiveTest,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(48.dp).testTag("tpms_open_live_test_button"),
+                        ) {
+                            Icon(Icons.Filled.Sensors, null, tint = TelemetryEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (state.liveTestState.running) "Live Test (${state.liveTestState.elapsedSec}s)" else "Live Test",
+                                color = TelemetryEmerald,
+                                maxLines = 1,
+                            )
+                        }
                     }
 
                     state.statusMessage?.let {
@@ -814,6 +850,19 @@ private fun LiveTpmsTab(
                                 deviceAddress = dev.address,
                                 sensorId = dev.previewSensorId,
                             )
+                            val discEncFfe0 = remember(dev.rawPreviewHex, dev.previewCompanyId, dev.mfgCompanyIds, dev.address, dev.serviceUuids, dev.rawAdHex) {
+                                if (dev.isAdvertisementSensor || dev.rawPreviewHex.isBlank()) null
+                                else {
+                                    val rawBytes = dev.rawPreviewHex.split(Regex("\\s+")).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+                                    TpmsProtocolParser.detectEncryptedFfe0MacFrame(
+                                        bytes = rawBytes,
+                                        companyId = dev.previewCompanyId ?: dev.mfgCompanyIds.firstOrNull(),
+                                        deviceAddress = dev.address,
+                                        serviceUuids = dev.serviceUuids,
+                                        rawAdHex = dev.rawAdHex,
+                                    )
+                                }
+                            }
                             Surface(
                                 color = ElevatedPanel,
                                 shape = RoundedCornerShape(10.dp),
@@ -822,6 +871,7 @@ private fun LiveTpmsTab(
                                     when {
                                         savedMatch != null -> TelemetryEmerald.copy(alpha = 0.8f)
                                         dev.isAdvertisementSensor -> TelemetryEmerald.copy(alpha = 0.55f)
+                                        discEncFfe0 != null -> AmberWarning.copy(alpha = 0.65f)
                                         dev.isLikelyTpms -> OfficialCyan.copy(alpha = 0.45f)
                                         else -> HairlineDivider
                                     },
@@ -836,13 +886,20 @@ private fun LiveTpmsTab(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
-                                                dev.name,
+                                                if (discEncFfe0 != null && dev.name == "BLE Sensor") "JK Tyre / 0xFFE0" else dev.name,
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = PureWhite,
+                                                color = if (discEncFfe0 != null && dev.name == "BLE Sensor") AmberWarning else PureWhite,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false),
                                             )
+                                            if (discEncFfe0 != null) {
+                                                Text(
+                                                    "ENC · AES-128",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                                                    color = AmberWarning,
+                                                )
+                                            }
                                             savedMatch?.let {
                                                 Text(
                                                     "MAPPED ${it.position.shortLabel}",
@@ -902,6 +959,14 @@ private fun LiveTpmsTab(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                        } else if (discEncFfe0 != null) {
+                                            Text(
+                                                "Encrypted 0xFFE0 MAC+16B · tap Map for pairing key",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                                                color = AmberWarning,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         } else if (dev.rawPreviewHex.isNotEmpty()) {
                                             Text(
                                                 "HEX ${dev.rawPreviewHex}",
@@ -932,6 +997,17 @@ private fun LiveTpmsTab(
                                             Text("Link", fontWeight = FontWeight.Bold, maxLines = 1)
                                         }
                                     } else {
+                                        if (discEncFfe0 != null) {
+                                            OutlinedButton(
+                                                onClick = { onProbeGatt(dev.address) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                                modifier = Modifier.height(48.dp).testTag("tpms_probe_gatt_${dev.address}"),
+                                            ) {
+                                                Text("GATT", color = OfficialCyan, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
                                         Button(
                                             onClick = { onAddDiscoveredSensor(dev) },
                                             colors = ButtonDefaults.buttonColors(

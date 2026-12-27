@@ -141,15 +141,17 @@ fun ToolHubScreen(
     onOpenCustomPids: () -> Unit = {},
     onOpenOilCheck: () -> Unit = {},
     onOpenTollCheck: () -> Unit = {},
+    onOpenCaptureGuide: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     var search by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(!simpleMode) }
 
-    val essential = remember(onOpenOneClickDiag, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
+    val essential = remember(onOpenOneClickDiag, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
         listOf(
             ToolHubItem("Full Health Check", "Checks all 14 car systems in one tap", Icons.Filled.VerifiedUser, TelemetryEmerald, { onClose(); onOpenOneClickDiag() }, "diagnose scan health all check one click"),
-            ToolHubItem("Safe Pace Guard (GPS)", "Average-speed corridor pace & rest stop planner", Icons.Filled.Shield, OfficialCyan, { onClose(); onOpenTollCheck() }, "toll pace guard gps maps gmap expressway average speed corridor rest stop gate time"),
+            ToolHubItem("Adapter Setup & Live Capture", "BLE/USB guide, protocol check & raw hex audit", Icons.Filled.Hub, OfficialCyan, { onClose(); onOpenCaptureGuide() }, "ble konnwei vgate veepeak obdlink gatt mtu capture protocol decode sensor hardware setup"),
+            ToolHubItem("Safe Pace Guard (GPS)", "Live speed limits, road hazards & smart ETA", Icons.Filled.Shield, OfficialCyan, { onClose(); onOpenTollCheck() }, "toll pace guard gps maps gmap expressway speed limit bump camera signal route eta timing"),
             ToolHubItem("Engine Oil Check (Mobil)", "Sensor health, oil life & capacity for all cars", Icons.Filled.OilBarrel, AmberWarning, { onClose(); onOpenOilCheck() }, "oil mobil mobile change service capacity quantity liter quart filter grade viscosity"),
             ToolHubItem("Fault Codes & Fixes", "Plain-English warning light explanations", Icons.Filled.Warning, AmberWarning, { onClose(); onOpenFaultCodes() }, "dtc error engine light check code fix"),
             ToolHubItem("Car Overview & AI", "Ask ChatGPT, Gemini, Claude or Perplexity", Icons.Filled.AutoAwesome, OfficialCyan, { onClose(); onOpenVehicle360() }, "ai search help 360 recall summary"),

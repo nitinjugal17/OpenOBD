@@ -202,8 +202,7 @@ object ObdbSignalDecoder {
         val working = data.copyOf()
         if (bytesLsb && bitLength > 8) {
             val startByte = bitOffset / 8
-            val byteCount = (bitLength + 7) / 8
-            val endByte = min(startByte + byteCount, working.size)
+            val endByte = min((endBit - 1) / 8 + 1, working.size)
             var l = startByte
             var r = endByte - 1
             while (l < r) {
@@ -237,14 +236,15 @@ object ObdbSignalDecoder {
         val fmt = signal.fmt
         return try {
             if (fmt.isEnum) {
-                val raw = extractBits(data, fmt.bix, fmt.len, bytesLsb = false)
-                val entry = fmt.map[raw.toString()]
+                val raw = extractBits(data, fmt.bix, fmt.len, bytesLsb = fmt.blsb)
+                val signedRaw = if (fmt.sign) twosComplement(raw, fmt.len) else raw
+                val entry = fmt.map[signedRaw.toString()] ?: fmt.map[raw.toString()]
                 ObdbDecodedReading(
                     signalId = signal.id,
                     name = signal.name,
-                    numericValue = raw.toDouble(),
+                    numericValue = signedRaw.toDouble(),
                     enumValue = entry,
-                    formattedValue = entry?.value ?: "Unmapped ($raw)",
+                    formattedValue = entry?.value ?: "Unmapped ($signedRaw)",
                     unitLabel = "",
                 )
             } else {
@@ -298,12 +298,13 @@ object ObdbSignalDecoder {
      * Returns `(txHeaderHex, rxHeaderHexOrNull)`.
      */
     fun resolveCanHeaders(cmd: ObdbCommandDef): Pair<String, String?> {
+        val hexRe = Regex("^[0-9A-Fa-f]{3,8}$")
         if (cmd.hdr.length == 3 && !cmd.is29Bit) {
-            val tx = cmd.hdr.uppercase(Locale.US)
-            val rx = cmd.rax?.uppercase(Locale.US)
+            val tx = cmd.hdr.uppercase(Locale.US).takeIf { hexRe.matches(it) } ?: "7DF"
+            val rx = cmd.rax?.uppercase(Locale.US)?.takeIf { hexRe.matches(it) }
             return tx to rx
         }
-        val hdrVal = cmd.hdr.toLongOrNull(16) ?: return cmd.hdr to cmd.rax
+        val hdrVal = cmd.hdr.toLongOrNull(16) ?: return "7DF" to null
         val priVal = (cmd.pri?.toLongOrNull(16) ?: 0x18L) and 0x1FL
         val txId = if (cmd.hdr.length <= 4) {
             (priVal shl 24) or ((hdrVal and 0xFFFFL) shl 8) or 0xF1L
@@ -409,6 +410,10 @@ object ObdbSignalDecoder {
             null
         }
         val prefix = cmd.expectedPositivePrefix
+        // Reject negative responses (7F <sid> <nrc>) even when CAN headers are echoed
+        val negSid = "7F${cmd.service.uppercase(Locale.US).padStart(2, '0')}"
+        val compactUpper = upper.replace(Regex("[^0-9A-F]"), "")
+        if (compactUpper.contains(negSid) && !compactUpper.contains(prefix)) return null
         val afterPrefix = com.example.openobd.domain.honda.HondaVcan.extractIsoTp29BitPayload(
             rawResponse = upper,
             expectedPrefix = prefix,

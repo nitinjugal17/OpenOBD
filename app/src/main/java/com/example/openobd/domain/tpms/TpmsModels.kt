@@ -361,6 +361,23 @@ data class TpmsObdProbeResult(
     val rawDetails: List<String> = emptyList(),
 )
 
+enum class TpmsRadioMode(val label: String) {
+    BUILTIN_BLE("Built-in BLE"),
+    USB_BT_OTG("USB BT OTG"),
+}
+
+data class TpmsLiveTestState(
+    val running: Boolean = false,
+    val completed: Boolean = false,
+    val durationSec: Int = 60,
+    val refreshIntervalSec: Int = 0,
+    val startedAtMs: Long = 0L,
+    val elapsedSec: Int = 0,
+    val radioMode: TpmsRadioMode = TpmsRadioMode.BUILTIN_BLE,
+    val gattProbeTargetMac: String? = null,
+    val gattProbeMessage: String? = null,
+)
+
 data class TpmsUiState(
     val connectionStatus: TpmsConnectionStatus = TpmsConnectionStatus.DISCONNECTED,
     val statusMessage: String? = null,
@@ -382,4 +399,7 @@ data class TpmsUiState(
     val isSyncingObdVehicle: Boolean = false,
     val rawLogLines: List<String> = emptyList(),
     val debugPackets: List<TpmsDebugPacket> = emptyList(),
+    val gattServices: List<GattServiceSnapshot> = emptyList(),
+    val usbBtState: com.example.openobd.domain.transport.UsbBtAdapterState = com.example.openobd.domain.transport.UsbBtAdapterState(),
+    val liveTestState: TpmsLiveTestState = TpmsLiveTestState(),
 )

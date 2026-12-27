@@ -120,9 +120,13 @@ object WiringDiagnosticsEngine {
         val powerDtcs = codes.filter { it in setOf("P0560", "P0561", "P0562", "P0563", "P0685", "P0686", "P0687") }
         val sensorRefDtcs = codes.filter { it.startsWith("P064") || it.startsWith("P065") || it.startsWith("P069") }
         val sensorCircuitDtcs = codes.filter {
-            Regex("^P0(1[0-9]{2})$").matches(it)
+            Regex("^P01[0-9A-F]{2}$").matches(it) &&
+                it !in setOf("P0128", "P0171", "P0172", "P0174", "P0175")
         }
-        val injectorDtcs = codes.filter { Regex("^P02[0-9]{2}$").matches(it) }
+        val injectorDtcs = codes.filter {
+            Regex("^P02[0-9A-F]{2}$").matches(it) &&
+                it !in setOf("P0217", "P0218", "P0219", "P0299")
+        }
         val ignitionDtcs = codes.filter { Regex("^P035[0-9]$").matches(it) || it.startsWith("P030") }
         val bodyDtcs = codes.filter { it.startsWith("B") }
         val chassisDtcs = codes.filter { it.startsWith("C") }

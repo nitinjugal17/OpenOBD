@@ -339,6 +339,7 @@ class UsbSerialDriver private constructor(
     fun write(data: ByteArray, timeoutMs: Int = 1_500): Int {
         if (closed) throw IOException("USB serial port closed")
         var offset = 0
+        var zeroRetries = 0
         while (offset < data.size) {
             val chunkLen = minOf(data.size - offset, writeEndpoint.maxPacketSize.coerceAtLeast(64))
             val slice = if (offset == 0 && chunkLen == data.size) data else data.copyOfRange(offset, offset + chunkLen)
@@ -346,7 +347,15 @@ class UsbSerialDriver private constructor(
             if (sent < 0) {
                 throw IOException("USB bulkTransfer write failed ($sent) on ${profile.chipName}")
             }
-            offset += if (sent == 0) chunkLen else sent
+            if (sent == 0) {
+                zeroRetries++
+                if (zeroRetries > 3) {
+                    throw IOException("USB bulkTransfer write timed out (0 bytes sent) on ${profile.chipName}")
+                }
+                continue
+            }
+            zeroRetries = 0
+            offset += sent
         }
         return offset
     }

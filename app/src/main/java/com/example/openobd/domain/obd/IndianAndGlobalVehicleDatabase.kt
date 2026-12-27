@@ -297,7 +297,7 @@ object IndianAndGlobalVehicleDatabase {
         val std = obdStandardLabel.orEmpty()
         val indian = lookupIndianProfile(manufacturer)
         if (std.contains("IOBD", ignoreCase = true)) return "India BS6 / $std"
-        if (region == "Africa" || indian != null) {
+        if (region.equals("Asia", ignoreCase = true) || region.equals("India", ignoreCase = true) || indian != null) {
             return if (std.isNotBlank()) "$std · ${indian?.commonCompliance ?: "India/Global OBD"}"
             else indian?.commonCompliance ?: "India BS4/BS6 (Check RC/VIN)"
         }

@@ -28,6 +28,47 @@ enum class DtcManufacturer(val displayName: String, val shortLabel: String) {
     SUBARU("Subaru", "Subaru"),
     MAZDA("Mazda", "Mazda"),
     CHRYSLER_DODGE_JEEP("Chrysler / Dodge / Jeep", "CDJR"),
+    SUZUKI_MARUTI("Maruti Suzuki / Suzuki", "Suzuki"),
+    MAHINDRA("Mahindra", "Mahindra"),
+    TATA("Tata Motors", "Tata"),
+    MG("MG Motor", "MG"),
+    RENAULT_DACIA("Renault / Dacia", "Renault"),
+    SKODA_SEAT("Škoda / SEAT", "Škoda"),
+    MITSUBISHI("Mitsubishi", "Mitsubishi"),
+    ISUZU("Isuzu", "Isuzu"),
+    FIAT_STELLANTIS("Fiat / Stellantis", "Fiat"),
+    ;
+
+    companion object {
+        fun fromMakeHint(makeHint: String?): DtcManufacturer? {
+            val k = makeHint?.trim()?.lowercase(Locale.US).orEmpty()
+            if (k.isBlank()) return null
+            return when {
+                k.contains("hyundai") || k.contains("kia") || k.contains("genesis") -> HYUNDAI_KIA
+                k.contains("honda") || k.contains("acura") -> HONDA_ACURA
+                k.contains("toyota") || k.contains("lexus") || k.contains("scion") -> TOYOTA_LEXUS
+                k.contains("ford") || k.contains("lincoln") -> FORD_LINCOLN
+                k.contains("chevy") || k.contains("chevrolet") || k.contains("gmc") || k.contains("cadillac") || k.contains("buick") || k == "gm" -> GM_CHEVROLET
+                k.contains("skoda") || k.contains("škoda") || k.contains("seat") || k.contains("cupra") -> SKODA_SEAT
+                k.contains("volkswagen") || k == "vw" || k.contains("audi") || k.contains("porsche") -> VOLKSWAGEN_AUDI
+                k.contains("bmw") || k.contains("mini") -> BMW_MINI
+                k.contains("mercedes") || k.contains("benz") || k.contains("amg") -> MERCEDES
+                k.contains("nissan") || k.contains("infiniti") || k.contains("datsun") -> NISSAN_INFINITI
+                k.contains("subaru") -> SUBARU
+                k.contains("mazda") -> MAZDA
+                k.contains("chrysler") || k.contains("dodge") || k.contains("jeep") || k.contains("ram") -> CHRYSLER_DODGE_JEEP
+                k.contains("suzuki") || k.contains("maruti") -> SUZUKI_MARUTI
+                k.contains("mahindra") -> MAHINDRA
+                k.contains("tata") -> TATA
+                k == "mg" || k.contains("mg motor") || k.contains("morris") -> MG
+                k.contains("renault") || k.contains("dacia") -> RENAULT_DACIA
+                k.contains("mitsubishi") -> MITSUBISHI
+                k.contains("isuzu") -> ISUZU
+                k.contains("fiat") || k.contains("peugeot") || k.contains("citroen") || k.contains("citroën") || k.contains("alfa") -> FIAT_STELLANTIS
+                else -> null
+            }
+        }
+    }
 }
 
 data class DtcEntry(
@@ -155,9 +196,16 @@ object DtcDatabase {
         return if (exactMake.isNotEmpty()) exactMake else matches
     }
 
-    fun lookupBest(code: String): DtcEntry? {
-        val matches = lookupExact(code)
+    fun lookupBest(code: String, manufacturer: DtcManufacturer? = null): DtcEntry? {
+        val matches = lookupExact(code, manufacturer)
         if (matches.isEmpty()) return null
+        if (manufacturer != null && manufacturer != DtcManufacturer.GENERIC) {
+            matches.firstOrNull { it.manufacturer == manufacturer }?.let { return it }
+            // Skoda/SEAT share VAG P1xxx codes as fallback
+            if (manufacturer == DtcManufacturer.SKODA_SEAT) {
+                matches.firstOrNull { it.manufacturer == DtcManufacturer.VOLKSWAGEN_AUDI }?.let { return it }
+            }
+        }
         return matches.firstOrNull { it.scope == DtcScope.GENERIC } ?: matches.first()
     }
 

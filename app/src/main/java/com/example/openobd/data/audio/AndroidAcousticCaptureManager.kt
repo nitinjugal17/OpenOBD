@@ -64,7 +64,7 @@ class AndroidAcousticCaptureManager(context: Context) {
 
     @Volatile
     private var captureJobs: Map<Int, Job> = emptyMap()
-    private val activeAudioDevices = mutableMapOf<Int, AudioDeviceInfo>()
+    private val activeAudioDevices = java.util.concurrent.ConcurrentHashMap<Int, AudioDeviceInfo>()
     private var scoActivated = false
     private var callbackRegistered = false
 
@@ -260,6 +260,8 @@ class AndroidAcousticCaptureManager(context: Context) {
                 }
                 delay(45L)
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             updateMicStatus(mic.id, active = false, note = "Capture interrupted")
         } finally {

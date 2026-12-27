@@ -87,15 +87,30 @@ object DtcDecoder {
 
         if (cleanedLines.isEmpty()) return emptyList()
 
-        // Stitch continuation lines for single-ECU ISO-TP multi-frame responses (lines without CAN headers
-        // or prefix). Otherwise scan each ECU line separately so TCM/secondary codes are never missed.
-        val hasMultiEcuHeaders = cleanedLines.count { line ->
-            Regex("^(?:7E[8-F]|18DAF1[0-9A-F]{2})").containsMatchIn(line)
-        } > 1
-        val candidateLines = if (cleanedLines.size > 1 && !hasMultiEcuHeaders) {
-            listOf(cleanedLines.joinToString(""))
-        } else {
-            cleanedLines
+        // Stitch continuation lines for single-ECU ISO-TP multi-frame responses (same ECU header or headerless).
+        // Group by distinct ECU header ID so a single ECU returning multiple ATH1 lines still stitches cleanly!
+        val headerRegex = Regex("^(7E[8-F]|18DAF1[0-9A-F]{2})")
+        val distinctEcuHeaders = cleanedLines.mapNotNull { headerRegex.find(it)?.groupValues?.getOrNull(1) }.toSet()
+        var isIsoTpMultiFrame = false
+        val candidateLines = when {
+            cleanedLines.size <= 1 -> cleanedLines
+            distinctEcuHeaders.size <= 1 -> {
+                val firstNoHdr = headerRegex.find(cleanedLines.first())?.groupValues?.getOrNull(1)
+                    ?.let { cleanedLines.first().removePrefix(it) } ?: cleanedLines.first()
+                isIsoTpMultiFrame = Regex("^1[0-9A-F]{3}").containsMatchIn(firstNoHdr)
+                listOf(
+                    cleanedLines.mapIndexed { idx, line ->
+                        val hdr = headerRegex.find(line)?.groupValues?.getOrNull(1)
+                        val body = if (hdr != null && distinctEcuHeaders.size == 1) line.removePrefix(hdr) else line
+                        when {
+                            idx == 0 && isIsoTpMultiFrame && body.length > 4 -> body.substring(4)
+                            idx > 0 && isIsoTpMultiFrame && body.length > 2 && body[0] == '2' -> body.substring(2)
+                            else -> body
+                        }
+                    }.joinToString(""),
+                )
+            }
+            else -> cleanedLines
         }
 
         val negRegex = Regex("7F${mode.command}[0-9A-F]{2}")
@@ -113,7 +128,7 @@ object DtcDecoder {
 
             // Handle ISO 15765-4 CAN frames with 1-byte DTC count after 43/47/4A,
             // including padded 7-byte CAN frames (e.g., 43 02 01 71 03 00 00 -> payload length 12).
-            val bytesHex = extractDtcBytesAfterHeader(payload)
+            val bytesHex = extractDtcBytesAfterHeader(payload, isIsoTpMultiFrame)
             if (bytesHex.isEmpty()) continue
 
             var i = 0
@@ -149,26 +164,36 @@ object DtcDecoder {
         return -1
     }
 
-    private fun extractDtcBytesAfterHeader(payload: String): String {
+    private fun extractDtcBytesAfterHeader(payload: String, isCanIsoTp: Boolean = false): String {
         val count = payload.substring(0, 2).toIntOrNull(16)
         if (payload.length % 4 == 2) {
             if (count == null || count == 0) return ""
             return payload.substring(2)
         }
-        // Check for a CAN counted frame that carries a trailing 00 pad byte (length % 4 == 0)
+        // Only treat the first byte as a CAN DTC count when:
+        // - It came from an explicit ISO-TP multi-frame (10xx / 21..) AND trailing bytes are all 00 pad, OR
+        // - Single-frame 7-byte CAN has EXACTLY 1 trailing "00" pad byte (never misread ISO 9141-2 6-byte padded frames
+        //   like 43 01 71 00 00 00 00 -> P0171 or 43 02 01 00 00 00 00 -> P0201!).
         if (count != null && count in 1..0x3F && payload.length >= 2 + count * 4) {
             val expectedEnd = 2 + count * 4
             val trailing = payload.substring(expectedEnd)
-            if (trailing.all { it == '0' }) {
+            val lastSlot = payload.substring(expectedEnd - 4, expectedEnd)
+            val validPad = if (isCanIsoTp) {
+                trailing.all { it == '0' } && lastSlot != "0000"
+            } else {
+                trailing == "00" && lastSlot != "0000"
+            }
+            if (validPad) {
                 return payload.substring(2, expectedEnd)
             }
         }
         return payload
     }
 
-    fun lookup(code: String): Pair<String, String> {
+    fun lookup(code: String, makeHint: String? = null): Pair<String, String> {
         val normalized = code.uppercase(java.util.Locale.US)
-        DtcDatabase.lookupBest(normalized)?.let { entry ->
+        val mfr = DtcManufacturer.fromMakeHint(makeHint)
+        DtcDatabase.lookupBest(normalized, mfr)?.let { entry ->
             val tag = if (entry.scope == DtcScope.MANUFACTURER) " [${entry.manufacturer.shortLabel}]" else ""
             return entry.system to "${entry.title}$tag — ${entry.description}"
         }

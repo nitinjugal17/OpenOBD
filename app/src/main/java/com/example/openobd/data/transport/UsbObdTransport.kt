@@ -210,8 +210,11 @@ class UsbObdTransport(
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         readJob?.cancel()
         readJob = null
-        val d = driver
-        driver = null
+        val d = synchronized(writeLock) {
+            val prev = driver
+            driver = null
+            prev
+        }
         runCatching { d?.close() }
         negotiatedBaudRate = null
         _connectionState.value = ConnectionState.DISCONNECTED

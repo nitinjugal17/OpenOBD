@@ -107,21 +107,21 @@ fun MotorsportDtcAnalyzerScreen(
     val activeDistinctCodes = remember(activeDtcs) {
         activeDtcs.map { it.code.uppercase(Locale.US) }.distinct()
     }
-    var codeInput by remember {
+    var codeInput by remember(initialCode, activeDistinctCodes) {
         mutableStateOf(
             initialCode.trim().uppercase(Locale.US)
-                .ifBlank { activeDistinctCodes.firstOrNull() ?: "P0171" }
+                .ifBlank { activeDistinctCodes.firstOrNull().orEmpty() }
         )
     }
-    var vehicleInput by remember {
-        mutableStateOf(initialVehicleLabel.trim().ifBlank { "Honda Civic" })
+    var vehicleInput by remember(initialVehicleLabel) {
+        mutableStateOf(initialVehicleLabel.trim())
     }
     var milFlashing by remember { mutableStateOf(false) }
     var redWarning by remember { mutableStateOf(false) }
     var checkedSteps by remember(report?.code, report?.aiEnhanced) { mutableStateOf(emptySet<Int>()) }
 
-    LaunchedEffect(Unit) {
-        if (report == null) {
+    LaunchedEffect(initialCode, activeDistinctCodes) {
+        if (report == null && codeInput.isNotBlank()) {
             onAnalyzeOffline(codeInput, vehicleInput, milFlashing, redWarning)
         }
     }

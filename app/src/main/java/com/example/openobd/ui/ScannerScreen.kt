@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Usb
@@ -119,6 +121,9 @@ fun ScannerScreen(
     onSelectUsbBaudRate: (Int) -> Unit = {},
     onRetryConnection: () -> Unit = {},
     onSwitchBtTransport: (ObdDevice) -> Unit = onConnectDevice,
+    onOpenCaptureGuide: (ObdDevice?) -> Unit = {},
+    onOpenPerfWall: () -> Unit = {},
+    onOpenPaceGuard: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var wifiHost by remember(defaultWifiHost) { mutableStateOf(defaultWifiHost) }
@@ -292,7 +297,7 @@ fun ScannerScreen(
                                 ) {
                                     Text("Retry")
                                 }
-                                if (isDualModeBt && activeDev != null) {
+                                if (isDualModeBt) {
                                     val altLabel = if (activeDev.transportType == TransportType.BLE) "Try Classic BT" else "Try BLE"
                                     OutlinedButton(
                                         onClick = { onSwitchBtTransport(activeDev) },
@@ -630,6 +635,111 @@ fun ScannerScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to One-Page Live Telemetry Wall
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenPerfWall() }
+                    .testTag("scanner_open_perf_wall"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Dashboard, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "One-Page Live Wall",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Dyno, G-Force, EGT, Noise & all 16 vehicle vitals visible together on one screen.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("1-PAGE", TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Safe Pace Guard (live GPS speed limits, hazards & ETA)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenPaceGuard() }
+                    .testTag("scanner_open_pace_guard"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Shield, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Safe Pace Guard (GPS)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Auto live GPS, road speed limits, hazards, smart ETA, full screen & always-on.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("PACE", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Model-aware BLE / USB / Wi-Fi Setup Guide & Live Protocol Capture Shortcut
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenCaptureGuide(connection.activeDevice ?: devices.firstOrNull()) }
+                    .testTag("scanner_open_capture_guide"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Adapter Setup Guide & Live Capture",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Model-specific BLE/USB/Wi-Fi pairing steps, GATT/MTU diagnostics, protocol check & raw hex sensor audit.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("GUIDE", OfficialCyan, dot = false)
                 }
             }
         }

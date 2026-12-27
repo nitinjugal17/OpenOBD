@@ -17,7 +17,8 @@ import com.example.openobd.domain.obd.DtcRecord
 object MotorsportAiEnhancer {
 
     private val FIX_LINE_REGEX = Regex(
-        """^\s*\d+[.)]\s*(?:\[([A-Z_ ]+)\]\s*)?([^—–|-]+?)(?:\s*[—–-]\s*(.+))?$"""
+        """^\s*\d+[.)]\s*(?:\[([A-Za-z_ ]+)\]\s*)?(.+?)(?:\s+[—–-]\s+(.+))?$""",
+        RegexOption.IGNORE_CASE,
     )
 
     suspend fun enhance(
@@ -64,12 +65,12 @@ object MotorsportAiEnhancer {
         if (trimmed.isEmpty()) return base
 
         val sections = parseMarkdownSections(trimmed)
-        val headline = sections["headline"]?.lines()?.firstOrNull { it.isNotBlank() }
+        val headline = sections.entries.firstOrNull { it.key.contains("headline") }?.value?.lines()?.firstOrNull { it.isNotBlank() }
             ?.removePrefix("- ")?.trim()?.take(120).orEmpty()
-        val trackTalk = sections["plain track talk"]?.trim()
+        val trackTalk = sections.entries.firstOrNull { it.key.contains("plain track talk") || it.key.contains("track talk") }?.value?.trim()
             ?.takeIf { it.isNotBlank() } ?: base.plainMotorsportSummary
 
-        val parsedFixes = sections["ranked fixes"]?.lines()
+        val parsedFixes = sections.entries.firstOrNull { it.key.contains("ranked fix") }?.value?.lines()
             ?.mapNotNull { rawLine ->
                 val ln = rawLine.trim()
                 if (ln.isEmpty() || (!ln[0].isDigit())) return@mapNotNull null

@@ -26,10 +26,14 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -125,6 +129,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             OpenObdTheme {
                 OpenObdAppShell(viewModel)
+                LiveCaptureGuideHost(viewModel)
             }
         }
     }
@@ -138,7 +143,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingUsbIntent(intent: Intent?) {
         if (intent?.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            val usbDev: android.hardware.usb.UsbDevice? =
+            val usbDev: android.hardware.usb.UsbDevice? = runCatching {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(
                         android.hardware.usb.UsbManager.EXTRA_DEVICE,
@@ -148,6 +153,7 @@ class MainActivity : ComponentActivity() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
                 }
+            }.getOrNull()
             viewModel.handleUsbDeviceAttached(usbDev?.deviceName)
             intent.action = Intent.ACTION_MAIN
         }
@@ -155,8 +161,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(64_000)
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(80)
+            val shared = runCatching { intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(64_000) }.getOrDefault("")
+            val subject = runCatching { intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(80) }.getOrDefault("")
             if (shared.isNotBlank()) {
                 val sourceHint = subject.take(28).ifBlank { "Shared AI Reply" }
                 viewModel.handleIncomingSharedText(shared, sourceHint)
@@ -310,9 +316,6 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val isProbingOilSensors by vm.isProbingOilSensors.collectAsStateWithLifecycle()
     val oilProbeResult by vm.oilProbeResult.collectAsStateWithLifecycle()
     val oilAssessment by vm.oilAssessment.collectAsStateWithLifecycle()
-    val isTollMonitorOpen by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
-    val tollMetrics by vm.tollMetrics.collectAsStateWithLifecycle()
-    val tollNotice by vm.tollNotice.collectAsStateWithLifecycle()
     val gpsStatus by vm.gpsStatus.collectAsStateWithLifecycle()
     val dragState by vm.dragState.collectAsStateWithLifecycle()
     val savedDragRuns by vm.savedDragRuns.collectAsStateWithLifecycle()
@@ -579,49 +582,27 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(
-                        containerColor = CarbonSurface,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                    ) {
-                        navItems.forEach { dest ->
-                            val selected = currentTab == dest.tab
-                            val alertCount = if (dest.tab == AppTab.DASHBOARD) anomalies.size else 0
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { vm.selectTab(dest.tab) },
-                                alwaysShowLabel = showRailLabels,
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (alertCount > 0) {
-                                                Badge(containerColor = CrimsonRedline, contentColor = PureWhite) {
-                                                    Text("$alertCount")
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
-                                            contentDescription = stringResource(dest.labelRes),
-                                        )
-                                    }
-                                },
-                                label = if (showRailLabels) {
-                                    { Text(stringResource(dest.labelRes), maxLines = 1) }
-                                } else {
-                                    null
-                                },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = PureWhite,
-                                    selectedTextColor = CrimsonRedline,
-                                    indicatorColor = CrimsonContainer,
-                                    unselectedIconColor = GunmetalMuted,
-                                    unselectedTextColor = GunmetalMuted,
-                                ),
-                                modifier = Modifier.testTag("rail_${dest.tab.route}"),
-                            )
-                        }
-                    }
+                    val isTollOpenRail by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
+                    OpenObdNavigationRail(
+                        currentTab = currentTab,
+                        isPerfHubOpen = isPerfHubOpen,
+                        isPaceGuardOpen = isTollOpenRail,
+                        anomalyCount = anomalies.size,
+                        showRailLabels = showRailLabels,
+                        onSelectTab = { tab ->
+                            vm.closePerfHub()
+                            vm.closeTollMonitor()
+                            vm.selectTab(tab)
+                        },
+                        onOpenPerfHub = {
+                            vm.closeTollMonitor()
+                            vm.openPerfHub()
+                        },
+                        onOpenPaceGuard = {
+                            vm.closePerfHub()
+                            vm.openTollMonitor()
+                        },
+                    )
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -637,6 +618,9 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             usbHostSupported = vm.isUsbHostSupported,
                             onRefreshUsb = { vm.refreshUsbDevices(announce = true) },
                             onSelectUsbBaudRate = vm::setUsbBaudRate,
+                            onOpenCaptureGuide = { dev -> vm.openLiveCaptureGuide(dev) },
+                            onOpenPerfWall = vm::openPerfHub,
+                            onOpenPaceGuard = vm::openTollMonitor,
                             onStartScan = vm::startScan,
                             onStopScan = vm::stopScan,
                             onConnectDevice = vm::connectToDevice,
@@ -1091,7 +1075,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onStartScan = vm::startFullVehicleScan,
                 onLogToHistory = vm::logFullScanToHistory,
                 onShareReport = shareFullScanReport,
-                onAskAi = { prompt -> vm.askAiFromWorkbench(prompt, "Multi-ECU Scan") },
+                onAskAi = { prompt ->
+                    vm.closeFullScanScreen()
+                    vm.askAiFromWorkbench(prompt, "Multi-ECU Scan")
+                },
                 onClose = vm::closeFullScanScreen,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1316,7 +1303,9 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
         }
 
         if (isMotorsportDtcOpen) {
-            val vehicleText = "${vehicleProfile.make} ${vehicleProfile.model}".trim()
+            val vehicleText = listOf(vehicleProfile.year, vehicleProfile.make, vehicleProfile.model)
+                .filter { it.isNotBlank() }.joinToString(" ").trim()
+                .ifBlank { ecuInfo?.vinInfo?.shortSummary.orEmpty() }
             com.example.openobd.ui.dtc.MotorsportDtcAnalyzerScreen(
                 initialCode = motorsportDtcInitialCode,
                 initialVehicleLabel = vehicleText,
@@ -1418,6 +1407,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onOpenTollCheck = vm::openTollMonitor,
                 onOpenTerminal = vm::openTerminal,
                 onOpenProSuite = vm::openProSuite,
+                onOpenCaptureGuide = { vm.openLiveCaptureGuide(connection.activeDevice) },
                 onClose = vm::closeToolHub,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1451,7 +1441,11 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                     com.example.openobd.domain.intelligence.Vehicle360ToolTarget.MANUALS -> vm.selectTab(AppTab.MANUALS)
                     com.example.openobd.domain.intelligence.Vehicle360ToolTarget.WIRING -> vm.openWiringScreen()
                     com.example.openobd.domain.intelligence.Vehicle360ToolTarget.AI_MECHANIC -> vm.selectTab(AppTab.AI_MECHANIC)
-                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI, arg)
+                    com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(
+                        tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+                        focusDtc = arg,
+                        preserveOneClickContext = true,
+                    )
                 }
             }
             com.example.openobd.ui.intelligence.OneClickDiagnosisScreen(
@@ -1533,7 +1527,11 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                         com.example.openobd.domain.intelligence.Vehicle360ToolTarget.MANUALS -> vm.selectTab(AppTab.MANUALS)
                         com.example.openobd.domain.intelligence.Vehicle360ToolTarget.WIRING -> vm.openWiringScreen()
                         com.example.openobd.domain.intelligence.Vehicle360ToolTarget.AI_MECHANIC -> vm.selectTab(AppTab.AI_MECHANIC)
-                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI, arg)
+                        com.example.openobd.domain.intelligence.Vehicle360ToolTarget.EXTERNAL_AI -> vm.openVehicle360(
+                        tab = com.example.openobd.ui.intelligence.Vehicle360Tab.EXTERNAL_AI,
+                        focusDtc = arg,
+                        preserveOneClickContext = true,
+                    )
                     }
                 },
                 onDraftTextChange = vm::updateExternalAiDraftText,
@@ -1799,32 +1797,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             )
         }
 
-        if (isTollMonitorOpen) {
-            com.example.openobd.ui.toll.TollTimeCheckScreen(
-                session = settings.tollSessionState,
-                customCorridors = settings.customTollCorridors,
-                metrics = tollMetrics,
-                gpsStatus = gpsStatus,
-                noticeMessage = tollNotice,
-                onDismissNotice = vm::dismissTollNotice,
-                onDismissTripSummary = vm::dismissTollTripSummary,
-                onPermissionUpdated = vm::onTollLocationPermissionUpdated,
-                onStartAtGateA = vm::startTollSessionAtGateA,
-                onStopTrip = { vm.stopTollSession(completedByArrival = false) },
-                onSelectCorridor = vm::selectTollCorridor,
-                onReverseCorridor = vm::reverseActiveTollCorridor,
-                onSaveCustomCorridor = vm::saveCustomTollCorridor,
-                onDeleteCustomCorridor = vm::deleteCustomTollCorridor,
-                onUpdateSafetyBuffer = vm::updateTollSafetyBuffer,
-                onSetAutoCrossGateA = vm::setTollAutoCrossGateA,
-                onUpdateCorridorOverrides = vm::updateTollCorridorOverrides,
-                onResolveGateLabel = vm::resolveTollGateLabel,
-                onClose = vm::closeTollMonitor,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-            )
-        }
+        TollMonitorHost(vm)
 
         if (isBatteryTesterOpen) {
             com.example.openobd.ui.battery.BatteryTesterScreen(
@@ -1949,6 +1922,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onSyncObdVehicleDetails = { vm.syncObdVehicleDetailsForTpms(silent = false) },
                 onSaveCarDetails = vm::saveCarDetailsFromTpms,
                 onClearDebugPackets = vm::clearTpmsDebugPackets,
+                onUsbBtAction = vm::handleUsbBtAction,
                 onClose = vm::closeTpmsScreen,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1968,7 +1942,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 onContinueToManualGuide = vm::continuePartToManualGuide,
                 onSearchReplacementPart = { suggestion, part ->
                     val url = part.buildPartSearchUrl(suggestion, vehicleProfile)
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                    val scheme = runCatching { android.net.Uri.parse(url).scheme?.lowercase(java.util.Locale.US) }.getOrNull()
+                    if (scheme == "https" || scheme == "http") {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                    }
                 },
                 onSharePartReport = { part ->
                     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1987,80 +1964,16 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             )
         }
 
-        if (isPerfHubOpen) {
-            com.example.openobd.ui.performance.PerformanceOneScreenHub(
-                connection = connection,
-                snapshot = snapshot,
-                unitSystem = settings.unitSystem,
-                livePowerSamples = livePowerSamples,
-                livePowerPeak = livePowerPeak,
-                gForceUiState = gForceUiState,
-                egtUiState = egtUiState,
-                acousticUiState = acousticUiState,
-                dragState = dragState,
-                fuelEconomy = fuelEconomy,
-                tpmsUiState = tpmsUiState,
-                batterySohPct = savedBatteryTests.firstOrNull()?.sohPct,
-                dpfSnapshot = dpfSnapshot,
-                dtcCount = dtcs.size,
-                maxRpm = settings.dashboardLayout.maxRpm,
-                redlineRpm = settings.dashboardLayout.redlineRpm,
-                isFullScreen = settings.immersiveFullScreen,
-                onToggleFullScreen = vm::toggleImmersiveFullScreen,
-                onLockScreen = vm::lockScreen,
-                onOpenDyno = {
-                    vm.closePerfHub()
-                    vm.openDynoScreen()
-                },
-                onOpenGForce = {
-                    vm.closePerfHub()
-                    vm.openGForceScreen()
-                },
-                onOpenEgt = {
-                    vm.closePerfHub()
-                    vm.openEgtScreen()
-                },
-                onOpenAcoustics = {
-                    vm.closePerfHub()
-                    vm.openAcousticScreen()
-                },
-                onOpenDrag = {
-                    vm.closePerfHub()
-                    vm.openDragSuite()
-                },
-                onOpenTpms = {
-                    vm.closePerfHub()
-                    vm.openTpmsScreen()
-                },
-                onOpenBattery = {
-                    vm.closePerfHub()
-                    vm.openBatteryTester()
-                },
-                onOpenDpf = {
-                    vm.closePerfHub()
-                    vm.openDpfScreen()
-                },
-                onOpenRaceEngineer = {
-                    vm.closePerfHub()
-                    vm.openMotorsportDtcAnalyzer()
-                },
-                onClose = vm::closePerfHub,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-            )
-        }
+        PerfHubHost(vm)
 
-        if (settings.immersiveFullScreen && !isScreenLocked) {
-            com.example.openobd.ui.components.FloatingFullScreenExitPill(
-                onLockTouch = vm::lockScreen,
-                onExitFullScreen = { vm.setImmersiveFullScreen(false) },
-                modifier = Modifier
-                    .align(androidx.compose.ui.Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 14.dp)
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-            )
-        }
+        FloatingFullScreenPillHost(
+            vm = vm,
+            isScreenLocked = isScreenLocked,
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 14.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        )
 
         if (isScreenLocked) {
             com.example.openobd.ui.components.ScreenLockOverlay(
@@ -2074,4 +1987,266 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
             )
         }
     }
+}
+
+@Composable
+private fun OpenObdNavigationRail(
+    currentTab: AppTab,
+    isPerfHubOpen: Boolean,
+    isPaceGuardOpen: Boolean,
+    anomalyCount: Int,
+    showRailLabels: Boolean,
+    onSelectTab: (AppTab) -> Unit,
+    onOpenPerfHub: () -> Unit,
+    onOpenPaceGuard: () -> Unit,
+) {
+    NavigationRail(
+        containerColor = CarbonSurface,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+    ) {
+        navItems.forEach { dest ->
+            val selected = currentTab == dest.tab && !isPerfHubOpen && !isPaceGuardOpen
+            val alertCount = if (dest.tab == AppTab.DASHBOARD) anomalyCount else 0
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectTab(dest.tab) },
+                alwaysShowLabel = showRailLabels,
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (alertCount > 0) {
+                                Badge(containerColor = CrimsonRedline, contentColor = PureWhite) {
+                                    Text("$alertCount")
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
+                            contentDescription = stringResource(dest.labelRes),
+                        )
+                    }
+                },
+                label = if (showRailLabels) {
+                    { Text(stringResource(dest.labelRes), maxLines = 1) }
+                } else null,
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = PureWhite,
+                    selectedTextColor = CrimsonRedline,
+                    indicatorColor = CrimsonContainer,
+                    unselectedIconColor = GunmetalMuted,
+                    unselectedTextColor = GunmetalMuted,
+                ),
+                modifier = Modifier.testTag("rail_${dest.tab.route}"),
+            )
+        }
+        NavigationRailItem(
+            selected = isPerfHubOpen,
+            onClick = onOpenPerfHub,
+            alwaysShowLabel = showRailLabels,
+            icon = {
+                Icon(
+                    imageVector = if (isPerfHubOpen) Icons.Filled.Dashboard else Icons.Outlined.Dashboard,
+                    contentDescription = "1-Page Live Wall",
+                )
+            },
+            label = if (showRailLabels) {
+                { Text("1-Page", maxLines = 1) }
+            } else null,
+            colors = NavigationRailItemDefaults.colors(
+                selectedIconColor = PureWhite,
+                selectedTextColor = com.example.ui.theme.TelemetryEmerald,
+                indicatorColor = com.example.ui.theme.TelemetryEmerald.copy(alpha = 0.28f),
+                unselectedIconColor = GunmetalMuted,
+                unselectedTextColor = GunmetalMuted,
+            ),
+            modifier = Modifier.testTag("rail_perf_wall"),
+        )
+        NavigationRailItem(
+            selected = isPaceGuardOpen,
+            onClick = onOpenPaceGuard,
+            alwaysShowLabel = showRailLabels,
+            icon = {
+                Icon(
+                    imageVector = if (isPaceGuardOpen) Icons.Filled.Shield else Icons.Outlined.Shield,
+                    contentDescription = "Safe Pace Guard",
+                )
+            },
+            label = if (showRailLabels) {
+                { Text("Pace", maxLines = 1) }
+            } else null,
+            colors = NavigationRailItemDefaults.colors(
+                selectedIconColor = PureWhite,
+                selectedTextColor = com.example.ui.theme.OfficialCyan,
+                indicatorColor = com.example.ui.theme.OfficialCyan.copy(alpha = 0.28f),
+                unselectedIconColor = GunmetalMuted,
+                unselectedTextColor = GunmetalMuted,
+            ),
+            modifier = Modifier.testTag("rail_pace_guard"),
+        )
+    }
+}
+
+@Composable
+private fun FloatingFullScreenPillHost(
+    vm: MainDiagnosticViewModel,
+    isScreenLocked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val isPerfHubOpen by vm.isPerfHubOpen.collectAsStateWithLifecycle()
+    val isTollMonitorOpen by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
+    // 1-Page Wall and Safe Pace Guard include built-in header Exit FS / Always-On / Lock controls
+    if (!settings.immersiveFullScreen || isScreenLocked || isPerfHubOpen || isTollMonitorOpen) return
+    com.example.openobd.ui.components.FloatingFullScreenExitPill(
+        onLockTouch = vm::lockScreen,
+        onExitFullScreen = { vm.setImmersiveFullScreen(false) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun TollMonitorHost(vm: MainDiagnosticViewModel) {
+    val isTollMonitorOpen by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
+    if (!isTollMonitorOpen) return
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val tollMetrics by vm.tollMetrics.collectAsStateWithLifecycle()
+    val gpsStatus by vm.gpsStatus.collectAsStateWithLifecycle()
+    val tollNotice by vm.tollNotice.collectAsStateWithLifecycle()
+    val paceAdvisorState by vm.paceAdvisorState.collectAsStateWithLifecycle()
+    com.example.openobd.ui.toll.TollTimeCheckScreen(
+        session = settings.tollSessionState,
+        customCorridors = settings.customTollCorridors,
+        metrics = tollMetrics,
+        gpsStatus = gpsStatus,
+        noticeMessage = tollNotice,
+        onDismissNotice = vm::dismissTollNotice,
+        onDismissTripSummary = vm::dismissTollTripSummary,
+        onPermissionUpdated = vm::onTollLocationPermissionUpdated,
+        onStartAtGateA = vm::startTollSessionAtGateA,
+        onStopTrip = { vm.stopTollSession(completedByArrival = false) },
+        onSelectCorridor = vm::selectTollCorridor,
+        onReverseCorridor = vm::reverseActiveTollCorridor,
+        onSaveCustomCorridor = vm::saveCustomTollCorridor,
+        onDeleteCustomCorridor = vm::deleteCustomTollCorridor,
+        onUpdateSafetyBuffer = vm::updateTollSafetyBuffer,
+        onSetAutoCrossGateA = vm::setTollAutoCrossGateA,
+        onUpdateCorridorOverrides = vm::updateTollCorridorOverrides,
+        onResolveGateLabel = vm::resolveTollGateLabel,
+        onClose = vm::closeTollMonitor,
+        roadAdvisorState = paceAdvisorState,
+        onRoadAction = vm::onPaceGuardAction,
+        isFullScreen = settings.immersiveFullScreen,
+        isAlwaysOn = settings.keepScreenAwake,
+        onToggleFullScreen = vm::toggleImmersiveFullScreen,
+        onToggleAlwaysOn = vm::toggleKeepScreenAwake,
+        onLockScreen = vm::lockScreen,
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun PerfHubHost(vm: MainDiagnosticViewModel) {
+    val isPerfHubOpen by vm.isPerfHubOpen.collectAsStateWithLifecycle()
+    if (!isPerfHubOpen) return
+    val connection by vm.connectionState.collectAsStateWithLifecycle()
+    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val livePowerSamples by vm.livePowerSamples.collectAsStateWithLifecycle()
+    val livePowerPeak by vm.livePowerPeak.collectAsStateWithLifecycle()
+    val gForceUiState by vm.gForceUiState.collectAsStateWithLifecycle()
+    val egtUiState by vm.egtUiState.collectAsStateWithLifecycle()
+    val acousticUiState by vm.acousticUiState.collectAsStateWithLifecycle()
+    val dragState by vm.dragState.collectAsStateWithLifecycle()
+    val fuelEconomy by vm.fuelEconomy.collectAsStateWithLifecycle()
+    val tpmsUiState by vm.tpmsUiState.collectAsStateWithLifecycle()
+    val savedBatteryTests by vm.savedBatteryTests.collectAsStateWithLifecycle()
+    val dpfSnapshot by vm.dpfSnapshot.collectAsStateWithLifecycle()
+    val dtcs by vm.dtcs.collectAsStateWithLifecycle()
+    val paceAdvisorState by vm.paceAdvisorState.collectAsStateWithLifecycle()
+    com.example.openobd.ui.performance.PerformanceOneScreenHub(
+        connection = connection,
+        snapshot = snapshot,
+        unitSystem = settings.unitSystem,
+        livePowerSamples = livePowerSamples,
+        livePowerPeak = livePowerPeak,
+        gForceUiState = gForceUiState,
+        egtUiState = egtUiState,
+        acousticUiState = acousticUiState,
+        dragState = dragState,
+        fuelEconomy = fuelEconomy,
+        tpmsUiState = tpmsUiState,
+        batterySohPct = savedBatteryTests.firstOrNull()?.sohPct,
+        dpfSnapshot = dpfSnapshot,
+        dtcCount = dtcs.size,
+        maxRpm = settings.dashboardLayout.maxRpm,
+        redlineRpm = settings.dashboardLayout.redlineRpm,
+        isFullScreen = settings.immersiveFullScreen,
+        isAlwaysOn = settings.keepScreenAwake,
+        safePaceLimitKmh = paceAdvisorState.liveRoadAhead.speedLimitKmh,
+        onResetPeaks = vm::resetPerfHubPeaks,
+        onToggleMic = vm::togglePerfHubMic,
+        onOpenPaceGuard = { vm.closePerfHub(); vm.openTollMonitor() },
+        onToggleAlwaysOn = vm::toggleKeepScreenAwake,
+        onToggleFullScreen = vm::toggleImmersiveFullScreen,
+        onLockScreen = vm::lockScreen,
+        onOpenDyno = { vm.closePerfHub(); vm.openDynoScreen() },
+        onOpenGForce = { vm.closePerfHub(); vm.openGForceScreen() },
+        onOpenEgt = { vm.closePerfHub(); vm.openEgtScreen() },
+        onOpenAcoustics = { vm.closePerfHub(); vm.openAcousticScreen() },
+        onOpenDrag = { vm.closePerfHub(); vm.openDragSuite() },
+        onOpenTpms = { vm.closePerfHub(); vm.openTpmsScreen() },
+        onOpenBattery = { vm.closePerfHub(); vm.openBatteryTester() },
+        onOpenDpf = { vm.closePerfHub(); vm.openDpfScreen() },
+        onOpenRaceEngineer = { vm.closePerfHub(); vm.openMotorsportDtcAnalyzer() },
+        onClose = vm::closePerfHub,
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun LiveCaptureGuideHost(vm: MainDiagnosticViewModel) {
+    val isLiveCaptureOpen by vm.isLiveCaptureOpen.collectAsStateWithLifecycle()
+    if (!isLiveCaptureOpen) return
+    val context = LocalContext.current
+    val connection by vm.connectionState.collectAsStateWithLifecycle()
+    val liveCaptureTargetDevice by vm.liveCaptureTargetDevice.collectAsStateWithLifecycle()
+    val liveCaptureReport by vm.liveCaptureReport.collectAsStateWithLifecycle()
+    val bleDiagnostics by vm.bleDiagnostics.collectAsStateWithLifecycle()
+
+    com.example.openobd.ui.transport.LiveCaptureAndGuideScreen(
+        activeDevice = connection.activeDevice,
+        targetDevice = liveCaptureTargetDevice,
+        isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED,
+        isSimulator = connection.activeDevice?.transportType == com.example.openobd.domain.transport.TransportType.SIMULATOR,
+        bleDiagnostics = bleDiagnostics,
+        report = liveCaptureReport,
+        onRunLiveCapture = vm::runLiveProtocolCapture,
+        onStopLiveCapture = vm::stopLiveProtocolCapture,
+        onCopyText = { label, text ->
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+            vm.showUiMessage("$label copied to clipboard")
+        },
+        onShareReport = { rep ->
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "OpenOBD AI Live Capture — ${rep.adapterName}")
+                putExtra(Intent.EXTRA_TEXT, rep.buildShareReportText())
+            }
+            runCatching { context.startActivity(Intent.createChooser(intent, "Share Live Capture Report")) }
+        },
+        onOpenProNetworks = {
+            vm.closeLiveCaptureGuide()
+            vm.openProSuite()
+        },
+        onGoToScanner = {
+            vm.closeLiveCaptureGuide()
+            vm.selectTab(AppTab.SCANNER)
+        },
+        onClose = vm::closeLiveCaptureGuide,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
 }

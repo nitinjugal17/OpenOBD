@@ -59,8 +59,8 @@ class Elm327ProtocolEngine(
     val lastRawFrame: StateFlow<String> = _lastRawFrame.asStateFlow()
 
     private val _isAtrvFallback = MutableStateFlow(false)
-    private val pidMissCounts = mutableMapOf<Int, Int>()
-    private val pidBackoffCycles = mutableMapOf<Int, Int>()
+    private val pidMissCounts = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    private val pidBackoffCycles = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     @Volatile private var lastCommandEndMs: Long = 0L
     @Volatile private var lastCommandTimedOut: Boolean = false
     @Volatile var lastPollLinkLost: Boolean = false
@@ -134,7 +134,7 @@ class Elm327ProtocolEngine(
         collectorJob = null
         activeTransport = null
         synchronized(responseBuffer) { responseBuffer.setLength(0) }
-        pendingResponse?.cancel()
+        pendingResponse?.complete("DISCONNECTED")
         pendingResponse = null
         pidMissCounts.clear()
         pidBackoffCycles.clear()
@@ -1180,7 +1180,8 @@ class Elm327ProtocolEngine(
         return try {
             sendCommand("ATSH7C0", retries = 0)
             val resp = sendCommand(udsHex, timeoutMs = 2_500L, retries = 0).uppercase(java.util.Locale.US)
-            val ok = resp.replace(" ", "").contains(expectedAckPrefix.uppercase(java.util.Locale.US))
+            val compact = resp.replace(" ", "")
+            val ok = !compact.startsWith("7F") && compact.contains(expectedAckPrefix.uppercase(java.util.Locale.US))
             ok to resp
         } finally {
             restoreAdapterState(restoreBroadcastHeader = true)
@@ -1289,6 +1290,9 @@ class Elm327ProtocolEngine(
         firmware: LoadedFirmwareInfo,
         onProgress: (Float, List<FlashStage>) -> Unit,
     ): Triple<Boolean, String?, String?> {
+        if (isRealHardware()) {
+            return Triple(false, null, null)
+        }
         val stages = mutableListOf<FlashStage>()
         fun emit(progress: Float, stage: FlashStage) {
             val idx = stages.indexOfFirst { it.udsService == stage.udsService && it.title == stage.title }
@@ -1419,8 +1423,10 @@ class Elm327ProtocolEngine(
 
                 val t0 = System.currentTimeMillis()
                 val result = if (target.supportsObdModes) {
-                    sendCommand("ATSH7DF", timeoutMs = 1_200L, retries = 0)
+                    sendCommand("ATSH7E0", timeoutMs = 1_000L, retries = 0)
+                    sendCommand("ATCRA7E8", timeoutMs = 1_000L, retries = 0)
                     val dtcs = readAllDtcs()
+                    restoreAdapterState(clearCanFilter = true, restoreBroadcastHeader = true)
                     if (lastDtcReadLinkLost) {
                         states[i] = EcuModuleScanResult(
                             module = target,
@@ -1448,10 +1454,20 @@ class Elm327ProtocolEngine(
                         states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
                         break
                     }
-                    val raw19 = sendCommand("190209", timeoutMs = 1_300L, retries = 0)
+                    sendCommand("ATCRA${target.rxHeader}", timeoutMs = 900L, retries = 0)
+                    // Query full UDS status mask 0xFF (testFailed|pending|confirmed|MIL); fall back to 0x09 if rejected
+                    var raw19 = sendCommand("1902FF", timeoutMs = 1_300L, retries = 0)
                     if (raw19.equals("DISCONNECTED", ignoreCase = true)) {
                         states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
                         break
+                    }
+                    if (!raw19.uppercase(java.util.Locale.US).replace(" ", "").contains("5902")) {
+                        val raw19b = sendCommand("190209", timeoutMs = 1_100L, retries = 0)
+                        if (raw19b.equals("DISCONNECTED", ignoreCase = true)) {
+                            states[i] = EcuModuleScanResult(target, EcuModuleScanStatus.NO_RESPONSE, emptyList(), 1L, "OBD link lost")
+                            break
+                        }
+                        if (raw19b.uppercase(java.util.Locale.US).replace(" ", "").contains("5902")) raw19 = raw19b
                     }
                     val upper19 = raw19.uppercase(java.util.Locale.US).replace(" ", "")
                     val responded19 = upper19.contains("5902")
@@ -1465,13 +1481,14 @@ class Elm327ProtocolEngine(
                         break
                     }
                     val upperFb = rawFallback.uppercase(java.util.Locale.US).replace(" ", "")
-                    val positiveFb = upperFb.contains("43") && !upperFb.startsWith("7F") &&
-                        !upperFb.contains("NODATA") && !upperFb.contains("ERROR")
+                    val positiveFb = !upperFb.startsWith("7F") && !upperFb.contains("NODATA") && !upperFb.contains("ERROR") &&
+                        (Regex("^(43|0[0-9A-F]{2}43|7[0-9A-F][8-F][0-9A-F]{0,2}43)").containsMatchIn(upperFb))
                     val dtcs = when {
                         responded19 -> DtcSeverityClassifier.decodeUds1902Response(raw19)
                         positiveFb -> DtcDecoder.decodeResponse(DtcMode.STORED_03, rawFallback)
                         else -> emptyList()
                     }
+                    restoreAdapterState(clearCanFilter = true)
                     val responded = responded19 || positiveFb
                     val findings = dtcs.map { dtc ->
                         val (sev, advice) = DtcSeverityClassifier.classify(dtc, target.id)
@@ -1618,6 +1635,8 @@ class Elm327ProtocolEngine(
         speedKmh: Double?,
         batteryVoltageV: Double?,
         activeDtcs: List<DtcRecord>,
+        knownFuelTypeLabel: String? = null,
+        knownCompressionIgnition: Boolean? = null,
         onStepProgress: (List<DpfCleanupStep>, DpfSnapshot?) -> Unit,
     ): DpfCleanupReport {
         val steps = mutableListOf(
@@ -1646,9 +1665,11 @@ class Elm327ProtocolEngine(
             )
         }
 
-        // Step 1: Baseline read
+        // Step 1: Baseline read (honors actual detected fuel type / compression-ignition flag)
         updateStep(0, CleanupStepStatus.RUNNING, "Reading soot load, ΔP, and EGT…")
-        val before = readDpfSnapshot(knownFuelTypeLabel = "Diesel", knownCompressionIgnition = true)
+        val effFuelLabel = knownFuelTypeLabel?.takeIf { it.isNotBlank() } ?: "Unknown"
+        val effCI = knownCompressionIgnition ?: effFuelLabel.contains("diesel", ignoreCase = true)
+        val before = readDpfSnapshot(knownFuelTypeLabel = effFuelLabel, knownCompressionIgnition = effCI)
         val sootBefore = before.sootLoadPct
         val dpBefore = before.diffPressureKpa
         updateStep(
@@ -1731,7 +1752,7 @@ class Elm327ProtocolEngine(
                 if (pollResp == "DISCONNECTED" || pollResp.startsWith("7F")) {
                     break
                 }
-                val liveSnap = readDpfSnapshot(knownFuelTypeLabel = "Diesel", knownCompressionIgnition = true)
+                val liveSnap = readDpfSnapshot(knownFuelTypeLabel = effFuelLabel, knownCompressionIgnition = effCI)
                 after = liveSnap
                 peakTemp = maxOf(peakTemp, liveSnap.inletTempC ?: 0.0, liveSnap.outletTempC ?: 0.0)
                 val sTxt = liveSnap.sootLoadPct?.let { "${it.toInt()}%" } ?: "--"
@@ -1755,7 +1776,7 @@ class Elm327ProtocolEngine(
 
         // Step 5: Post-cleanup verification
         updateStep(4, CleanupStepStatus.RUNNING, "Re-verifying actual soot & differential pressure…")
-        after = readDpfSnapshot(knownFuelTypeLabel = "Diesel", knownCompressionIgnition = true)
+        after = readDpfSnapshot(knownFuelTypeLabel = effFuelLabel, knownCompressionIgnition = effCI)
         val sootAfter = after.sootLoadPct
         val dpAfter = after.diffPressureKpa
         val cleanOk = (sootAfter != null && sootAfter <= 25.0) ||
@@ -1793,7 +1814,10 @@ class Elm327ProtocolEngine(
      * Resets DPF differential pressure sensor / ash counter adaptation (UDS 31 01 0F 02).
      * Use ONLY after physical DPF cleaning or replacement.
      */
-    suspend fun executeDpfAdaptationReset(): Pair<Boolean, String> {
+    suspend fun executeDpfAdaptationReset(settingsLocked: Boolean = false): Pair<Boolean, String> {
+        if (settingsLocked) {
+            return false to "Blocked by ECU Settings Safety Lock. Unlock in ECU Controls first."
+        }
         return try {
             sendCommand("ATSH7E0", timeoutMs = 1_000L, retries = 0)
             val sessResp = sendCommand("1003", timeoutMs = 1_500L, retries = 0).uppercase(java.util.Locale.US).replace(" ", "")
@@ -1857,7 +1881,7 @@ class Elm327ProtocolEngine(
             val pages = listOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0)
             for (base in pages) {
                 if (base > 0x00 && base !in advertisedPids) break
-                val rawMask = sendCommand("01%02X".format(base), timeoutMs = 2_000L, retries = 0)
+                val rawMask = sendCommand("01%02X".format(java.util.Locale.US, base), timeoutMs = 2_000L, retries = 0)
                 val found = ObdPidRegistry.parseSupportedPidsBitmask(base, rawMask)
                 advertisedPids.addAll(found)
             }
@@ -1908,7 +1932,7 @@ class Elm327ProtocolEngine(
             var linkLostDuringSensorScan = false
             for (pid in queryPids) {
                 if (linkLostDuringSensorScan) break
-                val cmd = "01%02X".format(pid)
+                val cmd = "01%02X".format(java.util.Locale.US, pid)
                 completedSteps++
                 emit(true, completedSteps.toFloat() / totalSteps.coerceAtLeast(1), "ECM • $cmd")
                 val raw = sendCommand(cmd, timeoutMs = 1_200L, retries = 0)
@@ -2180,6 +2204,8 @@ class Elm327ProtocolEngine(
             sendCommand("ATSH$txHeader", timeoutMs = 1_000L, retries = 0)
             if (rxHeader != null) {
                 sendCommand("ATCRA$rxHeader", timeoutMs = 1_000L, retries = 0)
+            } else {
+                sendCommand("ATCRA", timeoutMs = 800L, retries = 0)
             }
             val raw = sendCommand(command.requestHex, timeoutMs = 1_500L, retries = 0)
             val payload = com.example.openobd.domain.obdb.ObdbSignalDecoder.extractObdbPayload(raw, command)

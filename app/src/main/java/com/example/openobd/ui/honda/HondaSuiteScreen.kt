@@ -440,7 +440,7 @@ private fun HondaDtcsTab(
     onShare: (String, String) -> Unit,
     onAskAi: (String, String) -> Unit,
 ) {
-    var query by remember(initialQuery) { mutableStateOf(initialQuery.ifBlank { "P0420" }) }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var selectedSystem by remember { mutableStateOf("ALL") }
     var onlyWithHelp by remember { mutableStateOf(false) }
     var hideTemp by remember { mutableStateOf(true) }

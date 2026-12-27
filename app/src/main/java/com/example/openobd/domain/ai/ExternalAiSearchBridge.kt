@@ -255,7 +255,7 @@ object ExternalAiPromptBuilder {
             appendLine()
             if (dossierContextBlock.isNotBlank()) {
                 appendLine("=== OFFLINE OPENOBD AI VEHICLE 360° DOSSIER ===")
-                appendLine(dossierContextBlock.trim().take(4200))
+                appendLine(dossierContextBlock.trim().take(9000))
                 appendLine()
             }
             appendLine("RESPONSE INSTRUCTIONS:")
@@ -505,7 +505,7 @@ object ExternalAiResultParser {
                         if (clean.length >= 4) checks.add(clean)
                     }
                 }
-                key.contains("part") || key.contains("component") -> {
+                Regex("\\bparts?\\b").containsMatchIn(key) || key.contains("component") -> {
                     lines.flatMap { stripListPrefix(it).split(',') }
                         .map { it.replace("**", "").trim() }
                         .filter { it.length in 2..60 }

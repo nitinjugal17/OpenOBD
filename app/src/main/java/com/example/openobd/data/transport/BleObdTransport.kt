@@ -93,6 +93,35 @@ class BleObdTransport(
     var lastDisconnectReason: String? = null
         private set
 
+    private val _diagnostics = MutableStateFlow<com.example.openobd.domain.transport.BleLinkDiagnostics?>(null)
+    val diagnostics: StateFlow<com.example.openobd.domain.transport.BleLinkDiagnostics?> = _diagnostics.asStateFlow()
+
+    @Volatile private var activeServiceUuid: String = "—"
+    @Volatile private var txByteCount: Long = 0L
+    @Volatile private var rxByteCount: Long = 0L
+    @Volatile private var activeWriteMode: String = "—"
+    @Volatile private var activeNotifyMode: String = "—"
+    @Volatile private var activeCccdEnabled: Boolean = false
+    @Volatile private var mtuSkipped: Boolean = false
+
+    private fun publishDiagnostics(lastError: String? = lastDisconnectReason) {
+        _diagnostics.value = com.example.openobd.domain.transport.BleLinkDiagnostics(
+            deviceName = device.name,
+            address = device.address,
+            serviceUuid = activeServiceUuid,
+            writeCharUuid = writeChar?.uuid?.toString() ?: "—",
+            notifyCharUuid = notifyChar?.uuid?.toString() ?: "—",
+            writeMode = activeWriteMode,
+            notifyMode = activeNotifyMode,
+            negotiatedMtuPayload = negotiatedMtuPayload,
+            mtuSkippedForStability = mtuSkipped,
+            cccdEnabled = activeCccdEnabled,
+            txBytes = txByteCount,
+            rxBytes = rxByteCount,
+            lastError = lastError,
+        )
+    }
+
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -154,12 +183,17 @@ class BleObdTransport(
             val nChar = resolved.second
             writeChar = wChar
             notifyChar = nChar
+            activeServiceUuid = wChar.service?.uuid?.toString() ?: "—"
+            activeNotifyMode = if ((nChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) "NOTIFY" else "INDICATE"
 
             // Prefer WRITE_TYPE_DEFAULT (ATT ACK / flow control) whenever supported so tiny
             // clone UART buffers (Konnwei/KW/SK201/ELM) never silently overrun and drop bytes.
             val supportsWrite = (wChar.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
             val supportsNoResp = (wChar.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
             preferNoResponseWrite = supportsNoResp && !supportsWrite
+            activeWriteMode = if (preferNoResponseWrite == true) "WRITE_NO_RESPONSE" else "WRITE_DEFAULT"
+            activeCccdEnabled = false
+            publishDiagnostics()
 
             runCatching { gatt.setCharacteristicNotification(nChar, true) }
             val cccd = nChar.getDescriptor(CCCD_UUID)
@@ -194,6 +228,8 @@ class BleObdTransport(
             val pending = descriptorDeferred
             descriptorDeferred = null
             if (status == BluetoothGatt.GATT_SUCCESS) {
+                activeCccdEnabled = true
+                publishDiagnostics(null)
                 pending?.complete(Unit)
                 _connectionState.value = ConnectionState.CONNECTED
                 connectDeferred?.complete(Unit)
@@ -229,6 +265,7 @@ class BleObdTransport(
             if (this@BleObdTransport.gatt !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) {
                 negotiatedMtuPayload = (mtu - 3).coerceIn(20, 180)
+                publishDiagnostics()
             }
             mtuDeferred?.complete(negotiatedMtuPayload)
         }
@@ -256,6 +293,8 @@ class BleObdTransport(
             @Suppress("DEPRECATION")
             val bytes = characteristic.value ?: return
             if (bytes.isNotEmpty()) {
+                rxByteCount += bytes.size
+                publishDiagnostics()
                 _incomingData.tryEmit(bytes.toString(Charsets.US_ASCII))
             }
         }
@@ -267,6 +306,8 @@ class BleObdTransport(
         ) {
             if (this@BleObdTransport.gatt !== gatt) return
             if (value.isNotEmpty()) {
+                rxByteCount += value.size
+                publishDiagnostics()
                 _incomingData.tryEmit(value.toString(Charsets.US_ASCII))
             }
         }
@@ -313,6 +354,14 @@ class BleObdTransport(
             negotiatedMtuPayload = 20
             lastDisconnectReason = null
             cccdRetryUsed = false
+            txByteCount = 0L
+            rxByteCount = 0L
+            activeServiceUuid = "—"
+            activeWriteMode = "—"
+            activeNotifyMode = "—"
+            activeCccdEnabled = false
+            mtuSkipped = false
+            publishDiagnostics(null)
             _connectionState.value = ConnectionState.CONNECTING
             val deferred = CompletableDeferred<Unit>()
             connectDeferred = deferred
@@ -346,8 +395,10 @@ class BleObdTransport(
                 val skipMtuNegotiation = listOf(
                     "KON", "KW", "SK201", "KDIAG", "HM-10", "HMSOFT", "ELM", "VEEPEAK", "OBDII", "V-LINK", "VLINK"
                 ).any { device.name.contains(it, ignoreCase = true) }
+                mtuSkipped = skipMtuNegotiation
+                publishDiagnostics()
                 if (!skipMtuNegotiation) {
-                    runCatching {
+                    try {
                         val connectedGatt = gatt
                         if (connectedGatt != null) {
                             val mDef = CompletableDeferred<Int>()
@@ -357,6 +408,13 @@ class BleObdTransport(
                             }
                             mtuDeferred = null
                         }
+                    } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                        mtuDeferred = null
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        mtuDeferred = null
+                        throw ce
+                    } catch (_: Throwable) {
+                        mtuDeferred = null
                     }
                 }
                 // Give Konnwei UART-over-BLE bridge a moment to settle before first ATZ
@@ -475,6 +533,9 @@ class BleObdTransport(
                 if (!started) {
                     throw IOException("Failed to enqueue BLE write for $rawCommand")
                 }
+                txByteCount += chunk.size
+                activeWriteMode = if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) "WRITE_NO_RESPONSE" else "WRITE_DEFAULT"
+                publishDiagnostics()
 
                 val writeWaitMs = if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
                     1_200L
@@ -498,10 +559,10 @@ class BleObdTransport(
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         discoveryDelayJob?.cancel()
         discoveryDelayJob = null
-        connectDeferred?.cancel()
-        descriptorDeferred?.cancel()
-        writeDeferred?.cancel()
-        mtuDeferred?.cancel()
+        connectDeferred?.completeExceptionally(IOException("BLE disconnected"))
+        descriptorDeferred?.completeExceptionally(IOException("BLE disconnected"))
+        writeDeferred?.completeExceptionally(IOException("BLE disconnected"))
+        mtuDeferred?.completeExceptionally(IOException("BLE disconnected"))
         connectDeferred = null
         descriptorDeferred = null
         writeDeferred = null
@@ -510,6 +571,8 @@ class BleObdTransport(
         gatt = null
         writeChar = null
         notifyChar = null
+        activeCccdEnabled = false
+        publishDiagnostics()
         _connectionState.value = ConnectionState.DISCONNECTED
         if (oldGatt != null) {
             runCatching { oldGatt.disconnect() }

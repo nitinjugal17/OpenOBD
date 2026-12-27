@@ -83,6 +83,9 @@ object VinAndEcuDecoder {
         "SA" to "British OEM (JLR)", "ZF" to "Fiat / Ferrari", "TM" to "Škoda", "VS" to "SEAT",
     )
 
+    private fun resolveIsoModelYear(yearChar: Char, seventhChar: Char?): Int? =
+        com.example.openobd.domain.caruspex.CaruspexVinDecoder.decodeModelYear(yearChar, seventhChar)
+
     private val modelYearMap: Map<Char, Int> = mapOf(
         'A' to 2010, 'B' to 2011, 'C' to 2012, 'D' to 2013, 'E' to 2014,
         'F' to 2015, 'G' to 2016, 'H' to 2017, 'J' to 2018, 'K' to 2019,
@@ -173,8 +176,8 @@ object VinAndEcuDecoder {
         else -> "Global"
     }
 
-    fun decodeModelYear(yearChar: Char): String? {
-        val yr = modelYearMap[yearChar] ?: return null
+    fun decodeModelYear(yearChar: Char, seventhChar: Char? = null): String? {
+        val yr = resolveIsoModelYear(yearChar, seventhChar) ?: modelYearMap[yearChar] ?: return null
         return yr.toString()
     }
 
