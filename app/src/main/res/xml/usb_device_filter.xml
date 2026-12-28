@@ -65,4 +65,10 @@
     <usb-device class="14" subclass="1" /> <!-- UVC Video Control -->
     <usb-device class="14" subclass="2" /> <!-- UVC Video Streaming -->
     <usb-device class="239" subclass="2" protocol="1" /> <!-- Composite IAD (UVC webcams / capture cards) -->
+
+    <!-- Android Open Accessory Protocol (AOAP) phones for Android Auto Head Unit -->
+    <usb-device vendor-id="6353" product-id="11520" /> <!-- 0x18D1:0x2D00 AOAP Accessory -->
+    <usb-device vendor-id="6353" product-id="11521" /> <!-- 0x18D1:0x2D01 AOAP Accessory + ADB -->
+    <usb-device vendor-id="6353" product-id="11524" /> <!-- 0x18D1:0x2D04 AOAP Accessory + Audio -->
+    <usb-device vendor-id="6353" product-id="11525" /> <!-- 0x18D1:0x2D05 AOAP Accessory + Audio + ADB -->
 </resources>

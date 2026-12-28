@@ -2,6 +2,7 @@ package com.example.openobd.domain.intelligence
 
 import com.example.openobd.data.caruspex.CaruspexRepository
 import com.example.openobd.data.honda.HondaDatabaseStore
+import com.example.openobd.data.mechobdium.OpenMechanicObdiumRepository
 import com.example.openobd.data.obdb.ObdbRepository
 import com.example.openobd.data.opendbc.OpendbcRepository
 import com.example.openobd.domain.bridge.UnifiedVehicleLibraryBridge
@@ -36,6 +37,10 @@ object Vehicle360Synthesizer {
         hondaDatabaseStore: HondaDatabaseStore? = null,
         obdbRepository: ObdbRepository? = null,
         opendbcRepository: OpendbcRepository? = null,
+        mechObdiumRepository: OpenMechanicObdiumRepository? = null,
+        cachedVpicResult: com.example.openobd.domain.vpic.NhtsaVpicVinResult? = null,
+        connectorLibsRepository: com.example.openobd.data.connectors.ConnectorLibsRepository? = null,
+        obdexRepository: com.example.openobd.data.obdex.ObdexRepository? = null,
     ): Vehicle360Dossier {
         val sources = mutableListOf<SourceCoverageItem>()
         val cleanVin = input.vin.trim().uppercase(Locale.US)
@@ -312,6 +317,100 @@ object Vehicle360Synthesizer {
                 (makeHint.isNotBlank() && res.vehicleLabel.contains(makeHint, ignoreCase = true)) ||
                 (res.vehicleLabel.isNotBlank() && effectiveLabel.contains(res.vehicleLabel, ignoreCase = true))
         }
+        if (mechObdiumRepository != null) {
+            runCatching { mechObdiumRepository.ensureLoaded() }
+            val moStats = mechObdiumRepository.stats()
+            val dtcMatches = input.activeDtcs.map { it.code.uppercase(Locale.US) }.distinct().count {
+                mechObdiumRepository.lookupDtc(it) != null
+            }
+            sources.add(
+                SourceCoverageItem(
+                    name = "Open-Mech+OBDium",
+                    active = true,
+                    hitCount = if (dtcMatches > 0) dtcMatches else moStats.unionUniqueDtcCount,
+                    detail = if (dtcMatches > 0) {
+                        "$dtcMatches DTC hit(s) · ${moStats.unionUniqueDtcCount} offline · ${moStats.obdiumModelPidCount} GME PIDs"
+                    } else {
+                        "${moStats.unionUniqueDtcCount} DTCs · ${moStats.obdiumModelPidCount} GME PIDs · ${moStats.obdiumMode01PidInfoCount} M01"
+                    },
+                )
+            )
+        }
+
+        if (cachedVpicResult != null) {
+            sources.add(
+                SourceCoverageItem(
+                    name = "NHTSA vPIC",
+                    active = true,
+                    hitCount = 1,
+                    detail = "${cachedVpicResult.displayTitle} (${cachedVpicResult.sourceLabel})",
+                )
+            )
+        }
+
+        var collatedEngineSuffix = ""
+        var collatedDimSuffix = ""
+        if (connectorLibsRepository != null) {
+            runCatching { connectorLibsRepository.ensureLoaded() }
+            val cst = connectorLibsRepository.stats()
+            val walHits = input.activeDtcs.map { it.code.uppercase(Locale.US) }.distinct()
+                .count { connectorLibsRepository.lookupWal33d(it, makeHint) != null }
+            val walCollisions = input.activeDtcs.map { it.code.uppercase(Locale.US) }.distinct()
+                .count { connectorLibsRepository.lookupWal33d(it, makeHint)?.hasManufacturerDivergence == true }
+            val gorHits = if (makeHint.length >= 2) {
+                connectorLibsRepository.findGor3aEngines(makeHint, modelHint, modelYear, limit = 3)
+            } else emptyList()
+            val meterHits = if (makeHint.length >= 2) {
+                connectorLibsRepository.matchMeterApp(makeHint, modelHint, modelYear, limit = 3)
+            } else emptyList()
+            gorHits.firstOrNull()?.let { g ->
+                collatedEngineSuffix = "gor3a: ${g.shortSummary}"
+                if (g.dimensionsLabel.isNotBlank()) collatedDimSuffix = "gor3a: ${g.dimensionsLabel}"
+            }
+            sources.add(
+                SourceCoverageItem(
+                    name = "Wal33D DTC",
+                    active = walHits > 0 || cst.wal33dRowCount > 0,
+                    hitCount = if (walHits > 0) walHits else cst.wal33dRowCount,
+                    detail = if (walHits > 0) "$walHits hit(s)" + (if (walCollisions > 0) " · $walCollisions OEM div." else "")
+                    else "${cst.wal33dRowCount} rows · ${cst.wal33dManufacturers} brands",
+                )
+            )
+            sources.add(
+                SourceCoverageItem(
+                    name = "gor3a Specs",
+                    active = gorHits.isNotEmpty(),
+                    hitCount = gorHits.size,
+                    detail = gorHits.firstOrNull()?.let { "${it.model} ${it.powerHp ?: "?"}HP ${it.curbWeightKg ?: "?"}kg" }
+                        ?: "${cst.gor3aEngineCount} engines (ODbL)",
+                )
+            )
+            sources.add(
+                SourceCoverageItem(
+                    name = "MeterApp DB",
+                    active = meterHits.isNotEmpty(),
+                    hitCount = meterHits.size,
+                    detail = meterHits.firstOrNull()?.let { "${it.vehicleTypeName} · ${it.yearSpanLabel} (${it.regions.take(2).joinToString("/")})" }
+                        ?: "${cst.meterAppMakeCount} makes / ${cst.meterAppSourceCount} src",
+                )
+            )
+        }
+
+        if (obdexRepository != null) {
+            runCatching { obdexRepository.ensureLoaded() }
+            val ox = obdexRepository.stats()
+            val dtcHits = input.activeDtcs.map { it.code.uppercase(Locale.US) }.distinct()
+                .count { obdexRepository.lookupIndex(it) != null }
+            sources.add(
+                SourceCoverageItem(
+                    name = "OBDex CC0",
+                    active = dtcHits > 0 || ox.totalCodes > 0,
+                    hitCount = if (dtcHits > 0) dtcHits else ox.totalCodes,
+                    detail = if (dtcHits > 0) "$dtcHits DTC(s) w/ causes/DIY/cost" else "${ox.totalCodes} DTCs · ${ox.pidCount} PID specs",
+                )
+            )
+        }
+
         sources.add(
             SourceCoverageItem(
                 name = "External AI",
@@ -452,8 +551,8 @@ object Vehicle360Synthesizer {
             vinDecode = vinDecode,
             generation = topGen,
             dlcSocketLocation = socketHint,
-            engineSummary = engineSummary,
-            dimensionsSummary = dimensionsSummary,
+            engineSummary = listOf(engineSummary, collatedEngineSuffix).filter { it.isNotBlank() }.joinToString(" | "),
+            dimensionsSummary = listOf(dimensionsSummary, collatedDimSuffix).filter { it.isNotBlank() }.joinToString(" | "),
             overallHealthScore = finalScore,
             pitWallFlag = flag,
             plainSummary = plainSummary,

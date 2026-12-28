@@ -29,6 +29,11 @@ android {
     versionCode = appVersionCode
     versionName = appVersionName
 
+    val expectedCertSha = ((findProperty("EXPECTED_CERT_SHA256") as String?)
+      ?: System.getenv("EXPECTED_CERT_SHA256")).orEmpty().trim()
+    buildConfigField("String", "EXPECTED_CERT_SHA256", "\"$expectedCertSha\"")
+    buildConfigField("String", "APP_DEVELOPER_SIGNATURE", "\"Jugal Kishore (@nitinjugal17)\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

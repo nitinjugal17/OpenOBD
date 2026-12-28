@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Verified
@@ -130,6 +132,15 @@ fun ScannerScreen(
     onOpenPaceGuard: () -> Unit = {},
     onOpenCarXRay: () -> Unit = {},
     onOpenFogVision: () -> Unit = {},
+    onOpenAndroidAuto: () -> Unit = {},
+    onOpenMechObdium: () -> Unit = {},
+    onOpenVpicGuides: () -> Unit = {},
+    onOpenCharm: () -> Unit = {},
+    onOpenStackHub: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
+    onOpenConnectorHub: () -> Unit = {},
+    onOpenMasterReport: () -> Unit = {},
+    onOpenAllLibsHub: () -> Unit = {},
     onOpenVitalSnapshots: () -> Unit = {},
     vitalSummaryBadge: String = "AUTO",
     onOpenCrankAmps: () -> Unit = {},
@@ -782,6 +793,321 @@ fun ScannerScreen(
                         )
                     }
                     StatusPill("PACE", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Android Auto Head Unit (Crankshaft-inspired)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenAndroidAuto() }
+                    .testTag("scanner_open_android_auto"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Android Auto Head Unit",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Crankshaft-style receiver: USB AOAP, Wireless :5277, BT RFCOMM, Reverse Cam & Day/Night.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("AA HU", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to All-Libs Unified Hub, Smart Cleanup & Guided Help
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.5.dp, OfficialCyan.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenAllLibsHub() }
+                    .testTag("scanner_open_all_libs_hub"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Build, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "All-Libs Hub, Cleanup & Help",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Black,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Select & run all 18 libs for detected model · Collated DTCs · Safe Cleanup & Verify · Guided Next Steps.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("ALL-18", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Master Regressive Report, OBDex & DIY Repair Manual
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenMasterReport() }
+                    .testTag("scanner_open_master_report"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Build, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Master Regressive Report & Manual",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "OBDex CC0 (9,533 DTCs + 132 PIDs) · All 17 libs, trip drift, live sync & DIY Repair Manual.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("ALL-17", TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Collated 3-Lib Report (Wal33D + gor3a + MeterApp)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenConnectorHub() }
+                    .testTag("scanner_open_connector_hub"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Collated Vehicle Report (All Libs)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Wal33D 18.6K OEM DTCs · gor3a 31.5K engines · MeterApp 228K global rows + live OBD diff.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("1.2 MB", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to NHTSA vPIC API & iFixit Repair Guides
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenVpicGuides() }
+                    .testTag("scanner_open_vpic_guides"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "NHTSA vPIC & Repair Guides",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Free gov 17-digit VIN/WMI API + offline SQLite import + step-by-step iFixit API 2.0 guides.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("API", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Operation CHARM (charm.li) auto-fetch manuals
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenCharm() }
+                    .testTag("scanner_open_charm"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "LEMON & CHARM Manuals",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Auto-fetch 1960–2025 repair, wiring PNGs & DTC docs from lemon-manuals.la + charm.li (offline cached).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("1960-2025", AmberWarning, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Federated 4-Layer Vehicle Stack
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenStackHub() }
+                    .testTag("scanner_open_stack_hub"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Federated 4-Layer Vehicle Stack",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "IN↔Global twins · CHARM/CardiagN · opendbc/OBDb · boodmo OEM · PCB ICs · free PubChem fluids & DDL.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("4-LAYER", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Offline Diagrams & Datasheets Vault
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenVault() }
+                    .testTag("scanner_open_vault"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Offline Diagrams & Datasheets Vault",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Cached CHARM wiring PNGs, PubChem 2D images, PDF datasheets, MIT DBCs & browser Share-Back.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("VAULT", TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Open-Mechanic (MIT) & OBDium (GPL-3.0) offline DB
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenMechObdium() }
+                    .testTag("scanner_open_mech_obdium"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Open-Mechanic & OBDium (Offline)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "4,730 DTCs (severity + J2012), 127 GME Mode-22 PIDs, 165 Mode-01 refs & 1,127 replay frames.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("51 KB", TelemetryEmerald, dot = false)
                 }
             }
         }

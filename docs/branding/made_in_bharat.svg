@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="32" viewBox="0 0 248 32" role="img" aria-label="Made with love in Bharat">
+  <defs>
+    <linearGradient id="bharatHeart" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF9933"/>
+      <stop offset="35%" stop-color="#FF9933"/>
+      <stop offset="36%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#FFFFFF"/>
+      <stop offset="66%" stop-color="#138808"/>
+      <stop offset="100%" stop-color="#138808"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="247" height="31" rx="8" fill="#0B0F17" stroke="#243041"/>
+  <text x="16" y="20.5" fill="#E6EDF3" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">Made with</text>
+  <path d="M90 11.2c-1.8-2.4-5.6-1.9-6.6 1-.9 2.7 1.7 5.2 6.6 8.5 4.9-3.3 7.5-5.8 6.6-8.5-1-2.9-4.8-3.4-6.6-1z" fill="url(#bharatHeart)" stroke="#1E293B" stroke-width="0.6"/>
+  <circle cx="90" cy="15.2" r="1.15" fill="#000080"/>
+  <text x="103" y="20.5" fill="#E6EDF3" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">in</text>
+  <text x="118" y="20.5" fill="#FF9933" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="800">Bh</text>
+  <text x="134" y="20.5" fill="#FFFFFF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="800">ar</text>
+  <text x="147" y="20.5" fill="#138808" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="800">at</text>
+  <text x="166" y="20.5" fill="#8B949E" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="11" font-weight="600">· OpenOBD AI</text>
+</svg>

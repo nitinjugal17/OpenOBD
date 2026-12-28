@@ -81,6 +81,12 @@ enum class Car3dDetailTarget(val label: String) {
     PART_CAMERA("Part Scanner"),
     PACE_GUARD("Pace Guard"),
     FOG_VISION("Fog Vision"),
+    ANDROID_AUTO("Android Auto"),
+    MECH_OBDIUM("Open-Mech/OBDium"),
+    VPIC_REPAIR("vPIC & Guides"),
+    CONNECTOR_REPORT("Collated Report"),
+    MASTER_REPORT("Master Report & Manual"),
+    ALL_LIBS_HUB("All-Libs Hub & Cleanup"),
 }
 
 data class AccessoryLoadState(

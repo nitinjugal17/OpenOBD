@@ -146,13 +146,31 @@ fun ToolHubScreen(
     onOpenEcuControls: () -> Unit = {},
     onOpenCarXRay: () -> Unit = {},
     onOpenFogVision: () -> Unit = {},
+    onOpenAndroidAuto: () -> Unit = {},
+    onOpenMechObdium: () -> Unit = {},
+    onOpenVpicGuides: () -> Unit = {},
+    onOpenCharm: () -> Unit = {},
+    onOpenStackHub: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
+    onOpenConnectorHub: () -> Unit = {},
+    onOpenMasterReport: () -> Unit = {},
+    onOpenAllLibsHub: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     var search by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(!simpleMode) }
 
-    val essential = remember(onOpenCarXRay, onOpenFogVision, onOpenOneClickDiag, onOpenEcuControls, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
+    val essential = remember(onOpenCarXRay, onOpenFogVision, onOpenAndroidAuto, onOpenMechObdium, onOpenVpicGuides, onOpenCharm, onOpenStackHub, onOpenVault, onOpenConnectorHub, onOpenMasterReport, onOpenAllLibsHub, onOpenOneClickDiag, onOpenEcuControls, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
         listOf(
+            ToolHubItem("Offline Diagrams & Datasheets Vault", "Cached wiring PNGs, PubChem PNGs, PDF viewer & Share-Back", Icons.Filled.Build, TelemetryEmerald, { onClose(); onOpenVault() }, "vault cache offline diagram pdf datasheet png image share back dbc import"),
+            ToolHubItem("Federated 4-Layer Vehicle Stack", "IN↔Global twins · boodmo · PCB ICs · PubChem · SQLite DDL", Icons.Filled.DirectionsCar, OfficialCyan, { onClose(); onOpenStackHub() }, "federated stack 4 layer twin maruti swift suzuki hyundai honda tata mahindra boodmo pubchem nexar digikey pcb ic datasheet"),
+            ToolHubItem("All-Libs Hub, Cleanup & Help", "Select & run 18 libs · collated report · safe cleanup · help", Icons.Filled.Build, OfficialCyan, { onClose(); onOpenAllLibsHub() }, "all libs hub unified cleanup verify clear dtc help guide presets"),
+            ToolHubItem("Master Regressive Report & Manual", "OBDex 9.5K CC0 · All 17 libs · trip drift · DIY manual", Icons.Filled.Build, TelemetryEmerald, { onClose(); onOpenMasterReport() }, "obdex master regressive report repair manual diy ifixit all libs 3d car live sync"),
+            ToolHubItem("Collated Vehicle Report", "Wal33D · gor3a · MeterApp · Caruspex · OBDb · opendbc · HDS", Icons.Filled.DirectionsCar, OfficialCyan, { onClose(); onOpenConnectorHub() }, "collated report wal33d gor3a meterapp engine weight dyno benchmark dtc collision india global caruspex obdb opendbc"),
+            ToolHubItem("NHTSA vPIC & Repair Guides", "Free VIN/WMI gov API + offline cache + iFixit 2.0 guides", Icons.Filled.Build, OfficialCyan, { onClose(); onOpenVpicGuides() }, "nhtsa vpic vin wmi sqlite drfixit ifixit repair guide diy steps"),
+            ToolHubItem("LEMON & CHARM Manuals", "lemon-manuals.la (1960-2025) + charm.li · wiring PNGs & cache", Icons.Filled.Search, AmberWarning, { onClose(); onOpenCharm() }, "lemon operation charm charm.li repair manual wiring diagram dtc offline 2025"),
+            ToolHubItem("Open-Mechanic & OBDium", "4,730 DTCs, 127 GME Mode-22 PIDs, 165 M01 refs & replay", Icons.Filled.Search, TelemetryEmerald, { onClose(); onOpenMechObdium() }, "open mechanic obdium dtc gme mode 22 replay offline pids j2012"),
+            ToolHubItem("Android Auto Head Unit", "Crankshaft receiver · USB AOAP, Wireless :5277 & Reverse Cam", Icons.Filled.DirectionsCar, TelemetryEmerald, { onClose(); onOpenAndroidAuto() }, "android auto crankshaft openauto head unit aa projection usb aoap wireless 5277 reverse camera"),
             ToolHubItem("3D Live Car X-Ray", "Interactive inside/outside car, module power & noise map", Icons.Filled.DirectionsCar, OfficialCyan, { onClose(); onOpenCarXRay() }, "3d car xray model inside outside engine power voltage watts noise mic live"),
             ToolHubItem("Fog Vision (Internal GPU)", "Real-time fog dehazing, lane assist, night boost & cartoon shaders", Icons.Filled.Visibility, AmberWarning, { onClose(); onOpenFogVision() }, "fog vision dehaze haze mist night boost lane assist cartoon gpu glsl camera"),
             ToolHubItem("Full Health Check", "Checks all 14 car systems in one tap", Icons.Filled.VerifiedUser, TelemetryEmerald, { onClose(); onOpenOneClickDiag() }, "diagnose scan health all check one click"),

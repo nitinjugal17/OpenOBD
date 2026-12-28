@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,21 +56,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.R
 import com.example.openobd.data.settings.UserSettings
 import com.example.openobd.domain.ai.CloudAiProvider
 import com.example.openobd.domain.ai.DeviceAiCapabilities
 import com.example.openobd.domain.ai.LocalLlmBackend
 import com.example.openobd.domain.ai.LocalModelRuntimeStatus
 import com.example.openobd.domain.anomaly.UnitSystem
+import com.example.openobd.domain.security.AppBrand
+import com.example.openobd.domain.security.IntegrityLevel
+import com.example.openobd.domain.security.IntegrityReport
 import com.example.openobd.ui.components.SectionHeader
 import com.example.openobd.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
@@ -120,6 +135,10 @@ fun SettingsScreen(
     onExportObdLog: () -> Unit = {},
     vitalStorageSummary: String = "",
     onOpenVitalSnapshots: () -> Unit = {},
+    onOpenAndroidAuto: () -> Unit = {},
+    integrityReport: IntegrityReport = IntegrityReport(),
+    onRefreshIntegrity: () -> Unit = {},
+    onOpenExternalUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -696,6 +715,28 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Android Auto Head Unit (Crankshaft)", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text(
+                                "${settings.androidAutoConfig.resolution.label} · ${settings.androidAutoConfig.frameRate.label} · ${settings.androidAutoConfig.driverPosition.shortLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GunmetalMuted,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenAndroidAuto,
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier.testTag("settings_open_android_auto_button"),
+                        ) {
+                            Text("Open", color = OfficialCyan, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    HorizontalDivider(color = HairlineDivider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         val sizeKb = (obdLogSizeBytes / 1024L).coerceAtLeast(if (obdLogSizeBytes > 0L) 1L else 0L)
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Persistent OBD Session Log", style = MaterialTheme.typography.titleSmall, color = PureWhite)
@@ -723,6 +764,241 @@ fun SettingsScreen(
                             ) {
                                 Text("Export", color = OfficialCyan, maxLines = 1, softWrap = false)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Developer Signature, Integrity Shield & Made with Love in Bharat
+        item {
+            val shieldColor = when (integrityReport.level) {
+                IntegrityLevel.VERIFIED -> TelemetryEmerald
+                IntegrityLevel.DEV_BUILD -> OfficialCyan
+                IntegrityLevel.WARNING -> AmberWarning
+                IntegrityLevel.COMPROMISED -> CrimsonRedline
+            }
+            SectionHeader(title = "About, Developer Signature & Security")
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, shieldColor.copy(alpha = 0.55f)),
+                modifier = Modifier.testTag("settings_brand_integrity_card"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.6f)),
+                            color = ObsidianBlack,
+                            modifier = Modifier.size(60.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.openobd_logo_hd),
+                                contentDescription = AppBrand.APP_NAME,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = AppBrand.APP_NAME,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PureWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OfficialCyan,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            Text(
+                                text = AppBrand.APP_TAGLINE,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GunmetalMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "By ${BuildConfig.APP_DEVELOPER_SIGNATURE}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SteelSilver,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Made with love in Bharat tricolor pill + vector tricolor heart
+                    Surface(
+                        color = ElevatedPanel,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFF9933).copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("settings_made_in_bharat_badge"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Made with",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFFF9933),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                val w = size.width
+                                val h = size.height
+                                val heart = Path().apply {
+                                    moveTo(w * 0.5f, h * 0.90f)
+                                    cubicTo(w * 0.14f, h * 0.66f, w * 0.02f, h * 0.36f, w * 0.20f, h * 0.18f)
+                                    cubicTo(w * 0.34f, h * 0.05f, w * 0.47f, h * 0.16f, w * 0.50f, h * 0.27f)
+                                    cubicTo(w * 0.53f, h * 0.16f, w * 0.66f, h * 0.05f, w * 0.80f, h * 0.18f)
+                                    cubicTo(w * 0.98f, h * 0.36f, w * 0.86f, h * 0.66f, w * 0.50f, h * 0.90f)
+                                    close()
+                                }
+                                clipPath(heart) {
+                                    drawRect(Color(0xFFFF9933), size = size.copy(height = h / 3f))
+                                    drawRect(Color(0xFFFFFFFF), topLeft = Offset(0f, h / 3f), size = size.copy(height = h / 3f))
+                                    drawRect(Color(0xFF138808), topLeft = Offset(0f, h * 2f / 3f), size = size.copy(height = h / 3f + 1f))
+                                    drawCircle(
+                                        color = Color(0xFF000080),
+                                        radius = w * 0.095f,
+                                        center = Offset(w * 0.5f, h * 0.5f),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "in Bharat",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF138808),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HairlineDivider)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "APK Integrity & Anti-Tamper Shield",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PureWhite,
+                            )
+                            Text(
+                                text = "Anti-repack cert pin · Anti-debug · TracerPid · Hook scan",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GunmetalMuted,
+                            )
+                        }
+                        StatusPill(label = integrityReport.level.label, color = shieldColor)
+                    }
+
+                    Surface(
+                        color = ObsidianBlack,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, HairlineDivider),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Package: ${integrityReport.packageName.ifBlank { BuildConfig.APPLICATION_ID }}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = SteelSilver,
+                            )
+                            Text(
+                                text = "Cert SHA-256: ${integrityReport.shortCertFingerprint}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = OfficialCyan,
+                            )
+                            val pinText = when {
+                                !integrityReport.expectedCertConfigured -> "Not embedded (dev / r8Test)"
+                                integrityReport.certMatchesPin == true -> "MATCHED (pinned release)"
+                                else -> "MISMATCH (tampered / re-signed)"
+                            }
+                            Text(
+                                text = "Pin: $pinText · TracerPid: ${integrityReport.tracerPid}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = if (integrityReport.certMatchesPin == false || integrityReport.tracerPid != 0) CrimsonRedline else SteelSilver,
+                            )
+                            Text(
+                                text = "Installer: ${integrityReport.installerPackage.ifBlank { "Direct / ADB Sideload" }} · Hooks: ${integrityReport.hookIndicators.size}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = if (integrityReport.hookIndicators.isNotEmpty()) CrimsonRedline else GunmetalMuted,
+                            )
+                            integrityReport.findings.forEach { finding ->
+                                Text(
+                                    text = "• $finding",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (integrityReport.shouldLockSensitiveActions) CrimsonRedline else AmberWarning,
+                                )
+                            }
+                            if (integrityReport.findings.isEmpty()) {
+                                Text(
+                                    text = "• All runtime anti-repack, anti-debug & anti-hook checks clean.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TelemetryEmerald,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefreshIntegrity,
+                            border = BorderStroke(1.dp, shieldColor.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_refresh_integrity_button"),
+                        ) {
+                            Text("Re-Verify", color = shieldColor, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenExternalUrl(AppBrand.GITHUB_REPO_URL) },
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_github_button"),
+                        ) {
+                            Text("GitHub Repo", color = OfficialCyan, maxLines = 1, softWrap = false)
                         }
                     }
                 }

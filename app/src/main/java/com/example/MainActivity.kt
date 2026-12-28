@@ -174,6 +174,24 @@ class MainActivity : ComponentActivity() {
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.action = Intent.ACTION_MAIN
             }
+        } else if (intent?.action == Intent.ACTION_SEND &&
+            (intent.type?.startsWith("image/") == true ||
+                intent.type == "application/pdf" ||
+                intent.type == "application/octet-stream")
+        ) {
+            val streamUri = runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }.getOrNull()
+            if (streamUri != null) {
+                viewModel.importAssetIntoVault(streamUri, sourceSite = "Shared From Browser", openAfter = true)
+                intent.removeExtra(Intent.EXTRA_STREAM)
+                intent.action = Intent.ACTION_MAIN
+            }
         }
     }
 
@@ -249,6 +267,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val cloudTestStatus by vm.cloudTestStatus.collectAsStateWithLifecycle()
     val deviceAiCapabilities by vm.deviceAiCapabilities.collectAsStateWithLifecycle()
     val localModelStatus by vm.localModelStatus.collectAsStateWithLifecycle()
+    val integrityReport by vm.integrityReport.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         vm.uiMessages.collect { msg ->
@@ -535,6 +554,15 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onOpenPaceGuard = vm::openTollMonitor,
                             onOpenCarXRay = { vm.openCarXRay() },
                             onOpenFogVision = vm::openFogVision,
+                            onOpenAndroidAuto = vm::openAndroidAuto,
+                            onOpenMechObdium = { vm.openMechObdium() },
+                            onOpenVpicGuides = vm::openVpicGuides,
+                            onOpenCharm = vm::openCharm,
+                            onOpenStackHub = vm::openStackHub,
+                            onOpenVault = vm::openVault,
+                            onOpenConnectorHub = vm::openConnectorHub,
+                            onOpenMasterReport = vm::openMasterReport,
+                            onOpenAllLibsHub = vm::openAllLibsHub,
                             onOpenVitalSnapshots = vm::openVitalSnapshots,
                             vitalSummaryBadge = run {
                                 val cfg = settings.vitalSnapshotConfig
@@ -748,6 +776,10 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onSetDtcClearLocked = vm::setDtcClearLocked,
                             obdLogSizeBytes = obdLogSizeBytes,
                             onOpenVitalSnapshots = vm::openVitalSnapshots,
+                            onOpenAndroidAuto = vm::openAndroidAuto,
+                            integrityReport = integrityReport,
+                            onRefreshIntegrity = { vm.refreshIntegrityReport() },
+                            onOpenExternalUrl = openExternalUrl,
                             onReadObdLog = { vm.readObdDiagnosticLogTail() },
                             onClearObdLog = vm::clearObdDiagnosticLog,
                             onExportObdLog = {
@@ -818,6 +850,24 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
         Car3dXRayOverlayHost(vm)
 
         FogVisionOverlayHost(vm)
+
+        AndroidAutoOverlayHost(vm)
+
+        MechObdiumOverlayHost(vm)
+
+        VpicGuidesOverlayHost(vm, openExternalUrl)
+
+        OperationCharmOverlayHost(vm, openExternalUrl)
+
+        FederatedStackOverlayHost(vm, openExternalUrl)
+
+        AssetVaultOverlayHost(vm)
+
+        ConnectorHubOverlayHost(vm)
+
+        MasterReportOverlayHost(vm)
+
+        AllLibsHubOverlayHost(vm, openExternalUrl)
 
         VitalSnapshotsOverlayHost(vm)
 
@@ -1333,6 +1383,10 @@ private fun DiagnosticsOverlaysHost(
                 )
             },
             onOpenMotorsportDtc = { q -> vm.openMotorsportDtcAnalyzer(q) },
+            onOpenMechObdium = { q ->
+                vm.closeDtcDatabase()
+                vm.openMechObdium(q)
+            },
             onToggleBookmark = vm::toggleDtcBookmark,
             onShareEntry = shareDtcEntry,
             onAskAi = vm::askAiFromWorkbench,
@@ -1667,6 +1721,15 @@ private fun IntelligenceAndHubHost(
             onOpenEcuControls = vm::openEcuScreen,
             onOpenCarXRay = { vm.openCarXRay() },
             onOpenFogVision = vm::openFogVision,
+            onOpenAndroidAuto = vm::openAndroidAuto,
+            onOpenMechObdium = { vm.openMechObdium() },
+            onOpenVpicGuides = vm::openVpicGuides,
+            onOpenCharm = vm::openCharm,
+            onOpenStackHub = vm::openStackHub,
+            onOpenVault = vm::openVault,
+            onOpenConnectorHub = vm::openConnectorHub,
+            onOpenMasterReport = vm::openMasterReport,
+            onOpenAllLibsHub = vm::openAllLibsHub,
             onClose = vm::closeToolHub,
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
         )
@@ -2442,6 +2505,15 @@ private fun OverlayBackHandler(
     val isAcousticOpen by vm.isAcousticOpen.collectAsStateWithLifecycle()
     val isCarXRayOpen by vm.isCarXRayOpen.collectAsStateWithLifecycle()
     val isFogVisionOpen by vm.isFogVisionOpen.collectAsStateWithLifecycle()
+    val isAndroidAutoOpen by vm.isAndroidAutoOpen.collectAsStateWithLifecycle()
+    val isMechObdiumOpen by vm.isMechObdiumOpen.collectAsStateWithLifecycle()
+    val isVpicGuidesOpen by vm.isVpicGuidesOpen.collectAsStateWithLifecycle()
+    val isCharmOpen by vm.isCharmOpen.collectAsStateWithLifecycle()
+    val isStackHubOpen by vm.isStackHubOpen.collectAsStateWithLifecycle()
+    val isVaultOpen by vm.isVaultOpen.collectAsStateWithLifecycle()
+    val isConnectorHubOpen by vm.isConnectorHubOpen.collectAsStateWithLifecycle()
+    val isMasterReportOpen by vm.isMasterReportOpen.collectAsStateWithLifecycle()
+    val isAllLibsHubOpen by vm.isAllLibsHubOpen.collectAsStateWithLifecycle()
     val isVitalSnapshotsOpen by vm.isVitalSnapshotsOpen.collectAsStateWithLifecycle()
     val isCrankAmpsOpen by vm.isCrankAmpsOpen.collectAsStateWithLifecycle()
     val isEgtScreenOpen by vm.isEgtScreenOpen.collectAsStateWithLifecycle()
@@ -2455,7 +2527,7 @@ private fun OverlayBackHandler(
         isCustomPidEditorOpen || isTerminalOpen || isEcuScreenOpen || isAlertsScreenOpen || isProSuiteOpen ||
         isVehicle360Open || isOneClickDiagOpen || isToolHubOpen || isMotorsportDtcOpen || isCaruspexOpen ||
         isOpendbcOpen || isObdbOpen || isHondaSuiteOpen || isDpfScreenOpen || isDtcDatabaseOpen ||
-        isAllSensorsOpen || isFullScanOpen || isWiringScreenOpen || isAcousticOpen || isCarXRayOpen || isFogVisionOpen || isVitalSnapshotsOpen || isCrankAmpsOpen || isEgtScreenOpen ||
+        isAllSensorsOpen || isFullScanOpen || isWiringScreenOpen || isAcousticOpen || isCarXRayOpen || isFogVisionOpen || isAndroidAutoOpen || isMechObdiumOpen || isVpicGuidesOpen || isCharmOpen || isStackHubOpen || isVaultOpen || isConnectorHubOpen || isMasterReportOpen || isAllLibsHubOpen || isVitalSnapshotsOpen || isCrankAmpsOpen || isEgtScreenOpen ||
         isGForceOpen || isDynoOpen || isCockpitOpen || isDragSuiteOpen
 
     BackHandler(enabled = hasAnyOverlay) {
@@ -2464,6 +2536,15 @@ private fun OverlayBackHandler(
             isLiveCaptureOpen -> vm.closeLiveCaptureGuide()
             isCrankAmpsOpen -> vm.closeCrankAmpsScreen()
             isVitalSnapshotsOpen -> vm.closeVitalSnapshots()
+            isAndroidAutoOpen -> vm.closeAndroidAuto()
+            isMechObdiumOpen -> vm.closeMechObdium()
+            isVpicGuidesOpen -> vm.closeVpicGuides()
+            isCharmOpen -> vm.closeCharm()
+            isStackHubOpen -> vm.closeStackHub()
+            isVaultOpen -> vm.closeVault()
+            isConnectorHubOpen -> vm.closeConnectorHub()
+            isMasterReportOpen -> vm.closeMasterReport()
+            isAllLibsHubOpen -> vm.closeAllLibsHub()
             isFogVisionOpen -> vm.closeFogVision()
             isCarXRayOpen -> vm.closeCarXRay()
             isPerfHubOpen -> vm.closePerfHub()
@@ -2511,12 +2592,21 @@ private fun FloatingFullScreenPillHost(
     val isPerfHubOpen by vm.isPerfHubOpen.collectAsStateWithLifecycle()
     val isTollMonitorOpen by vm.isTollMonitorOpen.collectAsStateWithLifecycle()
     val isFogVisionOpen by vm.isFogVisionOpen.collectAsStateWithLifecycle()
+    val isAndroidAutoOpen by vm.isAndroidAutoOpen.collectAsStateWithLifecycle()
+    val isMechObdiumOpen by vm.isMechObdiumOpen.collectAsStateWithLifecycle()
+    val isVpicGuidesOpen by vm.isVpicGuidesOpen.collectAsStateWithLifecycle()
+    val isCharmOpen by vm.isCharmOpen.collectAsStateWithLifecycle()
+    val isStackHubOpen by vm.isStackHubOpen.collectAsStateWithLifecycle()
+    val isVaultOpen by vm.isVaultOpen.collectAsStateWithLifecycle()
+    val isConnectorHubOpen by vm.isConnectorHubOpen.collectAsStateWithLifecycle()
+    val isMasterReportOpen by vm.isMasterReportOpen.collectAsStateWithLifecycle()
+    val isAllLibsHubOpen by vm.isAllLibsHubOpen.collectAsStateWithLifecycle()
     val isCarXRayOpen by vm.isCarXRayOpen.collectAsStateWithLifecycle()
     val isVitalSnapshotsOpen by vm.isVitalSnapshotsOpen.collectAsStateWithLifecycle()
     val isCrankAmpsOpen by vm.isCrankAmpsOpen.collectAsStateWithLifecycle()
     // Full-screen dedicated overlays provide their own headers/close controls
     if (!settings.immersiveFullScreen || isScreenLocked || isPerfHubOpen || isTollMonitorOpen ||
-        isFogVisionOpen || isCarXRayOpen || isVitalSnapshotsOpen || isCrankAmpsOpen
+        isFogVisionOpen || isAndroidAutoOpen || isMechObdiumOpen || isVpicGuidesOpen || isCharmOpen || isStackHubOpen || isVaultOpen || isConnectorHubOpen || isMasterReportOpen || isAllLibsHubOpen || isCarXRayOpen || isVitalSnapshotsOpen || isCrankAmpsOpen
     ) return
     com.example.openobd.ui.components.FloatingFullScreenExitPill(
         onLockTouch = vm::lockScreen,
@@ -2925,6 +3015,12 @@ private fun Car3dXRayOverlayHost(vm: MainDiagnosticViewModel) {
                 com.example.openobd.domain.car3d.Car3dDetailTarget.PART_CAMERA -> vm.openPartCamera()
                 com.example.openobd.domain.car3d.Car3dDetailTarget.PACE_GUARD -> vm.openTollMonitor()
                 com.example.openobd.domain.car3d.Car3dDetailTarget.FOG_VISION -> vm.openFogVision()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.ANDROID_AUTO -> vm.openAndroidAuto()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.MECH_OBDIUM -> vm.openMechObdium()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.VPIC_REPAIR -> vm.openVpicGuides()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.CONNECTOR_REPORT -> vm.openConnectorHub()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.MASTER_REPORT -> vm.openMasterReport()
+                com.example.openobd.domain.car3d.Car3dDetailTarget.ALL_LIBS_HUB -> vm.openAllLibsHub()
             }
         },
         onAskAiAboutPart = { part ->
@@ -3000,6 +3096,469 @@ private fun FogVisionOverlayHost(vm: MainDiagnosticViewModel) {
         onSelectWifiCamera = vm::selectFogVisionWifiCamera,
         onToggleFullScreen = vm::toggleImmersiveFullScreen,
         onClose = vm::closeFogVision,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun AndroidAutoOverlayHost(vm: MainDiagnosticViewModel) {
+    val isOpen by vm.isAndroidAutoOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val aaState by vm.androidAutoState.collectAsStateWithLifecycle()
+    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val gpsStatus by vm.gpsStatus.collectAsStateWithLifecycle()
+    val connection by vm.connectionState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(snapshot, gpsStatus.latestFix, connection.state) {
+        vm.syncAndroidAutoSensors()
+    }
+
+    com.example.openobd.ui.androidauto.AndroidAutoHeadUnitScreen(
+        state = aaState,
+        config = settings.androidAutoConfig,
+        onUpdateConfig = vm::updateAndroidAutoConfig,
+        onStartUsbAoap = vm.androidAutoController::startUsbAoap,
+        onRefreshUsb = { vm.androidAutoController.refreshUsbPhones() },
+        onConnectWirelessClient = vm.androidAutoController::connectWirelessClient,
+        onToggleWirelessServer = { vm.androidAutoController.toggleWirelessServer() },
+        onToggleBtRfcomm = vm.androidAutoController::toggleBtRfcommServer,
+        onRunLoopbackTest = vm.androidAutoController::runLoopbackSelfTest,
+        onDisconnect = vm.androidAutoController::disconnect,
+        onAttachSurface = vm.androidAutoController::attachVideoSurface,
+        onDetachSurface = vm.androidAutoController::detachVideoSurface,
+        onSurfaceTouch = vm.androidAutoController::sendSurfaceTouch,
+        onSendKey = vm.androidAutoController::sendKey,
+        onToggleDayNight = vm.androidAutoController::toggleDayNightOverride,
+        onToggleReverseCam = vm.androidAutoController::toggleReverseCam,
+        onImportCert = { uri, pwd ->
+            vm.androidAutoController.importCustomCert(uri, pwd) { res ->
+                res.fold(
+                    onSuccess = { vm.showUiMessage("Imported AA cert: $it") },
+                    onFailure = { vm.showUiMessage("Cert import failed: ${it.message}") },
+                )
+            }
+        },
+        onClearCert = vm.androidAutoController::clearCustomCert,
+        onClearFrameLog = vm.androidAutoController::clearFrameLog,
+        onOpenFogVision = { vm.closeAndroidAuto(); vm.openFogVision() },
+        onOpenPaceGuard = { vm.closeAndroidAuto(); vm.openTollMonitor() },
+        onOpenCarXRay = { vm.closeAndroidAuto(); vm.openCarXRay() },
+        onOpenBattery = { vm.closeAndroidAuto(); vm.openBatteryTester() },
+        onOpenTpms = { vm.closeAndroidAuto(); vm.openTpmsScreen() },
+        onClose = vm::closeAndroidAuto,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun MechObdiumOverlayHost(vm: MainDiagnosticViewModel) {
+    val isOpen by vm.isMechObdiumOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val stats by vm.mechObdiumStats.collectAsStateWithLifecycle()
+    val initialQuery by vm.mechObdiumInitialQuery.collectAsStateWithLifecycle()
+    com.example.openobd.ui.mechobdium.OpenMechanicObdiumScreen(
+        stats = stats,
+        searchDtcs = { q, f -> vm.mechObdiumRepository.searchDtcs(q, f) },
+        searchModelPids = { q -> vm.mechObdiumRepository.searchModelPids(q) },
+        evaluatePidHex = { eq, hex -> vm.mechObdiumRepository.evaluateModelPidHex(eq, hex) },
+        searchPidInfos = { q -> vm.mechObdiumRepository.searchPidInfos(q) },
+        searchReplay = { q, pfx -> vm.mechObdiumRepository.searchReplayEntries(q, pfx) },
+        onImportAllModelPids = vm::importAllObdiumModelPids,
+        onImportSingleModelPid = vm::importObdiumModelPid,
+        onAnalyzeDtc = { code ->
+            vm.closeMechObdium()
+            vm.openMotorsportDtcAnalyzer(code)
+        },
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeMechObdium,
+        initialQuery = initialQuery,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun VpicGuidesOverlayHost(vm: MainDiagnosticViewModel, openExternalUrl: (String) -> Unit) {
+    val isOpen by vm.isVpicGuidesOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.vpicGuidesUiState.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val profile by vm.vehicleProfile.collectAsStateWithLifecycle()
+    val ecuInfo by vm.ecuInfo.collectAsStateWithLifecycle()
+    val defaultVin = profile.vin.ifBlank { ecuInfo?.vinInfo?.vin.orEmpty() }
+    val defaultLabel = listOf(profile.year, profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ")
+    val dtcs by vm.dtcs.collectAsStateWithLifecycle()
+    val manualPdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) vm.importManualUri(uri)
+    }
+    com.example.openobd.ui.vpic.VpicAndRepairGuidesScreen(
+        uiState = uiState,
+        defaultVin = defaultVin,
+        defaultVehicleLabel = defaultLabel,
+        defaultMake = profile.make,
+        defaultYear = profile.year,
+        apiKey = settings.repairGuideApiKey,
+        baseUrl = settings.repairGuideBaseUrl,
+        onDecodeVin = vm::decodeVpicVin,
+        onDecodeWmi = vm::decodeVpicWmi,
+        onGetModels = vm::fetchVpicModels,
+        onApplyToProfile = vm::applyVpicToVehicleProfile,
+        onImportOfflineDb = vm::importVpicOfflineDb,
+        onRemoveOfflineDb = vm::removeVpicOfflineDb,
+        onClearVpicCache = vm::clearVpicCache,
+        onSearchGuides = vm::searchRepairGuides,
+        onOpenGuide = vm::openRepairGuideDetail,
+        onCloseGuide = vm::closeRepairGuideDetail,
+        onClearGuidesCache = vm::clearRepairGuidesCache,
+        onSaveApiConfig = vm::saveRepairGuideApiConfig,
+        onOpenUrl = openExternalUrl,
+        onClose = vm::closeVpicGuides,
+        onImportManualPdf = { manualPdfPicker.launch(arrayOf("application/pdf", "text/plain", "*/*")) },
+        topDtcCode = dtcs.firstOrNull()?.code.orEmpty(),
+        onOpenCharm = vm::openCharm,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun OperationCharmOverlayHost(vm: MainDiagnosticViewModel, openExternalUrl: (String) -> Unit) {
+    val isOpen by vm.isCharmOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.charmUiState.collectAsStateWithLifecycle()
+    val profile by vm.vehicleProfile.collectAsStateWithLifecycle()
+    val detected by vm.detectedVehicle.collectAsStateWithLifecycle()
+    val dtcs by vm.dtcs.collectAsStateWithLifecycle()
+    val label = detected.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+        ?: listOf(profile.year, profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ")
+    com.example.openobd.ui.charm.OperationCharmScreen(
+        uiState = uiState,
+        vehicleLabel = label,
+        topDtcCode = dtcs.firstOrNull()?.code.orEmpty(),
+        onAutoFetch = vm::autoFetchCharm,
+        onSelectMake = vm::selectCharmMake,
+        onSelectYear = vm::selectCharmYear,
+        onSelectTrim = vm::selectCharmTrim,
+        onOpenDocument = vm::openCharmDocument,
+        onCloseDocument = vm::closeCharmDocument,
+        onSaveDocToManuals = vm::saveCharmDocOffline,
+        onClearCache = vm::clearCharmCache,
+        onOpenExternalUrl = openExternalUrl,
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeCharm,
+        onOpenVault = vm::openVault,
+        onOpenImageInVault = vm::openLocalImageInVault,
+        onLoadMoreDiagrams = vm::loadMoreCharmDiagrams,
+        onSelectArchiveSource = vm::selectCharmArchiveSource,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun FederatedStackOverlayHost(vm: MainDiagnosticViewModel, openExternalUrl: (String) -> Unit) {
+    val isOpen by vm.isStackHubOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.stackUiState.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    com.example.openobd.ui.stack.FederatedStackScreen(
+        uiState = uiState,
+        nexarTokenConfigured = settings.nexarAccessToken.isNotBlank(),
+        digikeyConfigured = settings.digikeyClientId.isNotBlank() && settings.digikeyAccessToken.isNotBlank(),
+        savedNexarToken = settings.nexarAccessToken,
+        savedDigikeyClientId = settings.digikeyClientId,
+        savedDigikeyToken = settings.digikeyAccessToken,
+        onRefreshTrace = { p, ic, m -> vm.refreshFederatedTrace(p, ic, m) },
+        onOpenCharmForTwin = vm::openCharmForTwin,
+        onOpenCharm = {
+            vm.closeStackHub()
+            vm.openCharm()
+        },
+        onOpenVpicGuides = {
+            vm.closeStackHub()
+            vm.openVpicGuides()
+        },
+        onOpenOpendbc = {
+            vm.closeStackHub()
+            vm.openOpendbc()
+        },
+        onOpenObdb = {
+            vm.closeStackHub()
+            vm.openObdbBrowser()
+        },
+        onOpenAllLibsHub = {
+            vm.closeStackHub()
+            vm.openAllLibsHub()
+        },
+        onFetchMaterial = vm::fetchPubChemMaterial,
+        onClearCache = vm::clearStackCache,
+        onLookupNexar = vm::lookupElectronicPartNexar,
+        onLookupDigiKey = vm::lookupElectronicPartDigiKey,
+        onSaveApiKeys = vm::saveStackApiKeys,
+        onOpenExternalUrl = openExternalUrl,
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeStackHub,
+        onOpenVault = vm::openVault,
+        onOpenImageInVault = vm::openLocalImageInVault,
+        onDownloadDatasheetPdf = vm::downloadDatasheetPdfToVault,
+        onPullOvcsDbc = vm::pullOvcsIboosterDbc,
+        onSelectPriority = vm::selectStackPriority,
+        onSyncDb = { vm.refreshFederatedTrace() },
+        onExportDb = { vm.exportFederatedSqliteDb() },
+        onAddUserOemLink = vm::addUserOemIcLink,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun AssetVaultOverlayHost(vm: MainDiagnosticViewModel) {
+    val isOpen by vm.isVaultOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.vaultUiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) vm.importAssetIntoVault(uri, sourceSite = "Imported File", openAfter = true)
+    }
+    com.example.openobd.ui.vault.OfflineAssetVaultScreen(
+        uiState = uiState,
+        resolveFile = { vm.assetVaultRepository.resolveAssetFile(it) },
+        onSelectAsset = vm::selectVaultAsset,
+        onFilterKind = vm::setVaultFilter,
+        onImportFile = { picker.launch(arrayOf("application/pdf", "image/*", "text/plain", "application/octet-stream", "*/*")) },
+        onShareAsset = { asset ->
+            val file = vm.assetVaultRepository.resolveAssetFile(asset)
+            if (file.exists()) {
+                runCatching {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file,
+                    )
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = asset.mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share ${asset.title}"))
+                }.onFailure {
+                    vm.showUiMessage("Unable to share: ${it.message}")
+                }
+            }
+        },
+        onDeleteAsset = vm::deleteVaultAsset,
+        onClearAll = vm::clearVaultAssets,
+        onClose = vm::closeVault,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun ConnectorHubOverlayHost(vm: MainDiagnosticViewModel) {
+    val isOpen by vm.isConnectorHubOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.collatedReportUiState.collectAsStateWithLifecycle()
+    val profile by vm.vehicleProfile.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val defaultQuery = listOf(profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ")
+    com.example.openobd.ui.connectors.ConnectorLibsReportScreen(
+        uiState = uiState,
+        defaultVehicleQuery = defaultQuery,
+        onRefreshReport = vm::refreshCollatedReport,
+        onSearchWal33d = vm::searchWal33dDtcs,
+        onSearchGor3a = vm::searchGor3aEngines,
+        onSearchMeterApp = vm::searchMeterAppVehicles,
+        onApplyWeightToDyno = vm::applyGor3aWeightToDyno,
+        onAnalyzeDtc = { code ->
+            vm.closeConnectorHub()
+            vm.openMotorsportDtcAnalyzer(code)
+        },
+        onOpenModuleLink = { target, arg ->
+            val qBrand = arg.trim()
+            vm.closeConnectorHub()
+            when (target) {
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_VEHICLES ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_RECALLS ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.RECALLS, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_ECUS ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.EV_ECUS, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_SERVICE ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.SERVICE, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.OBDB_BROWSER -> vm.openObdbBrowser()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.OPENDBC -> vm.openOpendbc(dbcName = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.HONDA_HDS -> vm.openHondaSuite(initialQuery = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.MECH_OBDIUM -> vm.openMechObdium(initialQuery = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VPIC_GUIDES -> vm.openVpicGuides()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.MASTER_REPORT -> vm.openMasterReport()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CAR_3D -> vm.openCarXRay()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VEHICLE_360 -> vm.openVehicle360()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.ONE_CLICK -> vm.openOneClickDiagnosis(autoStart = false)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VITAL_SNAPSHOTS -> vm.openVitalSnapshots()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CRANK_AMPS -> vm.openCrankAmpsScreen()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.DYNO -> vm.openDynoScreen()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.RACE_ENGINEER -> vm.openMotorsportDtcAnalyzer(arg)
+            }
+        },
+        onShareReport = { md ->
+            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "OpenOBD AI Collated Vehicle Report")
+                putExtra(android.content.Intent.EXTRA_TEXT, md)
+            }
+            runCatching {
+                context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Collated Report"))
+            }.onFailure {
+                vm.showUiMessage("No share app available — use Copy MD instead.")
+            }
+        },
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeConnectorHub,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun AllLibsHubOverlayHost(vm: MainDiagnosticViewModel, openExternalUrl: (String) -> Unit) {
+    val isOpen by vm.isAllLibsHubOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.allLibsHubUiState.collectAsStateWithLifecycle()
+    val connection by vm.connectionState.collectAsStateWithLifecycle()
+    val lockState by vm.lockState.collectAsStateWithLifecycle()
+    val profile by vm.vehicleProfile.collectAsStateWithLifecycle()
+    val detected by vm.detectedVehicle.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val manualPdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) vm.importManualUri(uri)
+    }
+    val isConnected = connection.state == com.example.openobd.domain.transport.ConnectionState.CONNECTED
+    val isSim = connection.activeDevice?.transportType == com.example.openobd.domain.transport.TransportType.SIMULATOR
+    val vehLabel = detected.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+        ?: listOf(profile.year, profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle" }
+    com.example.openobd.ui.unified.AllLibsUnifiedHubScreen(
+        uiState = uiState,
+        vehicleLabel = vehLabel,
+        isConnected = isConnected,
+        isSimulator = isSim,
+        dtcClearLocked = lockState.dtcClearLocked,
+        onToggleLib = vm::toggleUnifiedLib,
+        onApplyPreset = vm::applyUnifiedPreset,
+        onRunSelected = vm::runAllLibsUnifiedCheck,
+        onCancelRun = vm::cancelAllLibsRun,
+        onToggleCleanupOption = vm::toggleUnifiedCleanupOption,
+        onToggleDtcClearLock = vm::setDtcClearLocked,
+        onRunSmartCleanup = vm::runSmartUnifiedCleanup,
+        onApplyWeightToDyno = vm::applyGor3aWeightToDyno,
+        onSaveBackupReport = vm::saveRepairManualOffline,
+        onOpenTarget = { target, arg ->
+            val qBrand = arg.trim()
+            vm.closeAllLibsHub()
+            when (target) {
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_VEHICLES ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.VEHICLES, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_RECALLS ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.RECALLS, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_ECUS ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.EV_ECUS, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CARUSPEX_SERVICE ->
+                    vm.openCaruspex(com.example.openobd.ui.caruspex.CaruspexTab.SERVICE, query = qBrand, brand = qBrand)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.OBDB_BROWSER -> vm.openObdbBrowser()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.OPENDBC -> vm.openOpendbc(dbcName = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.HONDA_HDS -> vm.openHondaSuite(initialQuery = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.MECH_OBDIUM -> vm.openMechObdium(initialQuery = arg)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VPIC_GUIDES -> vm.openVpicGuides()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.MASTER_REPORT -> vm.openMasterReport()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CAR_3D -> vm.openCarXRay()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VEHICLE_360 -> vm.openVehicle360()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.ONE_CLICK -> vm.openOneClickDiagnosis(autoStart = false)
+                com.example.openobd.domain.connectors.CollatedModuleTarget.VITAL_SNAPSHOTS -> vm.openVitalSnapshots()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.CRANK_AMPS -> vm.openCrankAmpsScreen()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.DYNO -> vm.openDynoScreen()
+                com.example.openobd.domain.connectors.CollatedModuleTarget.RACE_ENGINEER -> vm.openMotorsportDtcAnalyzer(arg)
+            }
+        },
+        onShareMarkdown = { subject, md ->
+            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+                putExtra(android.content.Intent.EXTRA_TEXT, md)
+            }
+            runCatching {
+                context.startActivity(android.content.Intent.createChooser(sendIntent, subject))
+            }.onFailure {
+                vm.showUiMessage("No share app available — use Copy MD instead.")
+            }
+        },
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeAllLibsHub,
+        onOpenExternalUrl = openExternalUrl,
+        onImportManualPdf = { manualPdfPicker.launch(arrayOf("application/pdf", "text/plain", "*/*")) },
+        onOpenCharm = vm::openCharm,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun MasterReportOverlayHost(vm: MainDiagnosticViewModel) {
+    val isOpen by vm.isMasterReportOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.masterReportUiState.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    com.example.openobd.ui.masterreport.MasterRegressiveReportScreen(
+        uiState = uiState,
+        onRefresh = vm::refreshMasterRegressiveReport,
+        onFetchDiyGuides = vm::fetchDiyGuidesForManual,
+        onSaveManual = vm::saveRepairManualOffline,
+        onDeleteManual = vm::deleteSavedRepairManual,
+        onSearchObdex = vm::searchObdexDtcs,
+        onLoadObdexDetail = vm::loadObdexDetail,
+        onOpen3dCar = {
+            vm.closeMasterReport()
+            vm.openCarXRay()
+        },
+        onOpenVpicGuides = {
+            vm.closeMasterReport()
+            vm.openVpicGuides()
+        },
+        onAnalyzeDtc = { code ->
+            vm.closeMasterReport()
+            vm.openMotorsportDtcAnalyzer(code)
+        },
+        onShareMarkdown = { subject, md ->
+            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+                putExtra(android.content.Intent.EXTRA_TEXT, md)
+            }
+            runCatching {
+                context.startActivity(android.content.Intent.createChooser(sendIntent, subject))
+            }.onFailure {
+                vm.showUiMessage("No share app available — use Copy MD instead.")
+            }
+        },
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeMasterReport,
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),

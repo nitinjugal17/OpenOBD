@@ -581,9 +581,9 @@ class Car3dXRayTest {
             oneClickSummary = "12/14 checks passed",
             caruspexEngineText = "J30A",
         )
-        assertEquals(9, libs.size)
+        assertEquals(14, libs.size)
         assertEquals(9, libs.count { it.status == com.example.openobd.domain.car3d.InternalLibStatus.ACTIVE })
-        assertEquals(20, hub.ALL_APP_MODULES.size)
+        assertEquals(26, hub.ALL_APP_MODULES.size)
         val engPart = liveScene.partById(Car3dPartId.ENGINE_BLOCK)
         assertNotNull(engPart)
         assertEquals(3, engPart?.let { hub.guideStepsForPart(it, liveScene, null).size })

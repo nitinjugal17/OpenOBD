@@ -120,6 +120,7 @@ fun DtcDatabaseScreen(
     onOpenHondaSuite: (String) -> Unit = {},
     onOpenCaruspexDtc: (String) -> Unit = {},
     onOpenMotorsportDtc: (String) -> Unit = {},
+    onOpenMechObdium: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit,
     onShareEntry: (DtcEntry, DtcAiRepairAdvice?) -> Unit,
     onAskAi: (String, String) -> Unit,
@@ -346,6 +347,28 @@ fun DtcDatabaseScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Caruspex Safety & Triage: 16,121 DTCs (Offline)",
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onOpenMechObdium(query) },
+                            border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dtc_db_open_mech_obdium"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = TelemetryEmerald,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Open-Mechanic & OBDium: 4,730 DTCs + 127 GME PIDs",
                                 color = PureWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

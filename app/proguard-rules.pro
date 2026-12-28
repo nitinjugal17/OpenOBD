@@ -1,6 +1,14 @@
 # OpenOBD AI R8 / ProGuard Release Rules
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+-allowaccessmodification
+-repackageclasses ''
+
+# Strip verbose/debug logs in release & R8 builds (reduces reverse-engineering clues)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
 
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod

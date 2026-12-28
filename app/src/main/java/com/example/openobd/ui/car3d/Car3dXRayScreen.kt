@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -183,7 +184,7 @@ fun Car3dXRayScreen(
     }
 
     var viewportMode by remember { mutableStateOf(CarViewportMode.ORBIT_3D) }
-    var turntableYaw by remember { mutableStateOf(45f) }
+    var turntableYaw by remember { mutableFloatStateOf(45f) }
     var isTopDown by remember { mutableStateOf(false) }
     var focusRequestToken by remember { mutableIntStateOf(0) }
     var showGuideBanner by remember { mutableStateOf(true) }

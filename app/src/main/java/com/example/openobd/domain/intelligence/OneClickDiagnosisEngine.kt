@@ -2,6 +2,7 @@ package com.example.openobd.domain.intelligence
 
 import com.example.openobd.data.caruspex.CaruspexRepository
 import com.example.openobd.data.honda.HondaDatabaseStore
+import com.example.openobd.data.mechobdium.OpenMechanicObdiumRepository
 import com.example.openobd.data.obdb.ObdbRepository
 import com.example.openobd.data.opendbc.OpendbcRepository
 import com.example.openobd.domain.acoustics.FindingSeverity
@@ -74,6 +75,9 @@ object OneClickDiagnosisEngine {
         hondaDatabaseStore: HondaDatabaseStore? = null,
         obdbRepository: ObdbRepository? = null,
         opendbcRepository: OpendbcRepository? = null,
+        mechObdiumRepository: OpenMechanicObdiumRepository? = null,
+        connectorLibsRepository: com.example.openobd.data.connectors.ConnectorLibsRepository? = null,
+        obdexRepository: com.example.openobd.data.obdex.ObdexRepository? = null,
         onProgress: (OneClickDiagnosisReport) -> Unit = {},
     ): OneClickDiagnosisReport {
         val startedMs = System.currentTimeMillis()
@@ -292,6 +296,22 @@ object OneClickDiagnosisEngine {
             }
             val uniqueCodes = dtcs.map { it.code.uppercase(Locale.US) }.distinct()
             val coreMatched = uniqueCodes.count { DtcDatabase.lookupBest(it) != null }
+            if (mechObdiumRepository != null) safeCall { mechObdiumRepository.ensureLoaded() }
+            if (connectorLibsRepository != null) safeCall { connectorLibsRepository.ensureLoaded() }
+            if (obdexRepository != null) safeCall { obdexRepository.ensureLoaded() }
+            val moMatched = uniqueCodes.count { mechObdiumRepository?.lookupDtc(it) != null }
+            val walMatched = uniqueCodes.count { connectorLibsRepository?.lookupWal33d(it, makeHint) != null }
+            val obdexMatched = uniqueCodes.count { obdexRepository?.lookupIndex(it) != null }
+            val obdexLimp = uniqueCodes.filter { obdexRepository?.lookupIndex(it)?.limpModePossible == true }
+            val obdexPidOut = obdexRepository?.let { repo ->
+                com.example.openobd.domain.obdex.ObdexMapper.validateLiveSnapshot(liveSnap, repo.pidSpecsMap()).count { !it.inRange }
+            } ?: 0
+            val walDivergent = uniqueCodes.filter {
+                connectorLibsRepository?.lookupWal33d(it, makeHint)?.hasManufacturerDivergence == true
+            }
+            val moCritical = uniqueCodes.filter {
+                mechObdiumRepository?.lookupOpenMechanic(it)?.severity == "critical"
+            }
             val s = liveSnap
             val anomCount = input.anomalyTitles.size
             val hotCoolant = s?.coolantTempC != null && s.coolantTempC >= 105.0
@@ -335,7 +355,11 @@ object OneClickDiagnosisEngine {
                 } else {
                     add("No live OBD snapshot — connect a real OBD-II adapter for live vehicle PID polling.")
                 }
-                add("DTCs: ${uniqueCodes.size} unique (${coreMatched} matched in Core DB)" + if (uniqueCodes.isNotEmpty()) ": ${uniqueCodes.take(6).joinToString(", ")}" else "")
+                add("DTCs: ${uniqueCodes.size} unique ($coreMatched Core · $moMatched Open-Mech/OBDium · $walMatched Wal33D · $obdexMatched OBDex)" + if (uniqueCodes.isNotEmpty()) ": ${uniqueCodes.take(6).joinToString(", ")}" else "")
+                if (obdexLimp.isNotEmpty()) add("OBDex LIMP-MODE risk: ${obdexLimp.joinToString(", ")}")
+                if (obdexPidOut > 0) add("OBDex Live PID range check: $obdexPidOut sensor(s) out of Mode-01 spec bounds!")
+                if (walDivergent.isNotEmpty()) add("Wal33D OEM-divergent code(s): ${walDivergent.joinToString(", ")} — verify exact make meaning.")
+                if (moCritical.isNotEmpty()) add("Open-Mechanic CRITICAL: ${moCritical.joinToString(", ")}")
                 if (anomCount > 0) add("Active anomalies ($anomCount): ${input.anomalyTitles.take(3).joinToString("; ")}")
                 if (input.isMilFlashing) add("⚠ FLASHING MIL active — stop hard throttle immediately!")
             }
@@ -1140,6 +1164,9 @@ object OneClickDiagnosisEngine {
                         hondaDatabaseStore = hondaDatabaseStore,
                         obdbRepository = obdbRepository,
                         opendbcRepository = opendbcRepository,
+                        mechObdiumRepository = mechObdiumRepository,
+                        connectorLibsRepository = connectorLibsRepository,
+                        obdexRepository = obdexRepository,
                     )
                 }
             } else null
@@ -1160,6 +1187,22 @@ object OneClickDiagnosisEngine {
                 }
                 add("Manuals RAG: ${manualQuotes.size} excerpt(s) from ${input.manualChunks.size} indexed chunk(s)")
                 manualQuotes.take(2).forEach { add("Manual: $it") }
+                mechObdiumRepository?.let { repo ->
+                    val st = repo.stats()
+                    add("Open-Mechanic + OBDium: ${st.openMechanicDtcCount} severity/category DTCs + ${st.obdiumDtcCount} OBDium DTCs (${st.unionUniqueDtcCount} unique), ${st.obdiumModelPidCount} GME Mode-22 PIDs, ${st.obdiumReplayFrameCount} replay frames.")
+                }
+                connectorLibsRepository?.let { repo ->
+                    val cst = repo.stats()
+                    val gHit = repo.findGor3aEngines(makeHint, modelHint, modelYear, limit = 1).firstOrNull()
+                    val mHit = repo.matchMeterApp(makeHint, modelHint, modelYear, limit = 1).firstOrNull()
+                    add("Collated 3-Lib (Wal33D/gor3a/MeterApp): ${cst.wal33dRowCount} OEM DTC rows · ${cst.gor3aEngineCount} engine specs · ${cst.meterAppExpandedRowCount} global model-years" +
+                        (gHit?.let { " · Matched ${it.powerHp ?: "?"}HP/${it.curbWeightKg ?: "?"}kg" } ?: "") +
+                        (mHit?.let { " · Class: ${it.vehicleTypeName}" } ?: ""))
+                }
+                obdexRepository?.let { repo ->
+                    val ox = repo.stats()
+                    add("OBDex CC0: ${ox.totalCodes} reviewed DTCs (${ox.diyCodes} DIY OK, ${ox.limpCodes} limp-mode) & ${ox.pidCount} Mode-01/09 PID range specs.")
+                }
                 add("Saved External AI results: ${matchingSavedAi.size}" + (matchingSavedAi.firstOrNull()?.let { " (latest: ${it.parsed.headline.take(60)})" } ?: ""))
             }
             actions.add(

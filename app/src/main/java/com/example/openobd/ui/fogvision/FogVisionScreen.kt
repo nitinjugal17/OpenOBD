@@ -94,6 +94,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -200,7 +201,7 @@ fun FogVisionScreen(
 
     var sourceMode by remember { mutableStateOf(FogVisionSourceMode.SAMPLE_ROAD) }
     var compareEnabled by remember { mutableStateOf(false) }
-    var splitPos by remember(config.split) { mutableStateOf(config.split) }
+    var splitPos by remember(config.split) { mutableFloatStateOf(config.split) }
     var uiVisible by remember { mutableStateOf(true) }
     var showMountBar by remember { mutableStateOf(false) }
     var showInputDialog by remember { mutableStateOf(false) }

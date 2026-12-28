@@ -7,4 +7,5 @@
     <cache-path name="fog_vision_snapshots" path="fog_vision_snapshots/" />
     <cache-path name="vital_exports" path="vital_exports/" />
     <cache-path name="electrical_exports" path="electrical_exports/" />
+    <files-path name="asset_vault" path="asset_vault/files/" />
 </paths>

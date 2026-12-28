@@ -2,6 +2,7 @@ package com.example.openobd.domain.dtc
 
 import com.example.openobd.data.caruspex.CaruspexRepository
 import com.example.openobd.data.honda.HondaDatabaseStore
+import com.example.openobd.data.mechobdium.OpenMechanicObdiumRepository
 import com.example.openobd.data.obdb.ObdbRepository
 import com.example.openobd.data.opendbc.OpendbcRepository
 import com.example.openobd.domain.anomaly.VehicleHealthSnapshot
@@ -38,6 +39,9 @@ object MotorsportDtcAnalyst {
         hondaDatabaseStore: HondaDatabaseStore? = null,
         obdbRepository: ObdbRepository? = null,
         opendbcRepository: OpendbcRepository? = null,
+        mechObdiumRepository: OpenMechanicObdiumRepository? = null,
+        connectorLibsRepository: com.example.openobd.data.connectors.ConnectorLibsRepository? = null,
+        obdexRepository: com.example.openobd.data.obdex.ObdexRepository? = null,
     ): MotorsportDtcReport {
         val code = rawCode.trim().uppercase(Locale.US)
         val (makeHint, modelPart) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(vehicleLabel)
@@ -107,14 +111,67 @@ object MotorsportDtcAnalyst {
             }
         }
 
+        // 3b. Open-Mechanic (522 severity+category DTCs, MIT) + OBDium (4,655 DTCs + J2012 offline explainer, GPL-3.0)
+        val mechSynced = if (mechObdiumRepository != null && code.isNotEmpty()) {
+            runCatching {
+                mechObdiumRepository.ensureLoaded()
+                mechObdiumRepository.lookupDtc(code)
+            }.getOrNull()
+        } else null
+        val obdiumExplain = mechSynced?.offlineExplanation
+            ?: com.example.openobd.domain.mechobdium.ObdiumOfflineExplainer.explainCodeStructure(code)
+        mechSynced?.openMechanic?.let { om ->
+            badges.add(LocalLibSourceBadge("Open-Mech", 1, "${om.severity} · ${om.category}"))
+        }
+        mechSynced?.obdiumDescription?.let { obDesc ->
+            badges.add(LocalLibSourceBadge("OBDium", 1, obDesc.take(36)))
+        }
+
+        // 3c. Wal33D/dtc-database (18,655 OEM-aware rows, 33 brands, MIT)
+        val wal33dMatch = if (connectorLibsRepository != null && code.isNotEmpty()) {
+            runCatching {
+                connectorLibsRepository.ensureLoaded()
+                connectorLibsRepository.lookupWal33d(code, makeHint)
+            }.getOrNull()
+        } else null
+        wal33dMatch?.bestEntry?.let { bestWal ->
+            badges.add(
+                LocalLibSourceBadge(
+                    "Wal33D",
+                    wal33dMatch.allMatches.size,
+                    if (wal33dMatch.hasManufacturerDivergence) "${bestWal.manufacturer} (OEM diverges)" else bestWal.manufacturer,
+                )
+            )
+        }
+
+        // 3d. foerbsnavi/OBDex (9,533 CC0 enriched DTCs: causes, symptoms, DIY, cost, hours, limp-mode!)
+        val obdexDetail = if (obdexRepository != null && code.isNotEmpty()) {
+            runCatching { obdexRepository.lookupDetail(code) }.getOrNull()
+        } else null
+        obdexDetail?.let { od ->
+            badges.add(
+                LocalLibSourceBadge(
+                    "OBDex CC0",
+                    1,
+                    od.index.repairBadge.ifBlank { od.index.categoryLabel },
+                )
+            )
+        }
+
         // Determine keywords for OBDb + opendbc + Manual cross-checks
         val officialTitle = cpxDtc?.description?.takeIf { it.isNotBlank() }
+            ?: obdexDetail?.index?.title?.takeIf { it.isNotBlank() }
             ?: coreEntry?.title?.takeIf { it.isNotBlank() }
             ?: hondaSummary.substringAfter(" — ", "").takeIf { it.isNotBlank() }
+            ?: wal33dMatch?.oemExact?.description?.takeIf { it.isNotBlank() }
+            ?: mechSynced?.title?.takeIf { it.isNotBlank() }
+            ?: wal33dMatch?.generic?.description?.takeIf { it.isNotBlank() }
             ?: coreStruct?.let { "${it.categoryLabel} · ${it.subsystemLabel}" }
             ?: "Fault code $code"
         val systemLabel = cpxDtc?.systemName?.takeIf { it.isNotBlank() }
             ?: coreEntry?.system?.takeIf { it.isNotBlank() }
+            ?: mechSynced?.category?.replaceFirstChar { it.uppercase(Locale.US) }?.takeIf { it.isNotBlank() }
+            ?: obdiumExplain?.system?.takeIf { it.isNotBlank() }
             ?: coreStruct?.subsystemLabel
             ?: "Powertrain"
         val domainKeywords = buildDomainKeywords(code, "$officialTitle $systemLabel")
@@ -214,20 +271,40 @@ object MotorsportDtcAnalyst {
         }
 
         // 6. Active DTC correlation + Live Telemetry evidence
-        val correlations = correlateActiveDtcs(code, activeDtcs)
+        val correlations = correlateActiveDtcs(code, activeDtcs).toMutableList()
+        if (wal33dMatch?.hasManufacturerDivergence == true) {
+            val samples = wal33dMatch.allMatches
+                .filter { !it.isGeneric && it.manufacturer != "OTHER" }
+                .distinctBy { it.description.lowercase(Locale.US) }
+                .take(3)
+                .joinToString(" | ") { "${it.manufacturer}: ${it.description.take(48)}" }
+            correlations.add(0, "Wal33D OEM Divergence: $code carries different meanings by brand — $samples")
+        }
         val telemetryEvidence = evaluateLiveTelemetry(code, snapshot)
         if (telemetryEvidence.isNotEmpty()) {
             badges.add(LocalLibSourceBadge("Live Data", telemetryEvidence.size, "Snapshot checked"))
         }
 
-        // Severity & Pit-Wall Flag
+        // Severity & Pit-Wall Flag (conservatively escalated with Open-Mechanic severity)
         val isMisfire = code.startsWith("P030")
-        val baseSev = cpxDtc?.severity ?: when {
+        val omSevFloor = when (mechSynced?.openMechanic?.severity?.lowercase(Locale.US)) {
+            "do_not_drive" -> 4
+            "critical" -> 3
+            "warning" -> 2
+            "info" -> 1
+            else -> 0
+        }
+        val rawBaseSev = cpxDtc?.severity ?: when {
             code.startsWith("B00") || code.startsWith("P0300") -> 3
             code.startsWith("P0217") || code.startsWith("P0524") -> 4
             code.startsWith("P0420") -> 1
             else -> 2
         }
+        val baseSev = maxOf(
+            rawBaseSev,
+            omSevFloor,
+            if (obdexDetail?.index?.limpModePossible == true) 3 else 0,
+        )
         val promoted = (isMilFlashing && isMisfire) || (hasRedWarningLight && baseSev >= 3)
         val effectiveSev = if (promoted) 4 else baseSev
         val flag = when {
@@ -241,7 +318,7 @@ object MotorsportDtcAnalyst {
         val fixes = buildRankedFixes(
             code = code,
             profile = profile,
-            cpxCauses = cpxDtc?.detail?.causes.orEmpty(),
+            cpxCauses = cpxDtc?.detail?.causes.orEmpty() + obdexDetail?.causes?.map { "${it.label} (${it.likelihood})" }.orEmpty(),
             coreCauses = coreEntry?.commonCauses.orEmpty(),
             hondaHelp = hondaHelpExcerpt,
             correlations = correlations,

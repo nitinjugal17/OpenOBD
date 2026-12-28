@@ -213,6 +213,18 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     )
     val deviceAiCapabilities: StateFlow<DeviceAiCapabilities> = _deviceAiCapabilities.asStateFlow()
 
+    private val _integrityReport = MutableStateFlow(
+        com.example.openobd.data.security.AppIntegrityGuard.inspect(application)
+    )
+    val integrityReport: StateFlow<com.example.openobd.domain.security.IntegrityReport> =
+        _integrityReport.asStateFlow()
+
+    fun refreshIntegrityReport(): com.example.openobd.domain.security.IntegrityReport {
+        val updated = com.example.openobd.data.security.AppIntegrityGuard.inspect(getApplication())
+        _integrityReport.value = updated
+        return updated
+    }
+
     init {
         localEngine.refreshFileMetadata()
     }
@@ -313,6 +325,70 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     val isCarXRayOpen: StateFlow<Boolean> = _isCarXRayOpen.asStateFlow()
     private val _isFogVisionOpen = MutableStateFlow(false)
     val isFogVisionOpen: StateFlow<Boolean> = _isFogVisionOpen.asStateFlow()
+    private val _isAndroidAutoOpen = MutableStateFlow(false)
+    val isAndroidAutoOpen: StateFlow<Boolean> = _isAndroidAutoOpen.asStateFlow()
+    val androidAutoController = com.example.openobd.data.androidauto.AndroidAutoController(application) {
+        settingsRepository.settings.value.androidAutoConfig
+    }
+    val androidAutoState: StateFlow<com.example.openobd.domain.androidauto.AaHeadUnitState> = androidAutoController.state
+    val mechObdiumRepository = com.example.openobd.data.mechobdium.OpenMechanicObdiumRepository(application)
+    private val _isMechObdiumOpen = MutableStateFlow(false)
+    val isMechObdiumOpen: StateFlow<Boolean> = _isMechObdiumOpen.asStateFlow()
+    private val _mechObdiumInitialQuery = MutableStateFlow("")
+    val mechObdiumInitialQuery: StateFlow<String> = _mechObdiumInitialQuery.asStateFlow()
+    private val _mechObdiumStats = MutableStateFlow(
+        com.example.openobd.domain.mechobdium.MechObdiumCoverageStats(0, 0, 0, 0, 0, 0),
+    )
+    val mechObdiumStats: StateFlow<com.example.openobd.domain.mechobdium.MechObdiumCoverageStats> = _mechObdiumStats.asStateFlow()
+    val nhtsaVpicRepository = com.example.openobd.data.vpic.NhtsaVpicRepository(application)
+    val repairGuideRepository = com.example.openobd.data.vpic.RepairGuideRepository(
+        context = application,
+        apiKeyProvider = { settingsRepository.settings.value.repairGuideApiKey },
+        baseUrlProvider = { settingsRepository.settings.value.repairGuideBaseUrl },
+    )
+    private val _isVpicGuidesOpen = MutableStateFlow(false)
+    val isVpicGuidesOpen: StateFlow<Boolean> = _isVpicGuidesOpen.asStateFlow()
+    private val _vpicGuidesUiState = MutableStateFlow(com.example.openobd.ui.vpic.VpicAndGuidesUiState())
+    val vpicGuidesUiState: StateFlow<com.example.openobd.ui.vpic.VpicAndGuidesUiState> = _vpicGuidesUiState.asStateFlow()
+    val connectorLibsRepository = com.example.openobd.data.connectors.ConnectorLibsRepository(application)
+    private var collatedReportJob: Job? = null
+    private val _isConnectorHubOpen = MutableStateFlow(false)
+    val isConnectorHubOpen: StateFlow<Boolean> = _isConnectorHubOpen.asStateFlow()
+    private val _collatedReportUiState = MutableStateFlow(com.example.openobd.ui.connectors.CollatedReportUiState())
+    val collatedReportUiState: StateFlow<com.example.openobd.ui.connectors.CollatedReportUiState> = _collatedReportUiState.asStateFlow()
+    val obdexRepository = com.example.openobd.data.obdex.ObdexRepository(application)
+    private val repairManualStore = com.example.openobd.data.masterreport.RepairManualStore(application)
+    private var masterReportJob: Job? = null
+    private val _isMasterReportOpen = MutableStateFlow(false)
+    val isMasterReportOpen: StateFlow<Boolean> = _isMasterReportOpen.asStateFlow()
+    private val _masterReportUiState = MutableStateFlow(com.example.openobd.ui.masterreport.MasterReportUiState())
+    val masterReportUiState: StateFlow<com.example.openobd.ui.masterreport.MasterReportUiState> = _masterReportUiState.asStateFlow()
+    private var allLibsHubJob: Job? = null
+    private var allLibsCleanupJob: Job? = null
+    private val _isAllLibsHubOpen = MutableStateFlow(false)
+    val isAllLibsHubOpen: StateFlow<Boolean> = _isAllLibsHubOpen.asStateFlow()
+    private val _allLibsHubUiState = MutableStateFlow(com.example.openobd.ui.unified.AllLibsHubUiState())
+    val allLibsHubUiState: StateFlow<com.example.openobd.ui.unified.AllLibsHubUiState> = _allLibsHubUiState.asStateFlow()
+    val operationCharmRepository = com.example.openobd.data.charm.OperationCharmRepository(application)
+    private var charmJob: Job? = null
+    private val _isCharmOpen = MutableStateFlow(false)
+    val isCharmOpen: StateFlow<Boolean> = _isCharmOpen.asStateFlow()
+    private val _charmUiState = MutableStateFlow(com.example.openobd.domain.charm.CharmUiState())
+    val charmUiState: StateFlow<com.example.openobd.domain.charm.CharmUiState> = _charmUiState.asStateFlow()
+    val federatedStackRepository = com.example.openobd.data.stack.FederatedStackRepository(application)
+    private var stackTraceJob: Job? = null
+    private var stackApiJob: Job? = null
+    private val _isStackHubOpen = MutableStateFlow(false)
+    val isStackHubOpen: StateFlow<Boolean> = _isStackHubOpen.asStateFlow()
+    private val _stackUiState = MutableStateFlow(com.example.openobd.domain.stack.StackUiState())
+    val stackUiState: StateFlow<com.example.openobd.domain.stack.StackUiState> = _stackUiState.asStateFlow()
+    val assetVaultRepository = com.example.openobd.data.vault.OfflineAssetVaultRepository(application)
+    val federatedDb = com.example.openobd.data.stack.FederatedSqliteDatabase(application)
+    private var vaultJob: Job? = null
+    private val _isVaultOpen = MutableStateFlow(false)
+    val isVaultOpen: StateFlow<Boolean> = _isVaultOpen.asStateFlow()
+    private val _vaultUiState = MutableStateFlow(com.example.openobd.domain.vault.VaultUiState())
+    val vaultUiState: StateFlow<com.example.openobd.domain.vault.VaultUiState> = _vaultUiState.asStateFlow()
     private val vitalSnapshotController = com.example.openobd.data.vitals.VitalSnapshotController(application, repository)
     val vitalRecorderState: StateFlow<com.example.openobd.data.vitals.VitalRecorderLiveState> = vitalSnapshotController.liveState
     val vitalTrips: StateFlow<List<com.example.openobd.domain.vitals.VitalTripRecord>> =
@@ -1243,6 +1319,16 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             _uiMessages.tryEmit("USB BT adapter detected: ${btMatch.second.displayName} — open TPMS → Debug HUD → Guide & USB BT.")
             return
         }
+        val isAoapOrPhone = attachedDev != null && com.example.openobd.domain.androidauto.AoapProtocol.isAoapDevice(
+            attachedDev.vendorId,
+            attachedDev.productId,
+        )
+        if (isAoapOrPhone && settingsRepository.settings.value.androidAutoConfig.autoLaunchOnUsb) {
+            _isAndroidAutoOpen.value = true
+            androidAutoController.onUsbDeviceAttached(deviceName)
+            _uiMessages.tryEmit("Android Auto AOAP phone detected — launching Head Unit.")
+            return
+        }
         if (!liveReal) {
             _currentTab.value = AppTab.SCANNER
         }
@@ -1708,6 +1794,25 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             } else _batteryUiState.value.connectionStatus,
         )
         _tpmsUiState.value = _tpmsUiState.value.copy(obdProbeResult = null)
+        collatedReportJob?.cancel()
+        collatedReportJob = null
+        masterReportJob?.cancel()
+        masterReportJob = null
+        _collatedReportUiState.value = _collatedReportUiState.value.copy(isLoading = false, report = null, error = null)
+        _masterReportUiState.value = _masterReportUiState.value.copy(isLoading = false, report = null, error = null)
+        allLibsHubJob?.cancel()
+        allLibsHubJob = null
+        allLibsCleanupJob?.cancel()
+        allLibsCleanupJob = null
+        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(isRunning = false, isRunningCleanup = false, report = null, cleanupReport = null, cleanupSteps = emptyList(), error = null)
+        charmJob?.cancel()
+        charmJob = null
+        _charmUiState.value = _charmUiState.value.copy(isLoading = false, isLoadingDoc = false, statusText = "", match = null, selectedDoc = null, error = null, lastHttpBlocked = false)
+        stackTraceJob?.cancel()
+        stackTraceJob = null
+        stackApiJob?.cancel()
+        stackApiJob = null
+        _stackUiState.value = _stackUiState.value.copy(isLoadingTrace = false, isLoadingMaterial = false, isLoadingPartApi = false, trace = null, partQuotes = emptyList(), partApiStatus = "", error = null)
     }
 
     fun connectToDevice(device: ObdDevice) {
@@ -3089,6 +3194,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                         hondaDatabaseStore = hondaDatabaseStore,
                         obdbRepository = obdbRepository,
                         opendbcRepository = opendbcRepository,
+                        mechObdiumRepository = mechObdiumRepository,
+                        connectorLibsRepository = connectorLibsRepository,
+                        obdexRepository = obdexRepository,
                         onProgress = { progress ->
                             _oneClickReport.value = progress
                         },
@@ -3182,6 +3290,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     fullScanModulesCount = _fullScanReport.value?.modules?.size ?: 0,
                     fullScanHealthScore = _fullScanReport.value?.let { rep -> rep.healthScore.takeIf { rep.modules.isNotEmpty() } },
                 )
+                val cachedVpic = if (effectiveVin.length == 17) nhtsaVpicRepository.lookupCachedVin(effectiveVin) else null
                 val dossier = com.example.openobd.domain.intelligence.Vehicle360Synthesizer.buildDossier(
                     input = com.example.openobd.domain.intelligence.Vehicle360BundleInput(
                         vehicleLabel = effectiveLabel,
@@ -3197,6 +3306,10 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                     hondaDatabaseStore = hondaDatabaseStore,
                     obdbRepository = obdbRepository,
                     opendbcRepository = opendbcRepository,
+                    mechObdiumRepository = mechObdiumRepository,
+                    cachedVpicResult = cachedVpic,
+                    connectorLibsRepository = connectorLibsRepository,
+                    obdexRepository = obdexRepository,
                 )
                 _vehicle360Dossier.value = dossier
             } finally {
@@ -3532,6 +3645,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 hondaDatabaseStore = hondaDatabaseStore,
                 obdbRepository = obdbRepository,
                 opendbcRepository = opendbcRepository,
+                mechObdiumRepository = mechObdiumRepository,
+                connectorLibsRepository = connectorLibsRepository,
+                obdexRepository = obdexRepository,
             )
             _motorsportDtcReport.value = report
             _isAnalyzingMotorsportDtc.value = false
@@ -7458,6 +7574,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearDtcsConfirmed() {
+        if (refreshIntegrityReport().shouldLockSensitiveActions) {
+            obdSessionLogger.log("SEC_LOCK", "Blocked clearDtcsConfirmed: compromised APK integrity")
+            _uiMessages.tryEmit("Security lock: tampered, hooked, or debugged release APK detected.")
+            return
+        }
         if (_connectionState.value.state != ConnectionState.CONNECTED) {
             _uiMessages.tryEmit("Connect an adapter or start Demo Mode first to clear fault codes.")
             return
@@ -7506,6 +7627,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearUdsModuleDtcs(module: com.example.openobd.domain.obd.EcuModuleTarget) {
+        if (refreshIntegrityReport().shouldLockSensitiveActions) {
+            obdSessionLogger.log("SEC_LOCK", "Blocked clearUdsModuleDtcs: compromised APK integrity")
+            _uiMessages.tryEmit("Security lock: tampered, hooked, or debugged release APK detected.")
+            return
+        }
         if (_connectionState.value.state != ConnectionState.CONNECTED) {
             _uiMessages.tryEmit("Connect an adapter or Demo Mode first.")
             return
@@ -7543,6 +7669,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearAllScannedUdsDtcs() {
+        if (refreshIntegrityReport().shouldLockSensitiveActions) {
+            obdSessionLogger.log("SEC_LOCK", "Blocked clearAllScannedUdsDtcs: compromised APK integrity")
+            _uiMessages.tryEmit("Security lock: tampered, hooked, or debugged release APK detected.")
+            return
+        }
         val report = _fullScanReport.value ?: return
         if (_connectionState.value.state != ConnectionState.CONNECTED) {
             _uiMessages.tryEmit("Connect an adapter or Demo Mode first.")
@@ -7596,6 +7727,11 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setDtcClearLocked(locked: Boolean) {
+        if (!locked && refreshIntegrityReport().shouldLockSensitiveActions) {
+            obdSessionLogger.log("SEC_LOCK", "Blocked DTC lock disable: compromised APK integrity")
+            _uiMessages.tryEmit("Security lock: cannot disable DTC safety lock on a tampered/debugged release APK.")
+            return
+        }
         settingsRepository.setDtcClearLocked(locked)
         obdSessionLogger.log("LOCK", "dtcClearLocked=$locked")
         _lockState.value = _lockState.value.copy(
@@ -9825,6 +9961,9 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun openCarXRay(initialPart: com.example.openobd.domain.car3d.Car3dPartId? = null) {
         _isCarXRayOpen.value = true
         if (initialPart != null) _selectedCar3dPartId.value = initialPart
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { obdexRepository.ensureLoaded() }
+        }
         acousticManager.refreshDevices()
         _acousticUiState.value = _acousticUiState.value.copy(
             hasMicPermission = acousticManager.hasRecordPermission(),
@@ -9948,6 +10087,1074 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     fun selectFogVisionWifiCamera(id: String?) {
         val current = settingsRepository.settings.value.fogVisionConfig
         settingsRepository.updateFogVisionConfig(current.copy(lastWifiCameraId = id))
+    }
+
+    // --- Crankshaft-inspired Android Auto Head Unit ---
+    fun openAndroidAuto() {
+        _isAndroidAutoOpen.value = true
+        androidAutoController.refreshUsbPhones()
+        androidAutoController.updateDayNightState()
+        syncAndroidAutoSensors()
+    }
+
+    fun closeAndroidAuto() {
+        _isAndroidAutoOpen.value = false
+    }
+
+    fun updateAndroidAutoConfig(config: com.example.openobd.domain.androidauto.AndroidAutoConfig) {
+        settingsRepository.updateAndroidAutoConfig(config)
+        androidAutoController.updateDayNightState()
+    }
+
+    fun syncAndroidAutoSensors() {
+        val snap = _snapshot.value
+        val fix = gpsStatus.value.latestFix
+        val conn = _connectionState.value
+        val isRealConnected = conn.state == ConnectionState.CONNECTED
+        androidAutoController.updateSensorSnapshot(
+            com.example.openobd.domain.androidauto.AaSensorSnapshot(
+                speedKmh = snap?.speedKmh ?: fix?.speedKmh,
+                rpm = snap?.rpm,
+                ambientTempC = snap?.intakeAirTempC,
+                parkingBrake = (snap?.speedKmh ?: fix?.speedKmh ?: 0.0) < 1.0 && isRealConnected,
+                gearCode = if ((snap?.speedKmh ?: fix?.speedKmh ?: 0.0) < 1.0) {
+                    com.example.openobd.domain.androidauto.AapConstants.GEAR_PARK
+                } else {
+                    com.example.openobd.domain.androidauto.AapConstants.GEAR_DRIVE
+                },
+                drivingStatus = if ((snap?.speedKmh ?: fix?.speedKmh ?: 0.0) > 10.0) {
+                    com.example.openobd.domain.androidauto.AapConstants.DRIVE_STATUS_NO_VIDEO
+                } else {
+                    com.example.openobd.domain.androidauto.AapConstants.DRIVE_STATUS_UNRESTRICTED
+                },
+                latitude = fix?.latitude,
+                longitude = fix?.longitude,
+                accuracyM = fix?.accuracyM,
+                altitudeM = fix?.altitudeM,
+                obdConnected = isRealConnected,
+                sourceLabel = if (isRealConnected) {
+                    conn.activeDevice?.name ?: "Live OBD"
+                } else if (fix != null) {
+                    "GPS only"
+                } else {
+                    "No live vehicle"
+                },
+            ),
+        )
+    }
+
+    // --- Open-Mechanic (MIT) & OBDium (GPL-3.0) Offline Unified Dataset ---
+    fun openMechObdium(initialQuery: String = "") {
+        _mechObdiumInitialQuery.value = initialQuery.trim()
+        _isMechObdiumOpen.value = true
+        viewModelScope.launch {
+            mechObdiumRepository.ensureLoaded()
+            _mechObdiumStats.value = mechObdiumRepository.stats()
+        }
+    }
+
+    fun closeMechObdium() {
+        _isMechObdiumOpen.value = false
+    }
+
+    fun importAllObdiumModelPids() {
+        viewModelScope.launch {
+            mechObdiumRepository.ensureLoaded()
+            val all = mechObdiumRepository.getAllModelPids()
+            val existingCmds = customPids.value.map { it.normalizedCommand }.toMutableSet()
+            var saved = 0
+            for (pid in all) {
+                val def = com.example.openobd.domain.mechobdium.OpenMechanicObdiumSyncEngine.toCustomPidDefinition(pid)
+                if (existingCmds.add(def.normalizedCommand) &&
+                    com.example.openobd.domain.obd.CustomPidProtocolParser.validate(def).isEmpty()
+                ) {
+                    runCatching { repository.saveCustomPid(def) }.onSuccess { saved++ }
+                }
+            }
+            _uiMessages.tryEmit(
+                if (saved > 0) "Synced $saved new OBDium GME PID(s) into Custom PIDs."
+                else "All ${all.size} OBDium GME PIDs are already synced."
+            )
+        }
+    }
+
+    fun importObdiumModelPid(pid: com.example.openobd.domain.mechobdium.ObdiumModelPid) {
+        viewModelScope.launch {
+            val def = com.example.openobd.domain.mechobdium.OpenMechanicObdiumSyncEngine.toCustomPidDefinition(pid)
+            val errors = com.example.openobd.domain.obd.CustomPidProtocolParser.validate(def)
+            if (errors.isNotEmpty()) {
+                _uiMessages.tryEmit("Invalid PID ${pid.pid}: ${errors.first()}")
+                return@launch
+            }
+            runCatching { repository.saveCustomPid(def) }
+                .onSuccess { _uiMessages.tryEmit("Added ${pid.pid} (${pid.description}) to Custom PIDs.") }
+                .onFailure { _uiMessages.tryEmit("Failed to add ${pid.pid}: ${it.message}") }
+        }
+    }
+
+    // --- NHTSA vPIC API (Free Gov VIN/WMI) & iFixit API 2.0 Repair Guides ---
+    fun openVpicGuides() {
+        _isVpicGuidesOpen.value = true
+        viewModelScope.launch {
+            val cachedVins = nhtsaVpicRepository.listCachedVins()
+            val dbStatus = nhtsaVpicRepository.offlineDbStatus()
+            val cachedGuides = repairGuideRepository.listCachedGuides()
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                cachedVins = cachedVins,
+                offlineDbStatus = dbStatus,
+                cachedGuides = cachedGuides,
+            )
+        }
+    }
+
+    fun closeVpicGuides() {
+        _isVpicGuidesOpen.value = false
+    }
+
+    fun decodeVpicVin(rawVin: String, forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingVin = true, vinError = null)
+            nhtsaVpicRepository.decodeVin(rawVin, forceRefresh).fold(
+                onSuccess = { res ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingVin = false,
+                        vinResult = res,
+                        cachedVins = nhtsaVpicRepository.listCachedVins(),
+                    )
+                },
+                onFailure = { err ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingVin = false,
+                        vinError = err.message ?: "VIN decode failed",
+                    )
+                },
+            )
+        }
+    }
+
+    fun decodeVpicWmi(rawWmi: String) {
+        viewModelScope.launch {
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingVin = true, vinError = null)
+            nhtsaVpicRepository.decodeWmi(rawWmi).fold(
+                onSuccess = { list ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingVin = false,
+                        wmiResults = list,
+                        vinError = if (list.isEmpty()) "No WMI matches found for '$rawWmi'." else null,
+                    )
+                },
+                onFailure = { err ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingVin = false, vinError = err.message)
+                },
+            )
+        }
+    }
+
+    fun fetchVpicModels(make: String, year: Int) {
+        viewModelScope.launch {
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingVin = true, vinError = null)
+            nhtsaVpicRepository.getModelsForMakeYear(make, year).fold(
+                onSuccess = { list ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingVin = false,
+                        modelResults = list,
+                        vinError = if (list.isEmpty()) "No models returned for $year $make." else null,
+                    )
+                },
+                onFailure = { err ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingVin = false, vinError = err.message)
+                },
+            )
+        }
+    }
+
+    fun applyVpicToVehicleProfile(res: com.example.openobd.domain.vpic.NhtsaVpicVinResult) {
+        viewModelScope.launch {
+            val cur = vehicleProfile.value
+            val updated = cur.copy(
+                vin = res.vin.ifBlank { cur.vin },
+                year = res.modelYear.ifBlank { cur.year },
+                make = res.make.ifBlank { cur.make },
+                model = res.model.ifBlank { cur.model },
+                engine = res.engineSummary.ifBlank { cur.engine },
+            )
+            repository.saveVehicleProfile(updated)
+            _uiMessages.tryEmit("Applied NHTSA vPIC specs: ${res.displayTitle}")
+        }
+    }
+
+    fun importVpicOfflineDb(uri: android.net.Uri) {
+        viewModelScope.launch {
+            nhtsaVpicRepository.importOfflineSqliteDb(uri).fold(
+                onSuccess = { status ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(offlineDbStatus = status)
+                    _uiMessages.tryEmit("Imported offline vPIC SQLite (${status.sizeBytes / 1024} KB, ${status.detectedTables.size} tables).")
+                },
+                onFailure = { err ->
+                    _uiMessages.tryEmit("Offline DB import failed: ${err.message}")
+                },
+            )
+        }
+    }
+
+    fun removeVpicOfflineDb() {
+        viewModelScope.launch {
+            nhtsaVpicRepository.removeOfflineSqliteDb()
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                offlineDbStatus = com.example.openobd.domain.vpic.NhtsaOfflineDbStatus(),
+            )
+            _uiMessages.tryEmit("Removed local vPIC SQLite database.")
+        }
+    }
+
+    fun clearVpicCache() {
+        viewModelScope.launch {
+            nhtsaVpicRepository.clearCache()
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(cachedVins = emptyList())
+            _uiMessages.tryEmit("Cleared NHTSA vPIC cache.")
+        }
+    }
+
+    fun searchRepairGuides(query: String, forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingGuides = true, guideError = null)
+            repairGuideRepository.searchGuides(query, forceRefresh).fold(
+                onSuccess = { list ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingGuides = false,
+                        guideResults = list,
+                        guideError = if (list.isEmpty()) "No repair guides matched '$query'." else null,
+                    )
+                },
+                onFailure = { err ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingGuides = false,
+                        guideError = err.message ?: "Guide search failed",
+                    )
+                },
+            )
+        }
+    }
+
+    fun openRepairGuideDetail(guideId: Long, forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(isLoadingGuideDetail = true, guideError = null)
+            repairGuideRepository.getGuideDetail(guideId, forceRefresh).fold(
+                onSuccess = { detail ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingGuideDetail = false,
+                        selectedGuide = detail,
+                        cachedGuides = repairGuideRepository.listCachedGuides(),
+                    )
+                },
+                onFailure = { err ->
+                    _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(
+                        isLoadingGuideDetail = false,
+                        guideError = err.message ?: "Failed to load guide #$guideId",
+                    )
+                },
+            )
+        }
+    }
+
+    fun closeRepairGuideDetail() {
+        _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(selectedGuide = null)
+    }
+
+    fun clearRepairGuidesCache() {
+        viewModelScope.launch {
+            repairGuideRepository.clearCache()
+            _vpicGuidesUiState.value = _vpicGuidesUiState.value.copy(cachedGuides = emptyList())
+            _uiMessages.tryEmit("Cleared cached repair guides.")
+        }
+    }
+
+    fun saveRepairGuideApiConfig(apiKey: String, baseUrl: String) {
+        settingsRepository.updateRepairGuideConfig(apiKey, baseUrl)
+        _uiMessages.tryEmit("Saved Repair Guide API settings.")
+    }
+
+    // --- Collated 3-Lib Connector Hub (Wal33D + gor3a + MeterApp) ---
+    fun openConnectorHub() {
+        _isConnectorHubOpen.value = true
+        refreshCollatedReport()
+    }
+
+    fun closeConnectorHub() {
+        _isConnectorHubOpen.value = false
+    }
+
+    fun refreshCollatedReport() {
+        collatedReportJob?.cancel()
+        collatedReportJob = viewModelScope.launch {
+            _collatedReportUiState.value = _collatedReportUiState.value.copy(isLoading = true, error = null)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    connectorLibsRepository.ensureLoaded()
+                    runCatching { mechObdiumRepository.ensureLoaded() }
+                    runCatching { obdexRepository.ensureLoaded() }
+                    val stats = connectorLibsRepository.stats()
+                    val moStats = mechObdiumRepository.stats()
+                    val oxStats = obdexRepository.stats()
+                    val prof = vehicleProfile.value
+                    val det = _detectedVehicle.value
+                    val ecuVin = _ecuInfo.value?.vinInfo?.vin.orEmpty()
+                    val effectiveVin = ecuVin.ifBlank { prof.vin }.trim().uppercase(java.util.Locale.US)
+                    val detTitle = det.displayTitle.takeUnless { it == "Undetected Vehicle" }.orEmpty()
+                    val effectiveLabel = detTitle.ifBlank {
+                        listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    }
+                    val (splitMake, splitModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(effectiveLabel)
+                    val rawMake = det.make.ifBlank { prof.make }.ifBlank { splitMake }.trim()
+                    val rawModel = det.model.ifBlank { prof.model }.ifBlank { splitModel }.trim()
+                    val (normMake, normModel) = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine
+                        .normalizeQueryMakeAndModel(rawMake, rawModel)
+
+                    // 1. Caruspex offline VIN decode (ISO 3779 WMI + matched generation)
+                    val vinDecode = if (effectiveVin.isNotEmpty()) {
+                        runCatching { caruspexRepository.decodeVin(effectiveVin) }.getOrNull()
+                    } else null
+                    val vinGen = vinDecode?.matchedGeneration
+                    val effMake = (vinGen?.brand ?: normMake.ifBlank { vinDecode?.brands?.substringBefore(',')?.trim().orEmpty() }).trim()
+                    val effModel = (vinGen?.model ?: normModel).trim()
+                    val effYear = vinDecode?.modelYear
+                        ?: det.year.toIntOrNull()
+                        ?: prof.year.toIntOrNull()
+                        ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(effectiveLabel)
+                    val lookupLabel = listOfNotNull(effYear?.toString(), effMake, effModel)
+                        .filter { it.isNotBlank() }.joinToString(" ").ifBlank { effectiveLabel }
+                    val isHonda = det.isHondaPlatform ||
+                        effMake.contains("honda", ignoreCase = true) ||
+                        effMake.contains("acura", ignoreCase = true) ||
+                        rawMake.contains("honda", ignoreCase = true)
+
+                    val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+                    val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+                    val snap = _snapshot.value
+                    val cachedVpic = if (effectiveVin.length == 17) nhtsaVpicRepository.lookupCachedVin(effectiveVin) else null
+
+                    // 2. Caruspex full intelligence (generations, socket, UDS ECUs, recalls, PID packs, service resets, aliases)
+                    val cpxGens = runCatching {
+                        val fromVin = vinGen?.let { listOf(it) }.orEmpty()
+                        val byLabel = if (lookupLabel.isNotBlank()) {
+                            caruspexRepository.searchGenerations(lookupLabel, brandFilter = if (effMake.length >= 2) effMake else "ALL", limit = 80)
+                        } else emptyList()
+                        val byMake = if (byLabel.isEmpty() && effMake.length >= 2) {
+                            caruspexRepository.searchGenerations(effMake, brandFilter = effMake, limit = 80)
+                        } else emptyList()
+                        val combined = (fromVin + byLabel + byMake).distinctBy { it.key }
+                        if (effYear != null && effYear > 1900) {
+                            val exact = combined.filter { g ->
+                                val yf = if (g.yearFrom > 0) g.yearFrom else 1900
+                                val yt = if (g.yearTo > 0) g.yearTo else 2100
+                                effYear in yf..yt
+                            }
+                            val ordered = if (exact.isNotEmpty()) {
+                                exact.sortedByDescending { it.socketSpot != null }
+                            } else {
+                                combined.sortedBy { g ->
+                                    val yf = if (g.yearFrom > 0) g.yearFrom else 1900
+                                    val yt = if (g.yearTo > 0) g.yearTo else 2100
+                                    when {
+                                        effYear < yf -> yf - effYear
+                                        effYear > yt -> effYear - yt
+                                        else -> 0
+                                    }
+                                }
+                            }
+                            (fromVin + ordered).distinctBy { it.key }.take(5)
+                        } else {
+                            combined.take(5)
+                        }
+                    }.getOrDefault(emptyList())
+                    val cpxTop = cpxGens.firstOrNull()
+                    val cpxSocketSpot = cpxGens.firstOrNull { it.socketSpot != null }?.socketSpot?.label.orEmpty()
+                    val cpxVinSummary = vinDecode?.let { vd ->
+                        listOfNotNull(
+                            vd.manufacturer.takeIf { it.isNotBlank() },
+                            vd.country.takeIf { it.isNotBlank() },
+                            vd.modelYear?.let { "MY $it" },
+                            vd.modelCodeHint.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                    }.orEmpty()
+                    val recallBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.canonicalRecallBrand(effMake)
+                    val recalls = if (recallBrand.length >= 2) {
+                        runCatching {
+                            caruspexRepository.loadRecallsForBrand(recallBrand, effModel.substringBefore(' ').trim(), effYear ?: 0, limit = 25)
+                                .distinctBy { (_, r) ->
+                                    val key = r.number.trim().ifBlank { r.text.trim().take(48) }
+                                    "${r.authorityLabel}|$key".uppercase(java.util.Locale.US)
+                                }
+                                .take(10)
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val cpxEcus = if (effMake.length >= 2) {
+                        runCatching { caruspexRepository.loadEcusForBrand(effMake) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val cpxPidPacks = runCatching {
+                        val p = caruspexRepository.searchPidPacks(lookupLabel)
+                        if (p.isNotEmpty()) p else if (effMake.length >= 2) caruspexRepository.searchPidPacks(effMake) else emptyList()
+                    }.getOrDefault(emptyList())
+                    val cpxResets = if (effMake.length >= 2) {
+                        runCatching {
+                            val r = caruspexRepository.searchServiceGuides(effModel.ifBlank { effMake }, brandFilter = effMake)
+                            val raw = if (r.isNotEmpty()) r else caruspexRepository.searchServiceGuides("", brandFilter = effMake)
+                            raw.distinctBy {
+                                "${it.brand}|${it.model}|${it.resets.ifBlank { "Service Reset" }}".lowercase(java.util.Locale.US)
+                            }.take(4)
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val obdbAliases = runCatching { caruspexRepository.loadObdbAliases() }.getOrDefault(emptyList())
+
+                    // 3. 4-Way Unified Bridge -> OBDb repos & live v3 PIDs + commaai/opendbc DBCs & CAN messages
+                    val obdbCatalog = runCatching { obdbRepository.loadCatalog().vehicles }.getOrDefault(emptyList())
+                    val dbcIndex = runCatching { opendbcRepository.loadIndex().entries }.getOrDefault(emptyList())
+                    val bridge = com.example.openobd.domain.bridge.UnifiedVehicleLibraryBridge.matchVehicle(
+                        vehicleLabel = lookupLabel.ifBlank { effMake },
+                        obdbCatalog = obdbCatalog,
+                        dbcEntries = dbcIndex,
+                        caruspexGenerations = cpxGens,
+                        caruspexPidPacks = cpxPidPacks,
+                        obdbAliases = obdbAliases,
+                        modelYear = effYear,
+                        maxPerLibrary = 5,
+                    )
+                    val obdbRepos = (listOfNotNull(det.matchedObdbRepo?.takeIf { it.isNotBlank() }) + bridge.obdbMatches.map { it.repo })
+                        .distinct().take(5)
+                    val obdbPids = mutableListOf<String>()
+                    for (repoName in obdbRepos.take(2)) {
+                        val ss = runCatching {
+                            if (effYear != null) obdbRepository.loadBestSignalSetForYear(repoName, effYear)
+                            else obdbRepository.loadSignalSet(repoName)
+                        }.getOrNull() ?: continue
+                        for (cmd in ss.commands.take(12)) {
+                            val sig = cmd.signals.firstOrNull() ?: continue
+                            obdbPids += "${sig.name.ifBlank { sig.id }} [${cmd.requestHex}]${sig.fmt.unit.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()}"
+                            if (obdbPids.size >= 8) break
+                        }
+                        if (obdbPids.size >= 8) break
+                    }
+                    val dbcMatches = bridge.dbcMatches.take(4)
+                    val dbcLabels = (listOfNotNull(det.matchedDbcName?.takeIf { it.isNotBlank() }) +
+                        dbcMatches.map { "${it.name} (${it.msgCount} msgs / ${it.sigCount} sigs)" }).distinct().take(4)
+                    val dbcSampleMsgs = mutableListOf<String>()
+                    val topDbcName = dbcMatches.firstOrNull()?.name ?: det.matchedDbcName.orEmpty()
+                    if (topDbcName.isNotBlank()) {
+                        runCatching {
+                            opendbcRepository.loadDbc(topDbcName)?.messagesByAddress?.values?.take(6)?.forEach {
+                                dbcSampleMsgs += "${it.addressHex} ${it.name}"
+                            }
+                        }
+                    }
+
+                    // 4. Honda HDS 36K systems & CAN rules
+                    val hondaSystemCount = if (isHonda) {
+                        runCatching { hondaDatabaseStore.systems(query = "").size }.getOrDefault(0)
+                    } else 0
+                    val hondaCanRuleCount = if (isHonda) {
+                        runCatching { hondaDatabaseStore.canRules().values.sumOf { it.size } }.getOrDefault(0)
+                    } else 0
+
+                    // 5. OBDex live PID validation + cached DIY guides + PDF manuals + Vital trips
+                    val obdexPidOut = if (isConnected || isSim) {
+                        com.example.openobd.domain.obdex.ObdexMapper.validateLiveSnapshot(snap, obdexRepository.pidSpecsMap()).count { !it.inRange }
+                    } else 0
+                    val cachedGuideCount = runCatching { repairGuideRepository.listCachedGuides().size }.getOrDefault(0)
+                    val manualChunkCount = runCatching { repository.getAllManualChunks().size }.getOrDefault(0)
+                    val vitalTripCount = runCatching { repository.countVitalTrips() }.getOrDefault(0)
+
+                    val detectedFuel = det.fuelType.label.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    } ?: _ecuInfo.value?.fuelTypeLabel?.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    }.orEmpty()
+                    val dispHint = Regex("""(\d\.\d)\s*[Ll]""").find(prof.engine.ifBlank { cachedVpic?.engineSummary.orEmpty() })
+                        ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                    val cylHint = Regex("""(\d)\s*-?\s*cyl""", RegexOption.IGNORE_CASE)
+                        .find(prof.engine.ifBlank { cachedVpic?.engineSummary.orEmpty() })
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+                    val meterMatches = if (effMake.length >= 2) {
+                        connectorLibsRepository.matchMeterApp(effMake, effModel, effYear, limit = 6)
+                    } else emptyList()
+                    val gorMatches = if (effMake.length >= 2) {
+                        connectorLibsRepository.findGor3aEngines(
+                            makeHint = effMake,
+                            modelHint = effModel,
+                            year = effYear,
+                            fuelHint = detectedFuel,
+                            displacementCcHint = dispHint?.let { (it * 1000.0).toInt() },
+                            cylindersHint = cylHint,
+                            limit = 10,
+                        )
+                    } else emptyList()
+
+                    var obdexDtcHits = 0
+                    val collatedDtcs = _dtcs.value.distinctBy { it.code.uppercase(java.util.Locale.US) }.take(12).map { dtc ->
+                        val code = dtc.code.uppercase(java.util.Locale.US)
+                        val lines = mutableListOf<com.example.openobd.domain.connectors.CollatedDtcSourceLine>()
+                        com.example.openobd.domain.obd.DtcDatabase.lookupBest(
+                            code,
+                            com.example.openobd.domain.obd.DtcManufacturer.fromMakeHint(effMake),
+                        )?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Core DB", it.title, it.manufacturer.shortLabel) }
+                        runCatching { obdexRepository.lookupDetail(code) }.getOrNull()?.let { od ->
+                            obdexDtcHits++
+                            lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("OBDex CC0", od.index.title, od.index.repairBadge)
+                        }
+                        runCatching { caruspexRepository.enrichDtc(code, effMake) }.getOrNull()?.let { cpx ->
+                            if (cpx.description.isNotBlank()) lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Caruspex", cpx.description, cpx.severityLabel)
+                        }
+                        if (isHonda) {
+                            runCatching { hondaDatabaseStore.lookupDtc(code).firstOrNull() }.getOrNull()?.let { h ->
+                                if (h.description.isNotBlank()) lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Honda HDS", h.description, h.system)
+                            }
+                        }
+                        val om = mechObdiumRepository.lookupDtc(code)
+                        om?.openMechanic?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Open-Mech", it.description, it.severity) }
+                        om?.obdiumDescription?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("OBDium", it) }
+                        val wal = connectorLibsRepository.lookupWal33d(code, effMake)
+                        com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine.collateDtc(
+                            code = code,
+                            sourceLines = lines,
+                            wal33dResult = wal,
+                            severityLabel = om?.severity.orEmpty(),
+                        )
+                    }
+
+                    val telemetryInput = com.example.openobd.domain.connectors.CollatedTelemetryInput(
+                        isConnected = isConnected,
+                        isSimulator = isSim,
+                        detectedFuelLabel = detectedFuel,
+                        displacementLitersHint = dispHint,
+                        cylinderCountHint = cylHint,
+                        liveRpm = snap?.rpm,
+                        liveFuelLPer100km = _fuelEconomy.value.instantLPer100km,
+                        dynoPeakWhp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0.0 },
+                        dynoPeakTorqueNm = _livePowerPeak.value.peakWheelTorqueNm.takeIf { it > 0.0 },
+                        bestZeroTo100Sec = _dragState.value.splits.zeroTo100KmhSec,
+                        vpicTitle = cachedVpic?.displayTitle.orEmpty(),
+                        vpicEngineSummary = cachedVpic?.engineSummary.orEmpty(),
+                        vpicPlantSummary = cachedVpic?.plantSummary.orEmpty(),
+                        vpicGvwr = cachedVpic?.gvwr.orEmpty(),
+                        caruspexVinSummary = cpxVinSummary,
+                        caruspexGenTitle = cpxTop?.displayTitle.orEmpty(),
+                        caruspexBusConnector = cpxTop?.let { listOf(it.busLabel, it.connectorLabel).filter { s -> s.isNotBlank() }.joinToString(" · ") }.orEmpty(),
+                        caruspexSocketSpot = cpxSocketSpot,
+                        caruspexEcuCount = cpxEcus.size,
+                        caruspexEcuSamples = cpxEcus.take(8).map { "${it.name} (${it.requestHex})" },
+                        caruspexRecallCount = recalls.size,
+                        caruspexDoNotDriveCount = recalls.count { it.second.doNotDrive },
+                        caruspexRecallSamples = recalls.take(4).map { (_, r) ->
+                            "${if (r.doNotDrive) "[DO NOT DRIVE] " else ""}${r.authorityLabel} ${r.number}: ${r.text.take(90)}"
+                        },
+                        caruspexPidPackCount = cpxPidPacks.size,
+                        caruspexServiceResets = cpxResets.map { "${it.brand} ${it.model}: ${it.resets.ifBlank { "Service Reset" }}" },
+                        hondaMatchedSystemCount = hondaSystemCount,
+                        hondaCanRuleCount = hondaCanRuleCount,
+                        obdbRepo = obdbRepos.firstOrNull().orEmpty(),
+                        obdbMatchedRepos = obdbRepos,
+                        obdbRecommendedPids = obdbPids,
+                        dbcName = topDbcName,
+                        opendbcMatchedDbcs = dbcLabels,
+                        opendbcSampleMessages = dbcSampleMsgs,
+                        obdexTotalCodes = oxStats.totalCodes,
+                        obdexDtcHits = obdexDtcHits,
+                        obdexPidOutOfRangeCount = obdexPidOut,
+                        mechObdiumUnionDtcs = moStats.unionUniqueDtcCount,
+                        mechObdiumGmePids = moStats.obdiumModelPidCount,
+                        cachedDiyGuideCount = cachedGuideCount,
+                        manualChunkCount = manualChunkCount,
+                        vitalTripCount = vitalTripCount,
+                        crankEventCount = electricalCrankEvents.value.size,
+                        savedExternalAiCount = savedExternalAiResults.value.size,
+                    )
+                    val report = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine.buildReport(
+                        vehicleLabel = effectiveLabel,
+                        vin = effectiveVin,
+                        telemetry = telemetryInput,
+                        meterAppMatches = meterMatches,
+                        gor3aVariants = gorMatches,
+                        collatedDtcs = collatedDtcs,
+                        stats = stats,
+                    )
+                    Pair(stats, report)
+                }
+            }.fold(
+                onSuccess = { (stats, report) ->
+                    _collatedReportUiState.value = _collatedReportUiState.value.copy(
+                        isLoading = false,
+                        stats = stats,
+                        report = report,
+                        error = null,
+                    )
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    _collatedReportUiState.value = _collatedReportUiState.value.copy(
+                        isLoading = false,
+                        error = err.message ?: "Failed to collate connector libraries.",
+                    )
+                },
+            )
+        }
+    }
+
+    fun searchWal33dDtcs(query: String, mfrFilter: String) {
+        viewModelScope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                connectorLibsRepository.ensureLoaded()
+                connectorLibsRepository.searchWal33d(query, mfrFilter, limit = 100)
+            }
+            _collatedReportUiState.value = _collatedReportUiState.value.copy(
+                stats = connectorLibsRepository.stats(),
+                wal33dResults = hits,
+            )
+        }
+    }
+
+    fun searchGor3aEngines(query: String) {
+        viewModelScope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                connectorLibsRepository.ensureLoaded()
+                connectorLibsRepository.searchGor3a(query, limit = 80)
+            }
+            _collatedReportUiState.value = _collatedReportUiState.value.copy(
+                stats = connectorLibsRepository.stats(),
+                gor3aResults = hits,
+            )
+        }
+    }
+
+    fun searchMeterAppVehicles(query: String, typeFilter: String) {
+        viewModelScope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                connectorLibsRepository.ensureLoaded()
+                connectorLibsRepository.searchMeterApp(query, typeFilter, limit = 80)
+            }
+            _collatedReportUiState.value = _collatedReportUiState.value.copy(
+                stats = connectorLibsRepository.stats(),
+                meterAppResults = hits,
+            )
+        }
+    }
+
+    fun applyGor3aWeightToDyno(spec: com.example.openobd.domain.connectors.Gor3aEngineSpec) {
+        val mass = spec.curbWeightKg ?: return
+        val dt = spec.drivetrain.lowercase(java.util.Locale.US).let { d ->
+            when {
+                spec.fuelType.contains("electric", ignoreCase = true) && !spec.fuelType.contains("hybrid", ignoreCase = true) ->
+                    com.example.openobd.domain.dyno.DynoDrivetrain.EV
+                d.contains("all") || d.contains("awd") || d.contains("4wd") || d.contains("four") ->
+                    com.example.openobd.domain.dyno.DynoDrivetrain.AWD
+                d.contains("rear") || d.contains("rwd") ->
+                    com.example.openobd.domain.dyno.DynoDrivetrain.RWD
+                else -> com.example.openobd.domain.dyno.DynoDrivetrain.FWD
+            }
+        }
+        val cur = settingsRepository.settings.value.dynoConfig
+        settingsRepository.updateDynoConfig(
+            cur.copy(curbWeightKg = mass.toDouble(), drivetrain = dt),
+        )
+        _uiMessages.tryEmit("Virtual Dyno updated: $mass kg · ${dt.label} (${spec.make} ${spec.model}).")
+    }
+
+    // --- Master Regressive Report, foerbsnavi/OBDex (CC0) & Unified DIY Repair Manual ---
+    fun openMasterReport() {
+        _isMasterReportOpen.value = true
+        refreshMasterRegressiveReport()
+    }
+
+    fun closeMasterReport() {
+        _isMasterReportOpen.value = false
+    }
+
+    fun refreshMasterRegressiveReport() {
+        masterReportJob?.cancel()
+        masterReportJob = viewModelScope.launch {
+            _masterReportUiState.value = _masterReportUiState.value.copy(isLoading = true, error = null)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    obdexRepository.ensureLoaded()
+                    connectorLibsRepository.ensureLoaded()
+                    runCatching { mechObdiumRepository.ensureLoaded() }
+                    val obdexStats = obdexRepository.stats()
+                    val connStats = connectorLibsRepository.stats()
+                    val moStats = mechObdiumRepository.stats()
+
+                    val prof = vehicleProfile.value
+                    val det = _detectedVehicle.value
+                    val ecuVin = _ecuInfo.value?.vinInfo?.vin.orEmpty()
+                    val effectiveVin = ecuVin.ifBlank { prof.vin }.trim().uppercase(java.util.Locale.US)
+                    val detTitle = det.displayTitle.takeUnless { it == "Undetected Vehicle" }.orEmpty()
+                    val effectiveLabel = detTitle.ifBlank {
+                        listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    }
+                    val (splitMake, splitModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(effectiveLabel)
+                    val (normMake, normModel) = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine
+                        .normalizeQueryMakeAndModel(det.make.ifBlank { prof.make }.ifBlank { splitMake }, det.model.ifBlank { prof.model }.ifBlank { splitModel })
+                    val vinDecode = if (effectiveVin.isNotEmpty()) runCatching { caruspexRepository.decodeVin(effectiveVin) }.getOrNull() else null
+                    val effMake = (vinDecode?.matchedGeneration?.brand ?: normMake).trim()
+                    val effModel = (vinDecode?.matchedGeneration?.model ?: normModel).trim()
+                    val effYear = vinDecode?.modelYear
+                        ?: det.year.toIntOrNull()
+                        ?: prof.year.toIntOrNull()
+                        ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(effectiveLabel)
+                    val lookupLabel = listOfNotNull(effYear?.toString(), effMake, effModel).filter { it.isNotBlank() }.joinToString(" ").ifBlank { effectiveLabel }
+                    val isHonda = det.isHondaPlatform ||
+                        effMake.contains("honda", ignoreCase = true) ||
+                        effMake.contains("acura", ignoreCase = true)
+
+                    val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+                    val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+                    val snap = _snapshot.value
+                    val cachedVpic = if (effectiveVin.length == 17) nhtsaVpicRepository.lookupCachedVin(effectiveVin) else null
+                    val cpxGens = runCatching {
+                        val fromVin = vinDecode?.matchedGeneration?.let { listOf(it) }.orEmpty()
+                        val byLabel = if (lookupLabel.isNotBlank()) {
+                            caruspexRepository.searchGenerations(lookupLabel, brandFilter = if (effMake.length >= 2) effMake else "ALL", limit = 60)
+                        } else emptyList()
+                        val byMake = if (byLabel.isEmpty() && effMake.length >= 2) {
+                            caruspexRepository.searchGenerations(effMake, brandFilter = effMake, limit = 60)
+                        } else emptyList()
+                        val combined = (fromVin + byLabel + byMake).distinctBy { it.key }
+                        if (effYear != null && effYear > 1900) {
+                            val exact = combined.filter { g ->
+                                val yf = if (g.yearFrom > 0) g.yearFrom else 1900
+                                val yt = if (g.yearTo > 0) g.yearTo else 2100
+                                effYear in yf..yt
+                            }
+                            (fromVin + exact.ifEmpty { combined }).distinctBy { it.key }.take(3)
+                        } else combined.take(3)
+                    }.getOrDefault(emptyList())
+                    val cpxTop = cpxGens.firstOrNull()
+                    val recallBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.canonicalRecallBrand(effMake)
+                    val recalls = if (recallBrand.length >= 2) {
+                        runCatching {
+                            caruspexRepository.loadRecallsForBrand(recallBrand, effModel.substringBefore(' ').trim(), effYear ?: 0, limit = 25)
+                                .distinctBy { (_, r) ->
+                                    val key = r.number.trim().ifBlank { r.text.trim().take(48) }
+                                    "${r.authorityLabel}|$key".uppercase(java.util.Locale.US)
+                                }
+                                .take(10)
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val dndCount = recalls.count { it.second.doNotDrive }
+                    val serviceGuides = if (effMake.length >= 2) {
+                        runCatching {
+                            val g = caruspexRepository.searchServiceGuides(effModel.ifBlank { effMake }, brandFilter = effMake)
+                            val raw = if (g.isNotEmpty()) g else caruspexRepository.searchServiceGuides("", brandFilter = effMake)
+                            raw.distinctBy {
+                                "${it.brand}|${it.model}|${it.resets.ifBlank { "Service Reset" }}".lowercase(java.util.Locale.US)
+                            }.take(6)
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val cachedGuides = repairGuideRepository.listCachedGuides()
+                    val manualChunks = runCatching { repository.getAllManualChunks() }.getOrDefault(emptyList())
+                    val manualExcerpts = if (manualChunks.isNotEmpty()) {
+                        com.example.openobd.domain.manual.ManualRetriever.retrieve(
+                            query = "$effectiveLabel ${_dtcs.value.take(3).joinToString(" ") { it.code }}",
+                            dtcCodes = _dtcs.value.map { it.code },
+                            anomalyTitles = _anomalies.value.map { it.title },
+                            chunks = manualChunks,
+                            maxResults = 4,
+                        ).map { "[${it.documentTitle} p.${it.pageNumber}] ${it.excerpt.take(220).replace(Regex("\\s+"), " ")}" }
+                    } else emptyList()
+
+                    // Multi-trip regressive drift from Room VitalSnapshots
+                    val allTrips = runCatching { repository.getAllVitalTrips() }.getOrDefault(emptyList())
+                    val vehicleTrips = if (effectiveVin.isNotBlank()) {
+                        allTrips.filter { it.vin.equals(effectiveVin, ignoreCase = true) }
+                    } else if (effMake.isNotBlank()) {
+                        allTrips.filter { it.vehicleLabel.contains(effMake, ignoreCase = true) }
+                    } else allTrips
+                    val poolTrips = if (vehicleTrips.isNotEmpty()) vehicleTrips else allTrips
+                    val regReport = if (poolTrips.size >= 2) {
+                        val newest = poolTrips.first()
+                        val prior = poolTrips.drop(1)
+                        val newSnaps = runCatching { repository.getSnapshotsForTrip(newest.id) }.getOrDefault(emptyList())
+                        val priorMap = prior.take(6).associate { t ->
+                            t.id to runCatching { repository.getSnapshotsForTrip(t.id) }.getOrDefault(emptyList())
+                        }
+                        com.example.openobd.domain.vitals.MultiTripDiscrepancyAnalyzer.compareAgainstVehicleHistory(
+                            targetTrip = newest,
+                            targetSamples = newSnaps,
+                            priorTrips = prior.take(6),
+                            priorSamplesByTripId = priorMap,
+                        )
+                    } else null
+
+                    // 3-Lib connector collation (Wal33D + gor3a + MeterApp)
+                    val meterMatches = if (effMake.length >= 2) connectorLibsRepository.matchMeterApp(effMake, effModel, effYear, limit = 4) else emptyList()
+                    val gorMatches = if (effMake.length >= 2) connectorLibsRepository.findGor3aEngines(effMake, effModel, effYear, limit = 6) else emptyList()
+                    val detectedFuel = det.fuelType.label.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    } ?: _ecuInfo.value?.fuelTypeLabel?.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    }.orEmpty()
+                    val uniqueDtcs = _dtcs.value.distinctBy { it.code.uppercase(java.util.Locale.US) }.take(12)
+                    val masterDtcInputs = uniqueDtcs.map { d ->
+                        val code = d.code.uppercase(java.util.Locale.US)
+                        val obDetail = obdexRepository.lookupDetail(code)
+                        val cpx = runCatching { caruspexRepository.enrichDtc(code, effMake) }.getOrNull()
+                        val hHit = if (isHonda) runCatching { hondaDatabaseStore.lookupDtc(code).firstOrNull() }.getOrNull() else null
+                        val hHelp = if (hHit != null && hHit.helpKey.isNotBlank()) {
+                            runCatching { hondaDatabaseStore.helpText(hHit.helpKey) }.getOrDefault("")
+                        } else hHit?.helpText.orEmpty()
+                        com.example.openobd.domain.masterreport.MasterDtcInputs(
+                            code = code,
+                            obdexDetail = obDetail,
+                            caruspex = cpx,
+                            hondaHdsSummary = hHit?.let { "${it.system} ${it.code} — ${it.description}" }.orEmpty(),
+                            hondaHdsHelp = hHelp,
+                            wal33d = connectorLibsRepository.lookupWal33d(code, effMake),
+                            mechObdium = mechObdiumRepository.lookupDtc(code),
+                        )
+                    }
+                    val collatedDtcs = masterDtcInputs.map { d ->
+                        val lines = mutableListOf<com.example.openobd.domain.connectors.CollatedDtcSourceLine>()
+                        d.obdexDetail?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("OBDex CC0", it.index.title, it.index.repairBadge) }
+                        d.caruspex?.let { if (it.description.isNotBlank()) lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Caruspex", it.description, it.severityLabel) }
+                        d.mechObdium?.openMechanic?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("Open-Mech", it.description, it.severity) }
+                        d.mechObdium?.obdiumDescription?.let { lines += com.example.openobd.domain.connectors.CollatedDtcSourceLine("OBDium", it) }
+                        com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine.collateDtc(d.code, lines, d.wal33d, d.mechObdium?.severity.orEmpty())
+                    }
+                    val hondaSysCount = if (isHonda) {
+                        runCatching { hondaDatabaseStore.systems(query = "").size }.getOrDefault(0)
+                    } else 0
+                    val collatedConn = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine.buildReport(
+                        vehicleLabel = effectiveLabel,
+                        vin = effectiveVin,
+                        telemetry = com.example.openobd.domain.connectors.CollatedTelemetryInput(
+                            isConnected = isConnected,
+                            isSimulator = isSim,
+                            detectedFuelLabel = detectedFuel,
+                            liveRpm = snap?.rpm,
+                            liveFuelLPer100km = _fuelEconomy.value.instantLPer100km,
+                            dynoPeakWhp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0.0 },
+                            dynoPeakTorqueNm = _livePowerPeak.value.peakWheelTorqueNm.takeIf { it > 0.0 },
+                            bestZeroTo100Sec = _dragState.value.splits.zeroTo100KmhSec,
+                            vpicTitle = cachedVpic?.displayTitle.orEmpty(),
+                            vpicEngineSummary = cachedVpic?.engineSummary.orEmpty(),
+                            vpicGvwr = cachedVpic?.gvwr.orEmpty(),
+                            caruspexGenTitle = cpxTop?.displayTitle.orEmpty(),
+                            caruspexSocketSpot = cpxTop?.socketSpot?.label.orEmpty(),
+                            caruspexRecallCount = recalls.size,
+                            caruspexDoNotDriveCount = dndCount,
+                            hondaMatchedSystemCount = hondaSysCount,
+                            obdbRepo = det.matchedObdbRepo.orEmpty(),
+                            dbcName = det.matchedDbcName.orEmpty(),
+                        ),
+                        meterAppMatches = meterMatches,
+                        gor3aVariants = gorMatches,
+                        collatedDtcs = collatedDtcs,
+                        stats = connStats,
+                    )
+
+                    val batt = savedBatteryTests.value.firstOrNull()
+                    val tpmsVals = _tpmsUiState.value.readings.values
+                    val tpmsLow = tpmsVals.count { it.isLeaking || it.isFastLeak || it.pressurePsi < 28.0 }
+                    val elec = liveElectricalSnapshot.value
+                    val toolDigest = listOf(
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "Battery & Crank/Amps",
+                            batt?.sohPct?.let { "${it.toInt()}% SOH" } ?: (elec.ampsUsedA?.let { "${String.format(java.util.Locale.US, "%.1f A", it)}" } ?: "Offline"),
+                            when {
+                                batt?.sohPct != null && batt.sohPct < 60 -> "CRIT"
+                                batt?.sohPct != null && batt.sohPct < 80 -> "WARN"
+                                batt != null || elec.hasLiveVehicle -> "OK"
+                                else -> "OFF"
+                            },
+                            "${electricalCrankEvents.value.size} crank event(s) logged · net ${elec.netBatteryCurrentA?.let { String.format(java.util.Locale.US, "%+.1f A", it) } ?: "—"}",
+                        ),
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "TPMS Tires",
+                            if (tpmsVals.isNotEmpty()) "${tpmsVals.size} sensor(s)" else "Offline",
+                            if (tpmsLow > 0) "WARN" else if (tpmsVals.isNotEmpty()) "OK" else "OFF",
+                            if (tpmsLow > 0) "$tpmsLow low/leaking tire(s)" else "Pair BLE/JK sensors for live PSI",
+                        ),
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "DPF / Emissions",
+                            _dpfSnapshot.value?.sootLoadPct?.let { "${it.toInt()}% soot" } ?: "No data",
+                            when {
+                                (_dpfSnapshot.value?.sootLoadPct ?: 0.0) >= 85.0 -> "CRIT"
+                                (_dpfSnapshot.value?.sootLoadPct ?: 0.0) >= 65.0 -> "WARN"
+                                _dpfSnapshot.value != null -> "OK"
+                                else -> "OFF"
+                            },
+                            _dpfSnapshot.value?.ashMassGrams?.let { "${it.toInt()} g ash" } ?: "Connect diesel ECU to monitor",
+                        ),
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "Dyno / Drag / G-G",
+                            _livePowerPeak.value.peakWheelHp.takeIf { it > 0 }?.let { "${it.toInt()} WHP" } ?: "No pull",
+                            if (_livePowerPeak.value.peakWheelHp > 0 || _dragState.value.splits.zeroTo100KmhSec != null) "OK" else "OFF",
+                            "0-100: ${_dragState.value.splits.zeroTo100KmhSec?.let { String.format(java.util.Locale.US, "%.2fs", it) } ?: "—"} · Peak G: ${String.format(java.util.Locale.US, "%.2f G", _gForceUiState.value.peaks.maxCombinedG)}",
+                        ),
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "EGT / Turbo / Noise",
+                            _egtUiState.value.latest?.egtC?.let { "${it.toInt()} °C" } ?: "No data",
+                            if (_egtUiState.value.latest != null || _acousticUiState.value.latestFrame != null) "OK" else "OFF",
+                            "NVH: ${_acousticUiState.value.latestFrame?.estimatedSplDb?.let { String.format(java.util.Locale.US, "%.1f dB", it) } ?: "—"} · ${_acousticUiState.value.findings.size} finding(s)",
+                        ),
+                        com.example.openobd.domain.masterreport.MasterToolDigestItem(
+                            "Full Multi-ECU Scan",
+                            _fullScanReport.value?.let { "${it.respondingCount} ECUs" } ?: "Not run",
+                            when {
+                                _fullScanReport.value == null -> "OFF"
+                                (_fullScanReport.value?.healthScore ?: 100) < 60 -> "WARN"
+                                else -> "OK"
+                            },
+                            _fullScanReport.value?.let { "Health ${it.healthScore}/100" } ?: "Run 1-Click Diagnosis to sweep ABS/BCM/SRS",
+                        ),
+                    )
+
+                    val extAi = savedExternalAiResults.value.firstOrNull()
+                    val sourceMatrix = listOf(
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Live OBD-II Sync", isConnected || isSim, if (isConnected || isSim) "${snap?.rpm?.toInt() ?: 0} RPM · ${snap?.voltageV ?: "—"}V" else "Disconnected", if (isSim) "SIM" else "LIVE"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Vital Trips Regression", poolTrips.isNotEmpty(), "${poolTrips.size} trip(s) in Room v8", "ROOM"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Crank Breakout & Amps", elec.hasLiveVehicle || electricalCrankEvents.value.isNotEmpty(), "${electricalCrankEvents.value.size} crank event(s)", elec.basis.name),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("OBDex (foerbsnavi)", obdexStats.totalCodes > 0, "${obdexStats.totalCodes} reviewed DTCs · ${obdexStats.pidCount} PIDs", "CC0 1.0"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Wal33D DTC DB", connStats.wal33dRowCount > 0, "${connStats.wal33dRowCount} rows · ${connStats.wal33dManufacturers} brands", "MIT"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("gor3a Engine Specs", gorMatches.isNotEmpty(), gorMatches.firstOrNull()?.shortSummary ?: "${connStats.gor3aEngineCount} offline engines", "ODbL 1.0"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("MeterApp Global DB", meterMatches.isNotEmpty(), meterMatches.firstOrNull()?.let { "${it.vehicleTypeName} (${it.yearSpanLabel})" } ?: "${connStats.meterAppExpandedRowCount} model-years", "ISC"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Caruspex Hub", cpxTop != null || recalls.isNotEmpty() || serviceGuides.isNotEmpty(), "${cpxGens.size} gen · ${recalls.size} recall · ${serviceGuides.size} reset", "OFFLINE"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Honda HDS 36K", isHonda, if (isHonda) "Platform matched (36K DTCs)" else "Ready for Honda/Acura", "OFFLINE"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("Open-Mechanic", moStats.openMechanicDtcCount > 0, "${moStats.openMechanicDtcCount} severity/category DTCs", "MIT"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("OBDium", moStats.obdiumDtcCount > 0, "${moStats.obdiumDtcCount} DTCs · ${moStats.obdiumModelPidCount} GME PIDs", "GPL-3.0"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("OBDb Signalsets", !det.matchedObdbRepo.isNullOrBlank(), det.matchedObdbRepo ?: "No match yet", "CATALOG"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("commaai/opendbc", !det.matchedDbcName.isNullOrBlank(), det.matchedDbcName ?: "No DBC match yet", "DBC"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("NHTSA vPIC", cachedVpic != null, cachedVpic?.displayTitle ?: "Online/cached VIN decode", "GOV API"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("iFixit API 2.0 (DIY)", cachedGuides.isNotEmpty(), "${cachedGuides.size} cached step-by-step guide(s)", "API 2.0"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("User PDF/TXT Manuals", manualChunks.isNotEmpty(), "${manualChunks.size} RAG chunk(s)", "LOCAL"),
+                        com.example.openobd.domain.masterreport.MasterSourceRow("External AI Saved", extAi != null, extAi?.parsed?.headline?.take(48) ?: "Ready (zero API key)", "IMPORT"),
+                    )
+
+                    val report = com.example.openobd.domain.masterreport.MasterRegressiveReportEngine.build(
+                        com.example.openobd.domain.masterreport.MasterReportBundleInput(
+                            vehicleLabel = effectiveLabel,
+                            vin = effectiveVin,
+                            makeHint = effMake,
+                            isConnected = isConnected,
+                            isSimulator = isSim,
+                            isMilFlashing = _ecuInfo.value?.milReadiness?.milOn == true && _dtcs.value.any { it.code.startsWith("P030") },
+                            hasRedWarningLight = _dtcs.value.any { it.code in setOf("P0217", "P0524", "P1326") || it.code.startsWith("B00") },
+                            liveSnapshot = snap,
+                            obdexStats = obdexStats,
+                            obdexPidSpecsByKey = obdexRepository.pidSpecsMap(),
+                            dtcInputs = masterDtcInputs,
+                            collatedConnectorReport = collatedConn,
+                            regressionReport = regReport,
+                            tripCountForVehicle = poolTrips.size,
+                            serviceGuides = serviceGuides,
+                            cachedDiyGuides = cachedGuides,
+                            userManualExcerpts = manualExcerpts,
+                            toolDigest = toolDigest,
+                            sourceMatrix = sourceMatrix,
+                            dlcSocketHint = cpxTop?.socketSpot?.label.orEmpty(),
+                            recallCount = recalls.size,
+                            doNotDriveRecallCount = dndCount,
+                            externalAiHeadline = extAi?.parsed?.headline.orEmpty(),
+                        )
+                    )
+                    Triple(report, repairManualStore.listManuals(), obdexRepository.allPidSpecs())
+                }
+            }.fold(
+                onSuccess = { (report, saved, pids) ->
+                    _masterReportUiState.value = _masterReportUiState.value.copy(
+                        isLoading = false,
+                        report = report,
+                        savedManuals = saved,
+                        obdexPids = pids,
+                        error = null,
+                    )
+                },
+                onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    _masterReportUiState.value = _masterReportUiState.value.copy(
+                        isLoading = false,
+                        error = err.message ?: "Failed to generate Master Regressive Report.",
+                    )
+                },
+            )
+        }
+    }
+
+    fun fetchDiyGuidesForManual() {
+        viewModelScope.launch {
+            _masterReportUiState.value = _masterReportUiState.value.copy(isFetchingDiyGuides = true)
+            val prof = vehicleProfile.value
+            val queryBase = listOf(prof.year, prof.make, prof.model)
+                .filter { it.isNotBlank() && !it.contains("Cars India", ignoreCase = true) }
+                .joinToString(" ")
+                .ifBlank { "Honda Accord" }
+            val topDtc = _dtcs.value.firstOrNull()?.code.orEmpty()
+            val q = if (topDtc.isNotBlank()) "$queryBase $topDtc" else "$queryBase oil change"
+            repairGuideRepository.searchGuides(q, forceRefresh = false).fold(
+                onSuccess = { list ->
+                    var fetched = 0
+                    for (g in list.take(2)) {
+                        if (repairGuideRepository.getGuideDetail(g.guideId, false).isSuccess) fetched++
+                    }
+                    _uiMessages.tryEmit(
+                        if (fetched > 0) "Pulled $fetched DIY repair guide(s) into Repair Manual."
+                        else "No iFixit guides matched '$q' — try iFixit Tab."
+                    )
+                    refreshMasterRegressiveReport()
+                },
+                onFailure = { err ->
+                    _uiMessages.tryEmit("DIY fetch failed: ${err.message}")
+                },
+            )
+            _masterReportUiState.value = _masterReportUiState.value.copy(isFetchingDiyGuides = false)
+        }
+    }
+
+    fun saveRepairManualOffline(vehicleLabel: String, markdown: String) {
+        viewModelScope.launch {
+            repairManualStore.saveManual(vehicleLabel, markdown).fold(
+                onSuccess = { saved ->
+                    _masterReportUiState.value = _masterReportUiState.value.copy(
+                        savedManuals = repairManualStore.listManuals(),
+                    )
+                    _uiMessages.tryEmit("Saved offline manual: ${saved.fileName}")
+                },
+                onFailure = { err ->
+                    _uiMessages.tryEmit("Failed to save manual: ${err.message}")
+                },
+            )
+        }
+    }
+
+    fun deleteSavedRepairManual(path: String) {
+        viewModelScope.launch {
+            repairManualStore.deleteManual(path)
+            _masterReportUiState.value = _masterReportUiState.value.copy(
+                savedManuals = repairManualStore.listManuals(),
+            )
+            _uiMessages.tryEmit("Deleted saved manual.")
+        }
+    }
+
+    fun searchObdexDtcs(query: String, filter: com.example.openobd.domain.obdex.ObdexFilter) {
+        viewModelScope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                obdexRepository.ensureLoaded()
+                obdexRepository.searchIndex(query, filter, limit = 100)
+            }
+            _masterReportUiState.value = _masterReportUiState.value.copy(
+                obdexResults = hits,
+            )
+        }
+    }
+
+    fun loadObdexDetail(code: String) {
+        viewModelScope.launch {
+            if (_masterReportUiState.value.expandedObdexDetail?.index?.code.equals(code, ignoreCase = true)) {
+                _masterReportUiState.value = _masterReportUiState.value.copy(expandedObdexDetail = null)
+                return@launch
+            }
+            val detail = obdexRepository.lookupDetail(code)
+            _masterReportUiState.value = _masterReportUiState.value.copy(expandedObdexDetail = detail)
+        }
     }
 
     // --- Multi-Trip Vehicle Vital Snapshots, Discrepancy Diff & Storage Manager ---
@@ -11408,6 +12615,1396 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         return name
     }
 
+    // --- All-Libs Unified Hub (18 Dedicated Libs, Smart Cleanup & Guided Help) ---
+    fun openAllLibsHub() {
+        _isToolHubOpen.value = false
+        _isAllLibsHubOpen.value = true
+        if (_allLibsHubUiState.value.report == null && !_allLibsHubUiState.value.isRunning) {
+            runAllLibsUnifiedCheck()
+        }
+    }
+
+    fun closeAllLibsHub() {
+        _isAllLibsHubOpen.value = false
+    }
+
+    fun toggleUnifiedLib(libId: com.example.openobd.domain.unified.UnifiedLibId) {
+        val cur = _allLibsHubUiState.value.selectedLibs
+        val next = if (libId in cur) cur - libId else cur + libId
+        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(selectedLibs = next)
+    }
+
+    fun applyUnifiedPreset(preset: com.example.openobd.domain.unified.UnifiedRunPreset) {
+        val det = _detectedVehicle.value
+        val prof = vehicleProfile.value
+        val isHonda = det.isHondaPlatform ||
+            det.make.contains("honda", ignoreCase = true) ||
+            prof.make.contains("honda", ignoreCase = true) ||
+            prof.make.contains("acura", ignoreCase = true)
+        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+            selectedLibs = com.example.openobd.domain.unified.AllLibsHubEngine.presetSelection(preset, isHonda),
+        )
+    }
+
+    fun cancelAllLibsRun() {
+        allLibsHubJob?.cancel()
+        allLibsHubJob = null
+        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(isRunning = false, activeStepTitle = "Stopped by user")
+    }
+
+    fun toggleUnifiedCleanupOption(option: com.example.openobd.domain.unified.CleanupOptionId) {
+        val cur = _allLibsHubUiState.value.selectedCleanupOptions
+        val next = if (option in cur) cur - option else cur + option
+        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(selectedCleanupOptions = next)
+    }
+
+    fun runAllLibsUnifiedCheck() {
+        allLibsHubJob?.cancel()
+        val selected = _allLibsHubUiState.value.selectedLibs
+        if (selected.isEmpty()) {
+            _uiMessages.tryEmit("Select at least one library or check to run.")
+            return
+        }
+        allLibsHubJob = viewModelScope.launch {
+            _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+                isRunning = true,
+                progressFraction = 0.05f,
+                activeStepTitle = "Preparing vehicle context...",
+                error = null,
+            )
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    val prof = vehicleProfile.value
+                    val det = _detectedVehicle.value
+                    val ecuVin = _ecuInfo.value?.vinInfo?.vin.orEmpty()
+                    val effectiveVin = ecuVin.ifBlank { prof.vin }.trim().uppercase(java.util.Locale.US)
+                    val detTitle = det.displayTitle.takeUnless { it == "Undetected Vehicle" }.orEmpty()
+                    val effectiveLabel = detTitle.ifBlank {
+                        listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    }.ifBlank { "Unidentified Vehicle" }
+                    val (splitMake, splitModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(effectiveLabel)
+                    val (normMake, normModel) = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine
+                        .normalizeQueryMakeAndModel(det.make.ifBlank { prof.make }.ifBlank { splitMake }, det.model.ifBlank { prof.model }.ifBlank { splitModel })
+                    val vinDecode = if (effectiveVin.isNotEmpty()) runCatching { caruspexRepository.decodeVin(effectiveVin) }.getOrNull() else null
+                    val vinGen = vinDecode?.matchedGeneration
+                    val effMake = (vinGen?.brand ?: normMake.ifBlank { vinDecode?.brands?.substringBefore(',')?.trim().orEmpty() }).trim()
+                    val effModel = (vinGen?.model ?: normModel).trim()
+                    val effYear = vinDecode?.modelYear
+                        ?: det.year.toIntOrNull()
+                        ?: prof.year.toIntOrNull()
+                        ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(effectiveLabel)
+                    val lookupLabel = listOfNotNull(effYear?.toString(), effMake, effModel).filter { it.isNotBlank() }.joinToString(" ").ifBlank { effectiveLabel }
+                    val isHonda = det.isHondaPlatform || effMake.contains("honda", ignoreCase = true) || effMake.contains("acura", ignoreCase = true)
+                    val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+                    val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+                    val detectedFuel = det.fuelType.label.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    } ?: _ecuInfo.value?.fuelTypeLabel?.takeUnless {
+                        it.isBlank() || it.contains("Unknown", ignoreCase = true) || it.contains("Detecting", ignoreCase = true)
+                    }.orEmpty()
+
+                    val results = mutableListOf<com.example.openobd.domain.unified.UnifiedLibCheckResult>()
+                    val allLibs = com.example.openobd.domain.unified.UnifiedLibId.entries
+                    var done = 0
+                    fun reportProgress(title: String) {
+                        val frac = (done.toFloat() / allLibs.size.coerceAtLeast(1)).coerceIn(0.05f, 0.99f)
+                        _allLibsHubUiState.value = _allLibsHubUiState.value.copy(progressFraction = frac, activeStepTitle = title)
+                    }
+
+                    // Shared caches populated when selected (pre-hydrate Caruspex generations so OBDb/opendbc match exact gen)
+                    var cpxGens: List<com.example.openobd.domain.caruspex.CaruspexGeneration> = if (
+                        com.example.openobd.domain.unified.UnifiedLibId.CARUSPEX_INTEL in selected ||
+                        com.example.openobd.domain.unified.UnifiedLibId.OBDB_SIGNALSETS in selected ||
+                        com.example.openobd.domain.unified.UnifiedLibId.OPENDBC_CAN in selected
+                    ) {
+                        val fromVin = vinGen?.let { listOf(it) }.orEmpty()
+                        val byLabel = if (lookupLabel.isNotBlank()) runCatching { caruspexRepository.searchGenerations(lookupLabel, brandFilter = if (effMake.length >= 2) effMake else "ALL", limit = 80) }.getOrDefault(emptyList()) else emptyList()
+                        val combined = (fromVin + byLabel).distinctBy { it.key }
+                        if (effYear != null && effYear > 1900) {
+                            val exact = combined.filter { g -> effYear in (if (g.yearFrom > 0) g.yearFrom else 1900)..(if (g.yearTo > 0) g.yearTo else 2100) }
+                            (fromVin + exact.ifEmpty { combined }.sortedByDescending { it.socketSpot != null }).distinctBy { it.key }.take(5)
+                        } else combined.take(5)
+                    } else emptyList()
+                    var cpxRecalls: List<Pair<String, com.example.openobd.domain.caruspex.CaruspexRecall>> = emptyList()
+                    var cpxEcusCount = 0
+                    var cpxResetsCount = 0
+                    var dlcSocket = ""
+                    var obdbMatched: List<String> = emptyList()
+                    var dbcMatched: List<String> = emptyList()
+                    var primaryEngine: com.example.openobd.domain.connectors.Gor3aEngineSpec? = null
+                    var meterMatch: com.example.openobd.domain.connectors.MeterAppVehicleRecord? = null
+                    var cachedGuideCount = 0
+                    var vitalCount = 0
+
+                    // Optional live bus refresh if connected & selected
+                    var snap = _snapshot.value
+                    var liveDtcs = _dtcs.value
+                    if (isConnected && com.example.openobd.domain.unified.UnifiedLibId.OBD_LIVE_DTC in selected) {
+                        reportProgress("Polling live OBD-II DTCs & telemetry...")
+                        val supported = _connectionState.value.initReport?.supportedPids ?: emptySet()
+                        runCatching {
+                            withExclusiveObdBus {
+                                liveDtcs = protocolEngine.readAllDtcs()
+                                snap = protocolEngine.pollSnapshot(supported)
+                            }
+                        }
+                        if (!protocolEngine.lastDtcReadLinkLost) _dtcs.value = liveDtcs
+                        snap?.let { _snapshot.value = it }
+                    }
+                    val uniqueDtcList = liveDtcs.distinctBy { it.code.uppercase(java.util.Locale.US) }.take(12)
+                    val uniqueCodes = uniqueDtcList.map { it.code.uppercase(java.util.Locale.US) }
+
+                    // Ensure selected offline DBs load cleanly
+                    if (com.example.openobd.domain.unified.UnifiedLibId.OBDEX_CC0 in selected) runCatching { obdexRepository.ensureLoaded() }
+                    if (com.example.openobd.domain.unified.UnifiedLibId.WAL33D_DTC in selected ||
+                        com.example.openobd.domain.unified.UnifiedLibId.GOR3A_SPECS in selected ||
+                        com.example.openobd.domain.unified.UnifiedLibId.METERAPP_DB in selected
+                    ) runCatching { connectorLibsRepository.ensureLoaded() }
+                    if (com.example.openobd.domain.unified.UnifiedLibId.MECH_OBDIUM in selected) runCatching { mechObdiumRepository.ensureLoaded() }
+
+                    for (lib in allLibs) {
+                        done++
+                        if (lib !in selected) {
+                            results += com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                id = lib,
+                                status = com.example.openobd.domain.unified.UnifiedCheckStatus.SKIPPED,
+                                headline = "Unchecked — skipped by user",
+                            )
+                            continue
+                        }
+                        reportProgress("Checking ${lib.title}...")
+                        val t0 = System.currentTimeMillis()
+                        val res = when (lib) {
+                            com.example.openobd.domain.unified.UnifiedLibId.OBD_LIVE_DTC -> {
+                                if (!isConnected) com.example.openobd.domain.unified.UnifiedLibCheckResult(lib, com.example.openobd.domain.unified.UnifiedCheckStatus.OFFLINE, "No OBD adapter connected")
+                                else {
+                                    val st = if (uniqueCodes.isEmpty()) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.FAIL
+                                    com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                        lib, st,
+                                        "${uniqueCodes.size} active/pending DTC(s) · RPM ${snap?.rpm?.toInt() ?: "—"} · ${snap?.voltageV?.let { String.format(java.util.Locale.US, "%.1fV", it) } ?: "—"}",
+                                        details = listOfNotNull(
+                                            if (uniqueCodes.isNotEmpty()) "Codes: ${uniqueCodes.joinToString(", ")}" else "Zero emissions/engine DTCs reported",
+                                            snap?.coolantTempC?.let { "Coolant: ${it.toInt()} °C" },
+                                            snap?.ltftPercent?.let { "LTFT: ${String.format(java.util.Locale.US, "%+.1f%%", it)}" },
+                                        ),
+                                        hitCount = uniqueCodes.size,
+                                        jumpArg = uniqueCodes.firstOrNull().orEmpty(),
+                                    )
+                                }
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.UDS_MULTI_ECU -> {
+                                val fs = _fullScanReport.value
+                                when {
+                                    !isConnected -> com.example.openobd.domain.unified.UnifiedLibCheckResult(lib, com.example.openobd.domain.unified.UnifiedCheckStatus.OFFLINE, "Connect OBD to sweep ABS/BCM/SRS/TCM")
+                                    fs == null -> com.example.openobd.domain.unified.UnifiedLibCheckResult(lib, com.example.openobd.domain.unified.UnifiedCheckStatus.INFO, "Ready — run 1-Click Scan to probe UDS modules")
+                                    else -> {
+                                        val faulted = fs.modules.count { it.status == com.example.openobd.domain.obd.EcuModuleScanStatus.FAULTS_FOUND }
+                                        com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                            lib,
+                                            if (faulted > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.WARN else com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                            "${fs.respondingCount} ECU(s) responded · $faulted with faults",
+                                            details = fs.modules.take(6).map { "${it.module.id} (${it.module.txHeader}): ${it.status.name}" },
+                                            hitCount = fs.respondingCount,
+                                        )
+                                    }
+                                }
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.HONDA_HDS -> {
+                                if (!isHonda) com.example.openobd.domain.unified.UnifiedLibCheckResult(lib, com.example.openobd.domain.unified.UnifiedCheckStatus.INFO, "Standby — ready for Honda/Acura vehicles")
+                                else {
+                                    val sysCnt = runCatching { hondaDatabaseStore.systems(query = "").size }.getOrDefault(0)
+                                    val canCnt = runCatching { hondaDatabaseStore.canRules().values.sumOf { it.size } }.getOrDefault(0)
+                                    val dtcHits = uniqueCodes.mapNotNull { c -> runCatching { hondaDatabaseStore.lookupDtc(c).firstOrNull() }.getOrNull() }
+                                    com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                        lib,
+                                        if (dtcHits.isNotEmpty()) com.example.openobd.domain.unified.UnifiedCheckStatus.WARN else com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                        "Honda matched: $sysCnt systems · $canCnt CAN rules · ${dtcHits.size} DTC hit(s)",
+                                        details = dtcHits.take(4).map { "${it.system} ${it.code}: ${it.description}" },
+                                        hitCount = sysCnt,
+                                        jumpArg = uniqueCodes.firstOrNull().orEmpty(),
+                                    )
+                                }
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.OBDB_SIGNALSETS -> {
+                                val cat = runCatching { obdbRepository.loadCatalog().vehicles }.getOrDefault(emptyList())
+                                val aliases = runCatching { caruspexRepository.loadObdbAliases() }.getOrDefault(emptyList())
+                                val bridge = com.example.openobd.domain.bridge.UnifiedVehicleLibraryBridge.matchVehicle(
+                                    vehicleLabel = lookupLabel.ifBlank { effMake },
+                                    obdbCatalog = cat,
+                                    dbcEntries = emptyList(),
+                                    caruspexGenerations = cpxGens,
+                                    caruspexPidPacks = emptyList(),
+                                    obdbAliases = aliases,
+                                    modelYear = effYear,
+                                    maxPerLibrary = 5,
+                                )
+                                obdbMatched = (listOfNotNull(det.matchedObdbRepo?.takeIf { it.isNotBlank() }) + bridge.obdbMatches.map { it.repo }).distinct().take(5)
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (obdbMatched.isNotEmpty()) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    if (obdbMatched.isNotEmpty()) "${obdbMatched.size} repo(s): ${obdbMatched.take(3).joinToString(", ")}" else "${cat.size} vehicles indexed (no exact match)",
+                                    details = obdbMatched.map { "Repo: $it" },
+                                    hitCount = obdbMatched.size,
+                                    jumpArg = obdbMatched.firstOrNull().orEmpty(),
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.OPENDBC_CAN -> {
+                                val idx = runCatching { opendbcRepository.loadIndex().entries }.getOrDefault(emptyList())
+                                val bridge = com.example.openobd.domain.bridge.UnifiedVehicleLibraryBridge.matchVehicle(
+                                    vehicleLabel = lookupLabel.ifBlank { effMake },
+                                    obdbCatalog = emptyList(),
+                                    dbcEntries = idx,
+                                    caruspexGenerations = cpxGens,
+                                    caruspexPidPacks = emptyList(),
+                                    obdbAliases = emptyList(),
+                                    modelYear = effYear,
+                                    maxPerLibrary = 4,
+                                )
+                                dbcMatched = (listOfNotNull(det.matchedDbcName?.takeIf { it.isNotBlank() }) + bridge.dbcMatches.map { "${it.name} (${it.msgCount}m/${it.sigCount}s)" }).distinct().take(4)
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (dbcMatched.isNotEmpty()) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    if (dbcMatched.isNotEmpty()) "${dbcMatched.size} DBC map(s) matched" else "${idx.size} DBCs ready",
+                                    details = dbcMatched,
+                                    hitCount = dbcMatched.size,
+                                    jumpArg = dbcMatched.firstOrNull()?.substringBefore(" (").orEmpty(),
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.CARUSPEX_INTEL -> {
+                                val fromVin = vinGen?.let { listOf(it) }.orEmpty()
+                                val byLabel = if (lookupLabel.isNotBlank()) runCatching { caruspexRepository.searchGenerations(lookupLabel, brandFilter = if (effMake.length >= 2) effMake else "ALL", limit = 80) }.getOrDefault(emptyList()) else emptyList()
+                                val combined = (fromVin + byLabel).distinctBy { it.key }
+                                cpxGens = if (effYear != null && effYear > 1900) {
+                                    val exact = combined.filter { g -> effYear in (if (g.yearFrom > 0) g.yearFrom else 1900)..(if (g.yearTo > 0) g.yearTo else 2100) }
+                                    (fromVin + exact.ifEmpty { combined }.sortedByDescending { it.socketSpot != null }).distinctBy { it.key }.take(5)
+                                } else combined.take(5)
+                                dlcSocket = cpxGens.firstOrNull { it.socketSpot != null }?.socketSpot?.label.orEmpty()
+                                val rBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.canonicalRecallBrand(effMake)
+                                cpxRecalls = if (rBrand.length >= 2) {
+                                    runCatching {
+                                        caruspexRepository.loadRecallsForBrand(rBrand, effModel.substringBefore(' ').trim(), effYear ?: 0, limit = 25)
+                                            .distinctBy { (_, r) -> "${r.authorityLabel}|${r.number.trim().ifBlank { r.text.take(48) }}".uppercase(java.util.Locale.US) }
+                                            .take(10)
+                                    }.getOrDefault(emptyList())
+                                } else emptyList()
+                                cpxEcusCount = if (effMake.length >= 2) runCatching { caruspexRepository.loadEcusForBrand(effMake).size }.getOrDefault(0) else 0
+                                cpxResetsCount = if (effMake.length >= 2) {
+                                    runCatching {
+                                        val r = caruspexRepository.searchServiceGuides(effModel.ifBlank { effMake }, brandFilter = effMake)
+                                        (if (r.isNotEmpty()) r else caruspexRepository.searchServiceGuides("", brandFilter = effMake))
+                                            .distinctBy { "${it.brand}|${it.model}|${it.resets}".lowercase(java.util.Locale.US) }.take(6).size
+                                    }.getOrDefault(0)
+                                } else 0
+                                val dnd = cpxRecalls.count { it.second.doNotDrive }
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (dnd > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.FAIL else if (cpxRecalls.isNotEmpty()) com.example.openobd.domain.unified.UnifiedCheckStatus.WARN else com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                    "${cpxGens.firstOrNull()?.displayTitle ?: effMake.ifBlank { "Offline ready" }} · $cpxEcusCount ECUs · ${cpxRecalls.size} recalls · $cpxResetsCount resets",
+                                    details = listOfNotNull(
+                                        if (dlcSocket.isNotBlank()) "OBD Socket: $dlcSocket" else null,
+                                        if (dnd > 0) "$dnd DO NOT DRIVE recall(s)!" else null,
+                                    ) + cpxRecalls.take(3).map { (_, r) -> "${r.authorityLabel} ${r.number}: ${r.text.take(70)}" },
+                                    hitCount = cpxRecalls.size + cpxEcusCount,
+                                    jumpArg = effMake,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.OBDEX_CC0 -> {
+                                val st = obdexRepository.stats()
+                                val pidOut = if (isConnected || isSim) {
+                                    com.example.openobd.domain.obdex.ObdexMapper.validateLiveSnapshot(snap, obdexRepository.pidSpecsMap()).count { !it.inRange }
+                                } else 0
+                                val dtcHits = uniqueCodes.count { obdexRepository.lookupIndex(it) != null }
+                                val limpHits = uniqueCodes.count { obdexRepository.lookupIndex(it)?.limpModePossible == true }
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (pidOut > 0 || limpHits > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.WARN else com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                    "${st.totalCodes} DTCs · $dtcHits hit(s) · $limpHits limp · $pidOut live PID alert(s)",
+                                    details = listOf("${st.diyCodes} DIY-friendly codes · ${st.pidCount} Mode-01/09 PID bounds"),
+                                    hitCount = if (dtcHits > 0) dtcHits else st.totalCodes,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.WAL33D_DTC -> {
+                                val st = connectorLibsRepository.stats()
+                                val matches = uniqueCodes.mapNotNull { connectorLibsRepository.lookupWal33d(it, effMake) }
+                                val divs = matches.count { it.hasManufacturerDivergence }
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (divs > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.WARN else com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                    "${st.wal33dRowCount} rows (${st.wal33dManufacturers} brands) · ${matches.size} hit(s) · $divs OEM div.",
+                                    details = matches.take(3).map { "${it.code}: ${it.bestEntry?.description?.take(70).orEmpty()}" },
+                                    hitCount = matches.size,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.GOR3A_SPECS -> {
+                                val hits = if (effMake.length >= 2) connectorLibsRepository.findGor3aEngines(effMake, effModel, effYear, fuelHint = detectedFuel, limit = 6) else emptyList()
+                                primaryEngine = hits.firstOrNull()
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (primaryEngine != null) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    primaryEngine?.let { "${it.make} ${it.model}: ${it.shortSummary}" } ?: "${connectorLibsRepository.stats().gor3aEngineCount} offline engines",
+                                    details = listOfNotNull(primaryEngine?.dimensionsLabel?.takeIf { it.isNotBlank() }),
+                                    hitCount = hits.size,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.METERAPP_DB -> {
+                                val hits = if (effMake.length >= 2) connectorLibsRepository.matchMeterApp(effMake, effModel, effYear, limit = 4) else emptyList()
+                                meterMatch = hits.firstOrNull()
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (meterMatch != null) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    meterMatch?.let { "${it.makeName} ${it.modelName} (${it.yearSpanLabel}) · ${it.vehicleTypeName}" } ?: "${connectorLibsRepository.stats().meterAppExpandedRowCount} model-years indexed",
+                                    details = meterMatch?.let { listOf("Sources: ${it.sourceIds.take(4).joinToString(", ")}") }.orEmpty(),
+                                    hitCount = hits.size,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.MECH_OBDIUM -> {
+                                val st = mechObdiumRepository.stats()
+                                val hits = uniqueCodes.count { mechObdiumRepository.lookupDtc(it) != null }
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    com.example.openobd.domain.unified.UnifiedCheckStatus.PASS,
+                                    "${st.unionUniqueDtcCount} DTCs · $hits hit(s) · ${st.obdiumModelPidCount} GME PIDs · ${st.obdiumReplayFrameCount} replay",
+                                    hitCount = if (hits > 0) hits else st.unionUniqueDtcCount,
+                                    jumpArg = uniqueCodes.firstOrNull().orEmpty(),
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.VPIC_OFFLINE -> {
+                                val cached = if (effectiveVin.length == 17) nhtsaVpicRepository.lookupCachedVin(effectiveVin) else null
+                                val db = nhtsaVpicRepository.offlineDbStatus()
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (cached != null || db.isInstalled) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    cached?.displayTitle ?: if (db.isInstalled) "Local SQLite ready (${db.detectedTables.size} tables)" else "No cached VIN yet — open to decode",
+                                    hitCount = if (cached != null) 1 else 0,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.IFIXIT_DIY -> {
+                                val cached = repairGuideRepository.listCachedGuides()
+                                cachedGuideCount = cached.size
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (cachedGuideCount > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    "$cachedGuideCount offline DIY guide(s) cached",
+                                    details = cached.take(3).map { it.summary.title },
+                                    hitCount = cachedGuideCount,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.DPF_BATTERY_TPMS -> {
+                                val dpf = _dpfSnapshot.value
+                                val tpmsVals = _tpmsUiState.value.readings.values
+                                val tpmsLow = tpmsVals.count { it.isLeaking || it.isFastLeak || it.pressurePsi < 28.0 }
+                                val batt = savedBatteryTests.value.firstOrNull()
+                                val warn = tpmsLow > 0 || (dpf?.sootLoadPct ?: 0.0) >= 65.0 || (batt?.sohPct ?: 100.0) < 80.0
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    when {
+                                        warn -> com.example.openobd.domain.unified.UnifiedCheckStatus.WARN
+                                        dpf != null || tpmsVals.isNotEmpty() || batt != null -> com.example.openobd.domain.unified.UnifiedCheckStatus.PASS
+                                        else -> com.example.openobd.domain.unified.UnifiedCheckStatus.OFFLINE
+                                    },
+                                    "DPF: ${dpf?.sootLoadPct?.let { "${it.toInt()}%" } ?: "—"} · Batt: ${batt?.sohPct?.let { "${it.toInt()}% SOH" } ?: "—"} · TPMS: ${tpmsVals.size} sensor(s)",
+                                    details = if (tpmsLow > 0) listOf("$tpmsLow low/leaking tire(s)!") else emptyList(),
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.PERF_EGT_NOISE -> {
+                                val whp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0 }
+                                val z100 = _dragState.value.splits.zeroTo100KmhSec
+                                val egt = _egtUiState.value.latest?.egtC
+                                val spl = _acousticUiState.value.latestFrame?.estimatedSplDb
+                                val hasAny = whp != null || z100 != null || egt != null || spl != null
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (hasAny) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    "Dyno: ${whp?.let { "${it.toInt()} WHP" } ?: "—"} · 0–100: ${z100?.let { String.format(java.util.Locale.US, "%.2fs", it) } ?: "—"} · EGT: ${egt?.let { "${it.toInt()}°C" } ?: "—"} · NVH: ${spl?.let { String.format(java.util.Locale.US, "%.1fdB", it) } ?: "—"}",
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.WIRING_PINOUT -> {
+                                val savedDmm = _wiringUiState.value.dmmValues.size
+                                val diagrams = _wiringUiState.value.savedDiagrams.size
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (savedDmm > 0 || diagrams > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    "$savedDmm DMM reading(s) · $diagrams saved diagram(s)" + if (dlcSocket.isNotBlank()) " · Socket: $dlcSocket" else "",
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.VITAL_CRANK_HISTORY -> {
+                                vitalCount = runCatching { repository.countVitalTrips() }.getOrDefault(0)
+                                val cranks = electricalCrankEvents.value.size
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (vitalCount >= 2 || cranks > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    "$vitalCount vital trip(s) · $cranks crank event(s) logged",
+                                    hitCount = vitalCount + cranks,
+                                )
+                            }
+                            com.example.openobd.domain.unified.UnifiedLibId.MANUALS_EXT_AI -> {
+                                val chunks = runCatching { repository.getAllManualChunks().size }.getOrDefault(0)
+                                val extAi = savedExternalAiResults.value.size
+                                com.example.openobd.domain.unified.UnifiedLibCheckResult(
+                                    lib,
+                                    if (chunks > 0 || extAi > 0) com.example.openobd.domain.unified.UnifiedCheckStatus.PASS else com.example.openobd.domain.unified.UnifiedCheckStatus.INFO,
+                                    "$chunks PDF manual chunk(s) · $extAi saved External AI note(s)",
+                                    hitCount = chunks + extAi,
+                                )
+                            }
+                        }
+                        results += res.copy(durationMs = (System.currentTimeMillis() - t0).coerceAtLeast(0L))
+                    }
+
+                    // Build unified per-DTC consensus across all loaded libraries
+                    val makeEnum = com.example.openobd.domain.obd.DtcManufacturer.fromMakeHint(effMake)
+                    val dtcConsensus = uniqueCodes.map { code ->
+                        val ob = runCatching { obdexRepository.lookupDetail(code) }.getOrNull()
+                        val cpx = runCatching { caruspexRepository.enrichDtc(code, effMake) }.getOrNull()
+                        val wal = if (connectorLibsRepository.isLoaded()) connectorLibsRepository.lookupWal33d(code, effMake) else null
+                        val hHit = if (isHonda) runCatching { hondaDatabaseStore.lookupDtc(code).firstOrNull() }.getOrNull() else null
+                        val mo = if (mechObdiumRepository.isLoaded()) mechObdiumRepository.lookupDtc(code) else null
+                        val core = com.example.openobd.domain.obd.DtcDatabase.lookupBest(code, makeEnum)
+                        val srcs = buildList {
+                            if (ob != null) add("OBDex")
+                            if (cpx != null) add("Caruspex")
+                            if (wal?.bestEntry != null) add("Wal33D")
+                            if (hHit != null) add("Honda HDS")
+                            if (mo?.openMechanic != null) add("Open-Mech")
+                            if (mo?.obdiumDescription != null) add("OBDium")
+                            if (core != null) add("Core DB")
+                        }
+                        val flags = buildList {
+                            if (ob?.index?.milFlag == true) add("MIL ON")
+                            if (ob?.index?.limpModePossible == true) add("LIMP MODE")
+                            if (ob?.index?.driveCycleRequired == true) add("DRIVE CYCLE")
+                        }.joinToString(" · ")
+                        val sev = when {
+                            ob?.index?.limpModePossible == true || mo?.severity == "critical" || mo?.severity == "do_not_drive" -> "CRITICAL"
+                            cpx != null && cpx.severity >= 3 -> "HIGH"
+                            mo?.severity == "warning" -> "WARNING"
+                            else -> "CHECK"
+                        }
+                        val costHrs = listOfNotNull(
+                            ob?.index?.costRangeLabel?.takeIf { it.isNotBlank() },
+                            ob?.index?.hoursRangeLabel?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        com.example.openobd.domain.unified.UnifiedDtcConsensus(
+                            code = code,
+                            title = ob?.index?.title?.takeIf { it.isNotBlank() }
+                                ?: cpx?.description?.takeIf { it.isNotBlank() }
+                                ?: wal?.oemExact?.description?.takeIf { it.isNotBlank() }
+                                ?: core?.title?.takeIf { it.isNotBlank() }
+                                ?: mo?.title?.takeIf { it.isNotBlank() }
+                                ?: hHit?.description?.takeIf { it.isNotBlank() }
+                                ?: "Fault code $code",
+                            severityBadge = sev,
+                            diyBadge = ob?.index?.repairBadge.orEmpty(),
+                            costHoursLabel = costHrs,
+                            flagsSummary = flags,
+                            hasOemDivergence = wal?.hasManufacturerDivergence == true,
+                            sources = srcs,
+                            affectedParts = ob?.affectedCar3dParts ?: com.example.openobd.domain.obdex.ObdexMapper.mapComponentsToCar3dParts(code, emptyList()),
+                            topCause = ob?.causes?.firstOrNull()?.label ?: cpx?.detail?.causes?.firstOrNull() ?: core?.commonCauses?.firstOrNull().orEmpty(),
+                            topStep = cpx?.detail?.checks?.firstOrNull() ?: core?.diagnosticSteps?.firstOrNull().orEmpty(),
+                            conflictNote = if (wal?.hasManufacturerDivergence == true) "OEM definitions diverge across brands — verify make-specific meaning before replacing parts." else "",
+                        )
+                    }
+
+                    val comparisons = com.example.openobd.domain.connectors.CollatedVehicleIntelligenceEngine.buildSpecComparisons(
+                        primaryEngine = primaryEngine,
+                        telemetry = com.example.openobd.domain.connectors.CollatedTelemetryInput(
+                            isConnected = isConnected,
+                            isSimulator = isSim,
+                            detectedFuelLabel = detectedFuel,
+                            liveRpm = snap?.rpm,
+                            liveFuelLPer100km = _fuelEconomy.value.instantLPer100km,
+                            dynoPeakWhp = _livePowerPeak.value.peakWheelHp.takeIf { it > 0.0 },
+                            dynoPeakTorqueNm = _livePowerPeak.value.peakWheelTorqueNm.takeIf { it > 0.0 },
+                            bestZeroTo100Sec = _dragState.value.splits.zeroTo100KmhSec,
+                        ),
+                    )
+                    val faultedUds = _fullScanReport.value?.modules?.count {
+                        it.status == com.example.openobd.domain.obd.EcuModuleScanStatus.FAULTS_FOUND
+                    } ?: 0
+                    val isMilFlashing = _ecuInfo.value?.milReadiness?.milOn == true && uniqueCodes.any { it.startsWith("P030") }
+                    val hasRed = uniqueCodes.any { it in setOf("P0217", "P0524", "P1326") || it.startsWith("B00") }
+
+                    val partial = com.example.openobd.domain.unified.AllLibsUnifiedReport(
+                        vehicleLabel = effectiveLabel,
+                        normalizedMake = effMake,
+                        normalizedModel = effModel,
+                        modelYear = effYear,
+                        vin = effectiveVin,
+                        fuelLabel = detectedFuel,
+                        isHondaPlatform = isHonda,
+                        isConnected = isConnected,
+                        isSimulator = isSim,
+                        selectedLibs = selected,
+                        results = results,
+                        dtcConsensus = dtcConsensus,
+                        specComparisons = comparisons,
+                        primaryEngine = primaryEngine,
+                        meterMatch = meterMatch,
+                        dlcSocketHint = dlcSocket,
+                        obdbMatchedRepos = obdbMatched,
+                        opendbcMatchedDbcs = dbcMatched,
+                        recallCount = cpxRecalls.size,
+                        doNotDriveRecallCount = cpxRecalls.count { it.second.doNotDrive },
+                    )
+                    com.example.openobd.domain.unified.AllLibsHubEngine.finalizeReport(
+                        partial = partial,
+                        dtcClearLocked = _lockState.value.dtcClearLocked,
+                        faultedUdsModuleCount = faultedUds,
+                        isMilFlashing = isMilFlashing,
+                        hasRedWarningLight = hasRed,
+                        liveRpm = snap?.rpm,
+                        cachedDiyGuideCount = cachedGuideCount,
+                        vitalTripCount = vitalCount,
+                    )
+                }
+                _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+                    isRunning = false,
+                    progressFraction = 1f,
+                    activeStepTitle = "Done",
+                    report = report,
+                    error = null,
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+                    isRunning = false,
+                    error = t.message ?: "All-libs run failed",
+                )
+            }
+        }
+    }
+
+    fun runSmartUnifiedCleanup() {
+        allLibsCleanupJob?.cancel()
+        val opts = _allLibsHubUiState.value.selectedCleanupOptions
+        val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+        val locked = _lockState.value.dtcClearLocked
+        val curReport = _allLibsHubUiState.value.report
+        allLibsCleanupJob = viewModelScope.launch {
+            _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+                isRunningCleanup = true,
+                cleanupSteps = emptyList(),
+                cleanupReport = null,
+            )
+            val steps = mutableListOf<com.example.openobd.domain.unified.CleanupRunStep>()
+            fun push(title: String, detail: String, status: com.example.openobd.domain.unified.CleanupRunStepStatus) {
+                steps += com.example.openobd.domain.unified.CleanupRunStep(title, detail, status)
+                _allLibsHubUiState.value = _allLibsHubUiState.value.copy(cleanupSteps = steps.toList())
+            }
+            var backupPath = ""
+            var remainingDtcs: Int? = null
+            var verifiedClean = false
+            var anyFail = false
+            try {
+                // 1. Pre-Clear Backup
+                if (com.example.openobd.domain.unified.CleanupOptionId.BACKUP_REPORT in opts) {
+                    val md = curReport?.markdownReport ?: "OpenOBD AI Pre-Clear Backup (${vehicleProfile.value.displayTitle()})"
+                    repairManualStore.saveManual("${curReport?.vehicleLabel ?: "vehicle"}_backup", md).fold(
+                        onSuccess = { saved ->
+                            backupPath = saved.absolutePath
+                            push("Pre-Clear Backup", "Saved ${saved.fileName} (${saved.sizeBytes / 1024 + 1} KB)", com.example.openobd.domain.unified.CleanupRunStepStatus.OK)
+                        },
+                        onFailure = { e ->
+                            anyFail = true
+                            push("Pre-Clear Backup", "Failed: ${e.message}", com.example.openobd.domain.unified.CleanupRunStepStatus.WARN)
+                        },
+                    )
+                }
+
+                // 2. Mode 04 OBD-II Clear
+                if (com.example.openobd.domain.unified.CleanupOptionId.OBD_MODE_04 in opts) {
+                    if (!isConnected) {
+                        push("OBD-II Mode 04 Clear", "Skipped — offline (no adapter connected)", com.example.openobd.domain.unified.CleanupRunStepStatus.SKIPPED)
+                    } else if (locked) {
+                        push("OBD-II Mode 04 Clear", "Blocked — DTC Clear Safety Lock is ON", com.example.openobd.domain.unified.CleanupRunStepStatus.WARN)
+                    } else {
+                        val (rep, afterDtcs, deepAfter) = withExclusiveObdBus {
+                            withContext(Dispatchers.IO) {
+                                protocolEngine.performFullDtcCleanupAndSync(clearLocked = false)
+                            }
+                        }
+                        _cleanupReport.value = rep
+                        if (!protocolEngine.lastDtcReadLinkLost) _dtcs.value = afterDtcs
+                        deepAfter?.let { _ecuInfo.value = it }
+                        remainingDtcs = afterDtcs.size
+                        verifiedClean = rep.outcome == com.example.openobd.domain.obd.DtcCleanupOutcome.VERIFIED_CLEAN
+                        push(
+                            "OBD-II Mode 04 Clear",
+                            rep.summary,
+                            if (verifiedClean) com.example.openobd.domain.unified.CleanupRunStepStatus.OK else com.example.openobd.domain.unified.CleanupRunStepStatus.WARN,
+                        )
+                    }
+                }
+
+                // 3. UDS 0x14 Multi-ECU Clear
+                if (com.example.openobd.domain.unified.CleanupOptionId.UDS_ALL_ECUS in opts) {
+                    val targets = _fullScanReport.value?.modules
+                        ?.filter { it.status == com.example.openobd.domain.obd.EcuModuleScanStatus.FAULTS_FOUND }
+                        ?.map { it.module }.orEmpty()
+                    when {
+                        !isConnected -> push("UDS 0x14 Multi-ECU", "Skipped — offline", com.example.openobd.domain.unified.CleanupRunStepStatus.SKIPPED)
+                        locked -> push("UDS 0x14 Multi-ECU", "Blocked — DTC Clear Safety Lock is ON", com.example.openobd.domain.unified.CleanupRunStepStatus.WARN)
+                        targets.isEmpty() -> push("UDS 0x14 Multi-ECU", "No faulted UDS modules queued (run 1-Click Scan first if needed)", com.example.openobd.domain.unified.CleanupRunStepStatus.SKIPPED)
+                        else -> {
+                            var okCnt = 0
+                            withExclusiveObdBus {
+                                withContext(Dispatchers.IO) {
+                                    for (mod in targets) {
+                                        if (protocolEngine.clearUdsModuleDtcs(mod.txHeader, mod.rxHeader, false).first) okCnt++
+                                    }
+                                }
+                            }
+                            push(
+                                "UDS 0x14 Multi-ECU",
+                                "Cleared $okCnt/${targets.size} faulted ECU module(s)",
+                                if (okCnt == targets.size) com.example.openobd.domain.unified.CleanupRunStepStatus.OK else com.example.openobd.domain.unified.CleanupRunStepStatus.WARN,
+                            )
+                        }
+                    }
+                }
+
+                // 4. Reset Stale In-App Anomalies & Session Peaks
+                if (com.example.openobd.domain.unified.CleanupOptionId.RESET_APP_TELEMETRY in opts) {
+                    anomalyDetector.reset()
+                    _anomalies.value = emptyList()
+                    _sessionPeaks.value = emptyMap()
+                    _collatedReportUiState.value = _collatedReportUiState.value.copy(report = null, error = null)
+                    _masterReportUiState.value = _masterReportUiState.value.copy(report = null, error = null)
+                    push("App Telemetry Reset", "Cleared stale anomaly alerts, session peaks & old report caches", com.example.openobd.domain.unified.CleanupRunStepStatus.OK)
+                }
+
+                // 5. Prune Offline API Search Caches (keeps saved manuals & PDFs intact)
+                if (com.example.openobd.domain.unified.CleanupOptionId.CLEAR_OFFLINE_CACHES in opts) {
+                    nhtsaVpicRepository.clearCache()
+                    repairGuideRepository.clearCache()
+                    push("Prune Offline Caches", "Cleared cached vPIC & iFixit JSON responses (saved manuals kept)", com.example.openobd.domain.unified.CleanupRunStepStatus.OK)
+                }
+
+                // 6. Post-Clear Verification Rescan
+                if (com.example.openobd.domain.unified.CleanupOptionId.POST_CLEAR_VERIFY in opts) {
+                    if (!isConnected) {
+                        push("Post-Clear Verify", "Skipped — offline", com.example.openobd.domain.unified.CleanupRunStepStatus.SKIPPED)
+                    } else {
+                        val supported = _connectionState.value.initReport?.supportedPids ?: emptySet()
+                        val (freshDtcs, freshSnap) = withExclusiveObdBus {
+                            withContext(Dispatchers.IO) {
+                                protocolEngine.readAllDtcs() to protocolEngine.pollSnapshot(supported)
+                            }
+                        }
+                        if (!protocolEngine.lastDtcReadLinkLost) _dtcs.value = freshDtcs
+                        _snapshot.value = freshSnap
+                        _anomalies.value = anomalyDetector.ingest(freshSnap)
+                        remainingDtcs = freshDtcs.size
+                        verifiedClean = freshDtcs.isEmpty()
+                        push(
+                            "Post-Clear Verify",
+                            if (verifiedClean) "Verified clean: 0 DTCs remaining" else "${freshDtcs.size} DTC(s) still present (permanent or active fault)",
+                            if (verifiedClean) com.example.openobd.domain.unified.CleanupRunStepStatus.OK else com.example.openobd.domain.unified.CleanupRunStepStatus.WARN,
+                        )
+                    }
+                }
+
+                val offlineOnly = !isConnected
+                val outcome = when {
+                    offlineOnly -> "APP-ONLY COMPLETE"
+                    locked && (com.example.openobd.domain.unified.CleanupOptionId.OBD_MODE_04 in opts || com.example.openobd.domain.unified.CleanupOptionId.UDS_ALL_ECUS in opts) -> "PARTIAL (LOCKED)"
+                    verifiedClean -> "VERIFIED CLEAN"
+                    remainingDtcs != null && remainingDtcs > 0 -> "FAULTS REMAIN ($remainingDtcs)"
+                    anyFail -> "DONE WITH WARNINGS"
+                    else -> "COMPLETE"
+                }
+                val summary = if (offlineOnly) {
+                    "App-only cleanup finished (${steps.count { it.status == com.example.openobd.domain.unified.CleanupRunStepStatus.OK }} ok). No commands were sent to a vehicle."
+                } else {
+                    "$outcome — ${steps.count { it.status == com.example.openobd.domain.unified.CleanupRunStepStatus.OK }} ok, ${steps.count { it.status == com.example.openobd.domain.unified.CleanupRunStepStatus.WARN }} warn."
+                }
+                _allLibsHubUiState.value = _allLibsHubUiState.value.copy(
+                    isRunningCleanup = false,
+                    cleanupReport = com.example.openobd.domain.unified.CleanupExecutionReport(
+                        executedAtMs = System.currentTimeMillis(),
+                        outcomeLabel = outcome,
+                        summary = summary,
+                        steps = steps.toList(),
+                        backupPath = backupPath,
+                        remainingDtcCount = remainingDtcs,
+                        verifiedClean = verifiedClean,
+                        wasOfflineOnly = offlineOnly,
+                    ),
+                )
+                _uiMessages.tryEmit(summary)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _allLibsHubUiState.value = _allLibsHubUiState.value.copy(isRunningCleanup = false)
+                _uiMessages.tryEmit("Cleanup failed: ${t.message}")
+            }
+        }
+    }
+
+    // --- Operation CHARM (charm.li) Polite On-Demand Manual Reader ---
+    private fun resolveCharmVehicleHints(): CharmVehicleHints {
+        val prof = vehicleProfile.value
+        val det = _detectedVehicle.value
+        val detTitle = det.displayTitle.takeUnless { it == "Undetected Vehicle" }.orEmpty()
+        val label = detTitle.ifBlank {
+            listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ").trim()
+        }
+        val (splitMake, splitModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(label)
+        val makeHint = det.make.ifBlank { prof.make }.ifBlank { splitMake }
+        val modelHint = det.model.ifBlank { prof.model }.ifBlank { splitModel }
+        val yearHint = det.year.toIntOrNull()
+            ?: prof.year.toIntOrNull()
+            ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(label)
+        val engineHint = prof.engine
+        return CharmVehicleHints(label, makeHint, modelHint, yearHint, engineHint)
+    }
+
+    private data class CharmVehicleHints(
+        val label: String,
+        val makeHint: String,
+        val modelHint: String,
+        val yearHint: Int?,
+        val engineHint: String,
+    )
+
+    fun openCharm() {
+        _isToolHubOpen.value = false
+        _isCharmOpen.value = true
+        viewModelScope.launch {
+            val cached = operationCharmRepository.listCachedDocs()
+            _charmUiState.value = _charmUiState.value.copy(cachedDocs = cached)
+        }
+    }
+
+    fun closeCharm() {
+        _isCharmOpen.value = false
+    }
+
+    fun autoFetchCharm(forceRefresh: Boolean = false) {
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            val hints = resolveCharmVehicleHints()
+            _charmUiState.value = _charmUiState.value.copy(
+                isLoading = true,
+                statusText = "Resolving vehicle on Operation CHARM...",
+                error = null,
+                lastHttpBlocked = false,
+            )
+            operationCharmRepository.autoFetchForVehicle(
+                vehicleLabel = hints.label,
+                makeHint = hints.makeHint,
+                modelHint = hints.modelHint,
+                yearHint = hints.yearHint,
+                engineHint = hints.engineHint,
+                source = _charmUiState.value.archiveSource,
+                forceRefresh = forceRefresh,
+                onStatus = { msg -> _charmUiState.value = _charmUiState.value.copy(statusText = msg) },
+            ).fold(
+                onSuccess = { res ->
+                    val cached = operationCharmRepository.listCachedDocs()
+                    _charmUiState.value = _charmUiState.value.copy(
+                        isLoading = false,
+                        statusText = "",
+                        match = res,
+                        cachedDocs = cached,
+                        error = null,
+                    )
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(
+                        isLoading = false,
+                        statusText = "",
+                        error = err.message ?: "Failed to fetch Operation CHARM.",
+                        lastHttpBlocked = blocked,
+                    )
+                },
+            )
+        }
+    }
+
+    fun selectCharmMake(make: String) {
+        val prev = _charmUiState.value.match ?: return
+        val hints = resolveCharmVehicleHints()
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            _charmUiState.value = _charmUiState.value.copy(isLoading = true, statusText = "Loading $make years...", error = null, lastHttpBlocked = false)
+            operationCharmRepository.loadMakeYearsAndTrims(
+                makeName = make,
+                modelHint = hints.modelHint,
+                yearHint = hints.yearHint,
+                engineHint = hints.engineHint,
+                prev = prev,
+                onStatus = { msg -> _charmUiState.value = _charmUiState.value.copy(statusText = msg) },
+            ).fold(
+                onSuccess = { res ->
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", match = res, error = null)
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", error = err.message ?: "Failed loading $make.", lastHttpBlocked = blocked)
+                },
+            )
+        }
+    }
+
+    fun selectCharmYear(year: Int) {
+        val prev = _charmUiState.value.match ?: return
+        val hints = resolveCharmVehicleHints()
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            _charmUiState.value = _charmUiState.value.copy(isLoading = true, statusText = "Loading ${prev.matchedMake} $year trims...", error = null, lastHttpBlocked = false)
+            operationCharmRepository.loadYearTrimsAndSections(
+                year = year,
+                modelHint = hints.modelHint,
+                engineHint = hints.engineHint,
+                prev = prev,
+                onStatus = { msg -> _charmUiState.value = _charmUiState.value.copy(statusText = msg) },
+            ).fold(
+                onSuccess = { res ->
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", match = res, error = null)
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", error = err.message ?: "Failed loading $year.", lastHttpBlocked = blocked)
+                },
+            )
+        }
+    }
+
+    fun selectCharmTrim(trim: com.example.openobd.domain.charm.CharmLinkEntry) {
+        val prev = _charmUiState.value.match ?: return
+        val year = prev.matchedYear ?: return
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            _charmUiState.value = _charmUiState.value.copy(isLoading = true, statusText = "Indexing ${trim.title}...", error = null, lastHttpBlocked = false)
+            operationCharmRepository.loadTrimSections(trim, prev.matchedMake, year, prev).fold(
+                onSuccess = { res ->
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", match = res, error = null)
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", error = err.message ?: "Failed loading trim.", lastHttpBlocked = blocked)
+                },
+            )
+        }
+    }
+
+    fun openCharmDocument(entry: com.example.openobd.domain.charm.CharmLinkEntry, forceRefresh: Boolean = false) {
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            val m = _charmUiState.value.match
+            val vLabel = listOfNotNull(m?.matchedYear?.toString(), m?.matchedMake, m?.matchedTrimTitle)
+                .filter { it.isNotBlank() }.joinToString(" ")
+            _charmUiState.value = _charmUiState.value.copy(isLoadingDoc = true, error = null, lastHttpBlocked = false)
+            operationCharmRepository.fetchDocument(entry, vLabel, forceRefresh, vaultRepo = assetVaultRepository).fold(
+                onSuccess = { doc ->
+                    val cached = operationCharmRepository.listCachedDocs()
+                    _charmUiState.value = _charmUiState.value.copy(isLoadingDoc = false, selectedDoc = doc, cachedDocs = cached, error = null)
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(isLoadingDoc = false, error = err.message ?: "Failed opening document.", lastHttpBlocked = blocked)
+                },
+            )
+        }
+    }
+
+    fun closeCharmDocument() {
+        _charmUiState.value = _charmUiState.value.copy(selectedDoc = null)
+    }
+
+    fun clearCharmCache() {
+        viewModelScope.launch {
+            operationCharmRepository.clearCache()
+            _charmUiState.value = _charmUiState.value.copy(cachedDocs = emptyList())
+            _uiMessages.tryEmit("Cleared Operation CHARM offline cache.")
+        }
+    }
+
+    fun saveCharmDocOffline(title: String, markdown: String) {
+        val slug = "charm_${title.take(40)}"
+        saveRepairManualOffline(slug, markdown)
+    }
+
+    // --- Federated 4-Layer Vehicle Stack (Twins, Manuals, CAN/OBD, boodmo, PCB ICs, PubChem) ---
+    fun openStackHub() {
+        _isToolHubOpen.value = false
+        _isStackHubOpen.value = true
+        refreshFederatedTrace()
+        viewModelScope.launch {
+            val cached = federatedStackRepository.listCachedMaterials()
+            _stackUiState.value = _stackUiState.value.copy(cachedMaterials = cached)
+        }
+    }
+
+    fun closeStackHub() {
+        _isStackHubOpen.value = false
+    }
+
+    fun refreshFederatedTrace(partQuery: String? = null, icQuery: String? = null, materialQuery: String? = null) {
+        val cur = _stackUiState.value
+        val pq = partQuery ?: cur.customPartQuery
+        val iq = icQuery ?: cur.customIcQuery
+        val mq = materialQuery ?: cur.customMaterialQuery
+        stackTraceJob?.cancel()
+        stackTraceJob = viewModelScope.launch {
+            _stackUiState.value = _stackUiState.value.copy(
+                isLoadingTrace = true,
+                customPartQuery = pq,
+                customIcQuery = iq,
+                customMaterialQuery = mq,
+                error = null,
+            )
+            val trace = withContext(Dispatchers.IO) {
+                val prof = vehicleProfile.value
+                val det = _detectedVehicle.value
+                val ecuVin = _ecuInfo.value?.vinInfo?.vin.orEmpty()
+                val vin = ecuVin.ifBlank { prof.vin }.trim().uppercase(java.util.Locale.US)
+                val detTitle = det.displayTitle.takeUnless { it == "Undetected Vehicle" }.orEmpty()
+                val label = detTitle.ifBlank {
+                    listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ").trim()
+                }
+                val (splitMake, splitModel) = com.example.openobd.domain.bridge.VehicleMakeNormalizer.splitMakeAndModel(label)
+                val makeHint = det.make.ifBlank { prof.make }.ifBlank { splitMake }
+                val modelHint = det.model.ifBlank { prof.model }.ifBlank { splitModel }
+                val engineHint = prof.engine
+                val twin = com.example.openobd.domain.stack.FederatedStackEngine.matchTwin(label, makeHint, modelHint, engineHint)
+                val opendbcQuery = twin?.opendbcKeywords?.firstOrNull() ?: makeHint.ifBlank { label }
+                val dbcMatches = runCatching { opendbcRepository.findMatchingEntries(opendbcQuery, limit = 8) }.getOrDefault(emptyList())
+                val obdbKey = (twin?.obdbKeywords?.firstOrNull() ?: makeHint).lowercase(java.util.Locale.US)
+                val obdbCount = runCatching {
+                    val snap = obdbRepository.loadCatalog()
+                    if (obdbKey.isBlank()) snap.vehicles.size else snap.vehicles.count {
+                        it.repo.lowercase(java.util.Locale.US).contains(obdbKey) ||
+                            it.make.lowercase(java.util.Locale.US).contains(obdbKey)
+                    }
+                }.getOrDefault(0)
+                val cpxBrand = twin?.globalTwinMake ?: makeHint
+                val cpxEcus = runCatching { caruspexRepository.loadEcusForBrand(cpxBrand).size }.getOrDefault(0)
+                val socketLoc = runCatching {
+                    val q = modelHint.ifBlank { makeHint }
+                    if (q.isNotBlank()) caruspexRepository.searchGenerations(q, limit = 1).firstOrNull()?.socketSpot?.label.orEmpty() else ""
+                }.getOrDefault("")
+                val isHonda = det.isHondaPlatform || makeHint.contains("honda", true) || makeHint.contains("acura", true)
+                val isConnected = _connectionState.value.state == ConnectionState.CONNECTED
+                val isSim = _connectionState.value.activeDevice?.transportType == TransportType.SIMULATOR
+                val activeDtcs = _dtcs.value.map { it.code }.distinct()
+                com.example.openobd.domain.stack.FederatedStackEngine.buildFederatedTrace(
+                    vehicleLabel = label,
+                    vin = vin,
+                    makeHint = makeHint,
+                    modelHint = modelHint,
+                    engineHint = engineHint,
+                    partNumber = pq,
+                    icQuery = iq,
+                    materialName = mq,
+                    liveBus = com.example.openobd.domain.stack.StackLiveBusContext(
+                        opendbcMatchedCount = dbcMatches.size,
+                        opendbcSampleNames = dbcMatches.take(3).map { it.name },
+                        obdbRepoCount = obdbCount,
+                        caruspexEcuCount = cpxEcus,
+                        obdSocketLocation = socketLoc,
+                        isHondaPlatform = isHonda,
+                        activeDtcs = activeDtcs,
+                        isLiveConnected = isConnected,
+                        isSimulator = isSim,
+                    ),
+                )
+            }
+            val (dbSummary, oemRows, collisions) = withContext(Dispatchers.IO) {
+                val prof = vehicleProfile.value
+                val det = _detectedVehicle.value
+                val activeDtcs = _dtcs.value.map { it.code }.distinct()
+                val reqYear = det.year.toIntOrNull() ?: prof.year.toIntOrNull()
+                val charmMatch = _charmUiState.value.match
+                val vaultList = assetVaultRepository.listAssets()
+                val matsList = federatedStackRepository.listCachedMaterials()
+                val hasOvcs = vaultList.any { it.sourceSite.contains("OVCS", true) }
+                val gor3aHits = runCatching {
+                    connectorLibsRepository.ensureLoaded()
+                    val mk = trace.matchedTwin?.globalTwinMake ?: det.make.ifBlank { prof.make }
+                    val md = trace.matchedTwin?.globalTwinModel ?: det.model.ifBlank { prof.model }
+                    if (mk.isNotBlank()) connectorLibsRepository.findGor3aEngines(mk, md, reqYear, limit = 6) else emptyList()
+                }.getOrDefault(emptyList())
+                val summary = federatedDb.seedAndSync(
+                    opendbcNames = trace.liveBus.opendbcSampleNames,
+                    hasOvcsDbc = hasOvcs,
+                    gor3aMatches = gor3aHits,
+                    vaultAssets = vaultList,
+                    cachedMaterials = matsList,
+                    activeTwinId = trace.matchedTwin?.id,
+                    activeDtcs = activeDtcs,
+                )
+                val rows = federatedDb.queryOemPartRows(trace.matchedTwin?.id, _stackUiState.value.selectedPriority, iq.ifBlank { pq })
+                val colList = mutableListOf<com.example.openobd.domain.stack.StackCollisionFinding>()
+                // Audit DBC CAN ID collisions when primary opendbc + OVCS DBC are both present
+                if (hasOvcs && trace.liveBus.opendbcSampleNames.isNotEmpty()) {
+                    val dbcA = runCatching { opendbcRepository.loadDbc(trace.liveBus.opendbcSampleNames.first()) }.getOrNull()
+                    val dbcB = runCatching { opendbcRepository.loadDbc("ovcs_ibooster_gen2_rhd") }.getOrNull()
+                    if (dbcA != null && dbcB != null) {
+                        colList += com.example.openobd.domain.stack.StackCollisionAndOemCatalog.auditDbcCollisions(dbcA, dbcB)
+                    }
+                }
+                colList += com.example.openobd.domain.stack.StackCollisionAndOemCatalog.auditVehicleAndSourceMismatches(
+                    vehicleLabel = trace.vehicleLabel,
+                    requestedYear = reqYear,
+                    manualSourceName = charmMatch?.sourceSite ?: "charm.li",
+                    matchedManualYear = charmMatch?.matchedYear,
+                    twin = trace.matchedTwin,
+                    detectedFuel = det.fuelType.label,
+                    opendbcSampleNames = trace.liveBus.opendbcSampleNames,
+                    isHondaPlatform = trace.liveBus.isHondaPlatform,
+                )
+                Triple(summary, rows, colList)
+            }
+            _stackUiState.value = _stackUiState.value.copy(
+                isLoadingTrace = false,
+                trace = trace,
+                dbSummary = dbSummary,
+                oemPartRows = oemRows,
+                collisions = collisions,
+            )
+        }
+    }
+
+    fun openCharmForTwin(twin: com.example.openobd.domain.stack.IndianGlobalTwin) {
+        _isStackHubOpen.value = false
+        _isCharmOpen.value = true
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            val lbl = listOfNotNull(twin.charmYearHint?.toString(), twin.globalTwinMake, twin.globalTwinModel).joinToString(" ")
+            _charmUiState.value = _charmUiState.value.copy(
+                isLoading = true,
+                statusText = "Resolving global twin $lbl on Operation CHARM...",
+                selectedDoc = null,
+                error = null,
+                lastHttpBlocked = false,
+            )
+            operationCharmRepository.autoFetchForVehicle(
+                vehicleLabel = lbl,
+                makeHint = twin.globalTwinMake,
+                modelHint = twin.globalTwinModel,
+                yearHint = twin.charmYearHint,
+                source = _charmUiState.value.archiveSource,
+                onStatus = { msg -> _charmUiState.value = _charmUiState.value.copy(statusText = msg) },
+            ).fold(
+                onSuccess = { res ->
+                    val cached = operationCharmRepository.listCachedDocs()
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", match = res, cachedDocs = cached, error = null)
+                },
+                onFailure = { err ->
+                    val blocked = err is com.example.openobd.data.charm.OperationCharmRepository.BlockedHttpException
+                    _charmUiState.value = _charmUiState.value.copy(isLoading = false, statusText = "", error = err.message ?: "Failed loading CHARM twin.", lastHttpBlocked = blocked)
+                },
+            )
+        }
+    }
+
+    fun fetchPubChemMaterial(name: String, forceRefresh: Boolean = false) {
+        stackApiJob?.cancel()
+        stackApiJob = viewModelScope.launch {
+            _stackUiState.value = _stackUiState.value.copy(isLoadingMaterial = true, customMaterialQuery = name, error = null)
+            federatedStackRepository.fetchPubChemCompound(name, forceRefresh, vaultRepo = assetVaultRepository).fold(
+                onSuccess = { res ->
+                    val cached = federatedStackRepository.listCachedMaterials()
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingMaterial = false, materialResult = res, cachedMaterials = cached, error = null)
+                },
+                onFailure = { err ->
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingMaterial = false, error = err.message ?: "PubChem lookup failed.")
+                },
+            )
+        }
+    }
+
+    fun lookupElectronicPartNexar(mpn: String) {
+        val token = settingsRepository.settings.value.nexarAccessToken
+        stackApiJob?.cancel()
+        stackApiJob = viewModelScope.launch {
+            _stackUiState.value = _stackUiState.value.copy(isLoadingPartApi = true, partApiStatus = "Querying Nexar / Octopart...")
+            federatedStackRepository.lookupPartNexar(mpn, token).fold(
+                onSuccess = { quotes ->
+                    _stackUiState.value = _stackUiState.value.copy(
+                        isLoadingPartApi = false,
+                        partQuotes = quotes,
+                        partApiStatus = if (quotes.isEmpty()) "No Nexar hits for '$mpn'." else "Nexar returned ${quotes.size} match(es).",
+                    )
+                },
+                onFailure = { err ->
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingPartApi = false, partApiStatus = err.message ?: "Nexar lookup failed.")
+                },
+            )
+        }
+    }
+
+    fun lookupElectronicPartDigiKey(mpn: String) {
+        val s = settingsRepository.settings.value
+        stackApiJob?.cancel()
+        stackApiJob = viewModelScope.launch {
+            _stackUiState.value = _stackUiState.value.copy(isLoadingPartApi = true, partApiStatus = "Querying DigiKey v4...")
+            federatedStackRepository.lookupPartDigiKey(mpn, s.digikeyClientId, s.digikeyAccessToken).fold(
+                onSuccess = { quotes ->
+                    _stackUiState.value = _stackUiState.value.copy(
+                        isLoadingPartApi = false,
+                        partQuotes = quotes,
+                        partApiStatus = if (quotes.isEmpty()) "No DigiKey hits for '$mpn'." else "DigiKey returned ${quotes.size} match(es).",
+                    )
+                },
+                onFailure = { err ->
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingPartApi = false, partApiStatus = err.message ?: "DigiKey lookup failed.")
+                },
+            )
+        }
+    }
+
+    fun saveStackApiKeys(nexarToken: String, digikeyClientId: String, digikeyToken: String) {
+        settingsRepository.updateElectronicsApiKeys(nexarToken, digikeyClientId, digikeyToken)
+        _uiMessages.tryEmit("Saved encrypted electronics API keys.")
+    }
+
+    fun clearStackCache() {
+        viewModelScope.launch {
+            federatedStackRepository.clearCache()
+            _stackUiState.value = _stackUiState.value.copy(cachedMaterials = emptyList())
+            _uiMessages.tryEmit("Cleared PubChem offline cache.")
+        }
+    }
+
+    // --- Offline Asset Vault (Wiring PNGs, PubChem PNGs, PDF Datasheets, MIT DBCs & Share-Back) ---
+    fun openVault() {
+        _isToolHubOpen.value = false
+        _isVaultOpen.value = true
+        refreshVaultAssets()
+    }
+
+    fun closeVault() {
+        _isVaultOpen.value = false
+    }
+
+    fun refreshVaultAssets() {
+        viewModelScope.launch {
+            val list = assetVaultRepository.listAssets()
+            _vaultUiState.value = _vaultUiState.value.copy(
+                assets = list,
+                totalBytes = list.sumOf { it.sizeBytes },
+            )
+        }
+    }
+
+    fun selectVaultAsset(asset: com.example.openobd.domain.vault.CachedVaultAsset?) {
+        _vaultUiState.value = _vaultUiState.value.copy(selectedAsset = asset)
+    }
+
+    fun setVaultFilter(kind: com.example.openobd.domain.vault.VaultAssetKind?) {
+        _vaultUiState.value = _vaultUiState.value.copy(filterKind = kind)
+    }
+
+    fun importAssetIntoVault(uri: android.net.Uri, sourceSite: String = "Imported / Shared", openAfter: Boolean = true) {
+        vaultJob?.cancel()
+        vaultJob = viewModelScope.launch {
+            if (openAfter) _isVaultOpen.value = true
+            _vaultUiState.value = _vaultUiState.value.copy(isLoading = true, error = null)
+            val prof = vehicleProfile.value
+            val vLabel = listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ")
+            assetVaultRepository.importFromUri(getApplication<android.app.Application>().contentResolver, uri, sourceSite, vLabel).fold(
+                onSuccess = { asset ->
+                    val list = assetVaultRepository.listAssets()
+                    _vaultUiState.value = _vaultUiState.value.copy(
+                        isLoading = false,
+                        assets = list,
+                        totalBytes = list.sumOf { it.sizeBytes },
+                        selectedAsset = if (openAfter) asset else _vaultUiState.value.selectedAsset,
+                        error = null,
+                    )
+                    if (asset.kind == com.example.openobd.domain.vault.VaultAssetKind.CAN_DBC) {
+                        runCatching {
+                            val raw = withContext(Dispatchers.IO) { assetVaultRepository.resolveAssetFile(asset).readText(Charsets.UTF_8) }
+                            opendbcRepository.importCustomDbc(asset.title, raw)
+                        }
+                    }
+                    _uiMessages.tryEmit("Cached to Vault: ${asset.title} (${asset.kind.label})")
+                },
+                onFailure = { err ->
+                    _vaultUiState.value = _vaultUiState.value.copy(isLoading = false, error = err.message ?: "Import failed.")
+                    _uiMessages.tryEmit(err.message ?: "Import failed.")
+                },
+            )
+        }
+    }
+
+    fun openLocalImageInVault(filePath: String, title: String) {
+        viewModelScope.launch {
+            val list = assetVaultRepository.listAssets()
+            val match = list.firstOrNull { assetVaultRepository.resolveAssetFile(it).absolutePath == filePath }
+                ?: withContext(Dispatchers.IO) {
+                    val appRoot = getApplication<android.app.Application>().filesDir.canonicalPath + java.io.File.separator
+                    val f = java.io.File(filePath)
+                    if (f.exists() && f.canonicalPath.startsWith(appRoot)) {
+                        assetVaultRepository.saveBytes(
+                            key = f.canonicalPath,
+                            bytes = f.readBytes(),
+                            title = title,
+                            kind = com.example.openobd.domain.vault.VaultAssetKind.DIAGRAM_IMAGE,
+                            sourceSite = "Local Cache",
+                        ).getOrNull()
+                    } else null
+                }
+            if (match != null) {
+                val refreshed = assetVaultRepository.listAssets()
+                _vaultUiState.value = _vaultUiState.value.copy(
+                    assets = refreshed,
+                    totalBytes = refreshed.sumOf { it.sizeBytes },
+                    selectedAsset = match,
+                    error = null,
+                )
+                _isVaultOpen.value = true
+            }
+        }
+    }
+
+    fun loadMoreCharmDiagrams() {
+        val doc = _charmUiState.value.selectedDoc ?: return
+        charmJob?.cancel()
+        charmJob = viewModelScope.launch {
+            _charmUiState.value = _charmUiState.value.copy(isLoadingDoc = true, error = null)
+            val updated = operationCharmRepository.fetchAndCacheDiagrams(doc, assetVaultRepository, maxCount = 30)
+            _charmUiState.value = _charmUiState.value.copy(isLoadingDoc = false, selectedDoc = updated)
+            refreshVaultAssets()
+            _uiMessages.tryEmit("Cached ${updated.localDiagramPaths.size}/${updated.diagramImageUrls.size} diagram(s) offline.")
+        }
+    }
+
+    fun downloadDatasheetPdfToVault(url: String, title: String) {
+        vaultJob?.cancel()
+        vaultJob = viewModelScope.launch {
+            _isVaultOpen.value = true
+            _vaultUiState.value = _vaultUiState.value.copy(isLoading = true, error = null)
+            val prof = vehicleProfile.value
+            val vLabel = listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ")
+            assetVaultRepository.downloadAndCache(
+                url = url,
+                title = title,
+                sourceSite = "Datasheet PDF",
+                vehicleLabel = vLabel,
+                expectedKind = com.example.openobd.domain.vault.VaultAssetKind.DATASHEET_PDF,
+            ).fold(
+                onSuccess = { asset ->
+                    val list = assetVaultRepository.listAssets()
+                    _vaultUiState.value = _vaultUiState.value.copy(
+                        isLoading = false,
+                        assets = list,
+                        totalBytes = list.sumOf { it.sizeBytes },
+                        selectedAsset = asset,
+                        error = null,
+                    )
+                    _uiMessages.tryEmit("Downloaded & cached PDF: ${asset.title}")
+                },
+                onFailure = { err ->
+                    _vaultUiState.value = _vaultUiState.value.copy(isLoading = false, error = err.message ?: "PDF download failed.")
+                },
+            )
+        }
+    }
+
+    fun pullOvcsIboosterDbc() {
+        stackApiJob?.cancel()
+        stackApiJob = viewModelScope.launch {
+            val rawUrl = "https://raw.githubusercontent.com/open-vehicle-control-system/dbc/main/ibooster/ibooster_gen_2_tesla_model_3_right_hand_drive.dbc"
+            _stackUiState.value = _stackUiState.value.copy(isLoadingTrace = true, error = null)
+            federatedStackRepository.fetchRawTextAsset(rawUrl, "raw.githubusercontent.com").fold(
+                onSuccess = { dbcText ->
+                    val importRes = opendbcRepository.importCustomDbc("ovcs_ibooster_gen2_rhd", dbcText)
+                    assetVaultRepository.saveBytes(
+                        key = rawUrl,
+                        bytes = dbcText.toByteArray(Charsets.UTF_8),
+                        title = "OVCS iBooster Gen2 RHD (MIT)",
+                        kind = com.example.openobd.domain.vault.VaultAssetKind.CAN_DBC,
+                        sourceSite = "OVCS GitHub (MIT)",
+                        sourceUrl = rawUrl,
+                        mimeType = "application/octet-stream",
+                    )
+                    refreshVaultAssets()
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingTrace = false)
+                    _uiMessages.tryEmit(
+                        importRes.fold(
+                            onSuccess = { "Pulled & imported OVCS iBooster DBC (${it.messageCount} msgs) to opendbc + Vault!" },
+                            onFailure = { "Saved OVCS DBC to Vault (${it.message})" },
+                        )
+                    )
+                },
+                onFailure = { err ->
+                    _stackUiState.value = _stackUiState.value.copy(isLoadingTrace = false, error = err.message ?: "OVCS DBC pull failed.")
+                },
+            )
+        }
+    }
+
+    fun deleteVaultAsset(id: String) {
+        viewModelScope.launch {
+            assetVaultRepository.deleteAsset(id)
+            val list = assetVaultRepository.listAssets()
+            _vaultUiState.value = _vaultUiState.value.copy(
+                assets = list,
+                totalBytes = list.sumOf { it.sizeBytes },
+                selectedAsset = _vaultUiState.value.selectedAsset?.takeIf { it.id != id },
+            )
+            _uiMessages.tryEmit("Removed cached asset.")
+        }
+    }
+
+    fun clearVaultAssets() {
+        viewModelScope.launch {
+            assetVaultRepository.clearAll()
+            _vaultUiState.value = _vaultUiState.value.copy(assets = emptyList(), totalBytes = 0L, selectedAsset = null)
+            _uiMessages.tryEmit("Cleared Offline Asset Vault.")
+        }
+    }
+
+    fun selectCharmArchiveSource(source: com.example.openobd.domain.charm.ManualArchiveSource) {
+        _charmUiState.value = _charmUiState.value.copy(archiveSource = source)
+        autoFetchCharm(forceRefresh = false)
+    }
+
+    fun selectStackPriority(priority: com.example.openobd.domain.stack.SystemPriority) {
+        _stackUiState.value = _stackUiState.value.copy(selectedPriority = priority)
+        refreshFederatedTrace()
+    }
+
+    fun addUserOemIcLink(oemPartNo: String, systemGroup: String, oesSupplier: String, icMpn: String, dtcCode: String, notes: String) {
+        viewModelScope.launch {
+            val twinId = _stackUiState.value.trace?.matchedTwin?.id
+            val summary = federatedDb.upsertUserOemPartLink(oemPartNo, twinId, systemGroup, oesSupplier, icMpn, dtcCode, notes)
+            val rows = federatedDb.queryOemPartRows(twinId, _stackUiState.value.selectedPriority)
+            _stackUiState.value = _stackUiState.value.copy(dbSummary = summary, oemPartRows = rows)
+            _uiMessages.tryEmit("Saved $oemPartNo ↔ $icMpn to federated SQLite DB.")
+        }
+    }
+
+    fun exportFederatedSqliteDb() {
+        viewModelScope.launch {
+            val src = federatedDb.getDatabaseFilePath()
+            if (!src.exists()) {
+                _uiMessages.tryEmit("SQLite DB not initialized yet — tap Sync SQLite DB first.")
+                return@launch
+            }
+            val app = getApplication<android.app.Application>()
+            val outDir = java.io.File(app.cacheDir, "vital_exports").apply { mkdirs() }
+            val copy = java.io.File(outDir, "federated_vehicle_graph.db")
+            withContext(Dispatchers.IO) { src.copyTo(copy, overwrite = true) }
+            runCatching {
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", copy)
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(android.content.Intent.createChooser(send, "Export federated_vehicle_graph.db").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { _uiMessages.tryEmit("Export failed: ${it.message}") }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         dragSimJob?.cancel()
@@ -11428,6 +14025,15 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         customPidPollingJob?.cancel()
         tollTickerJob?.cancel()
         gpsTracker.stopTracking()
+        collatedReportJob?.cancel()
+        masterReportJob?.cancel()
+        allLibsHubJob?.cancel()
+        allLibsCleanupJob?.cancel()
+        charmJob?.cancel()
+        stackTraceJob?.cancel()
+        stackApiJob?.cancel()
+        vaultJob?.cancel()
+        androidAutoController.release()
         scanner.release()
         val leftoverTransport = activeTransport
         activeTransport = null
@@ -11439,6 +14045,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
         protocolEngine.release()
         hondaDatabaseStore.close()
+        runCatching { federatedDb.close() }
         aiRouter.release()
     }
 }

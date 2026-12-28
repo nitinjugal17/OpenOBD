@@ -11,6 +11,8 @@ import com.example.openobd.domain.ai.CloudAiProvider
 import com.example.openobd.domain.ai.LocalLlmBackend
 import com.example.openobd.domain.alerts.TelemetryAlertConfig
 import com.example.openobd.domain.alerts.TelemetryAlertConfigCodec
+import com.example.openobd.domain.androidauto.AndroidAutoConfig
+import com.example.openobd.domain.androidauto.AndroidAutoConfigCodec
 import com.example.openobd.domain.anomaly.UnitSystem
 import com.example.openobd.domain.dashboard.DashboardLayoutCodec
 import com.example.openobd.domain.dashboard.DashboardLayoutConfig
@@ -70,6 +72,12 @@ data class UserSettings(
     val customTollCorridors: List<TollCorridor> = emptyList(),
     val fogVisionConfig: FogVisionConfig = FogVisionConfig.DEFAULT,
     val vitalSnapshotConfig: VitalLogRetentionConfig = VitalLogRetentionConfig.DEFAULT,
+    val androidAutoConfig: AndroidAutoConfig = AndroidAutoConfig.DEFAULT,
+    val repairGuideApiKey: String = "",
+    val repairGuideBaseUrl: String = com.example.openobd.domain.vpic.RepairGuideParser.DEFAULT_IFIXIT_BASE_URL,
+    val nexarAccessToken: String = "",
+    val digikeyClientId: String = "",
+    val digikeyAccessToken: String = "",
 ) {
     fun toCloudAiConfig() = CloudAiConfig(
         provider = cloudProvider,
@@ -164,6 +172,13 @@ class SettingsRepository(context: Context) {
             customTollCorridors = TollStorageCodec.decodeCorridors(prefs.getString(KEY_TOLL_CUSTOM_CORRIDORS, null)),
             fogVisionConfig = FogVisionConfigCodec.decode(prefs.getString(KEY_FOG_VISION_CONFIG, null)),
             vitalSnapshotConfig = VitalLogRetentionConfigCodec.decode(prefs.getString(KEY_VITAL_SNAPSHOT_CONFIG, null)),
+            androidAutoConfig = AndroidAutoConfigCodec.decode(prefs.getString(KEY_ANDROID_AUTO_CONFIG, null)),
+            repairGuideApiKey = prefs.getString(KEY_REPAIR_GUIDE_API_KEY, "").orEmpty(),
+            repairGuideBaseUrl = prefs.getString(KEY_REPAIR_GUIDE_BASE_URL, com.example.openobd.domain.vpic.RepairGuideParser.DEFAULT_IFIXIT_BASE_URL)
+                .orEmpty().ifBlank { com.example.openobd.domain.vpic.RepairGuideParser.DEFAULT_IFIXIT_BASE_URL },
+            nexarAccessToken = prefs.getString(KEY_NEXAR_ACCESS_TOKEN, "").orEmpty(),
+            digikeyClientId = prefs.getString(KEY_DIGIKEY_CLIENT_ID, "").orEmpty(),
+            digikeyAccessToken = prefs.getString(KEY_DIGIKEY_ACCESS_TOKEN, "").orEmpty(),
         )
     }
 
@@ -420,6 +435,42 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(vitalSnapshotConfig = norm)
     }
 
+    fun updateAndroidAutoConfig(config: AndroidAutoConfig) {
+        val norm = config.normalized()
+        prefs.edit { putString(KEY_ANDROID_AUTO_CONFIG, AndroidAutoConfigCodec.encode(norm)) }
+        _settings.value = _settings.value.copy(androidAutoConfig = norm)
+    }
+
+    fun updateRepairGuideConfig(apiKey: String, baseUrl: String) {
+        val cleanKey = apiKey.trim()
+        val cleanUrl = com.example.openobd.domain.vpic.RepairGuideParser.sanitizeBaseUrl(baseUrl)
+        prefs.edit {
+            putString(KEY_REPAIR_GUIDE_API_KEY, cleanKey)
+            putString(KEY_REPAIR_GUIDE_BASE_URL, cleanUrl)
+        }
+        _settings.value = _settings.value.copy(repairGuideApiKey = cleanKey, repairGuideBaseUrl = cleanUrl)
+    }
+
+    fun updateElectronicsApiKeys(
+        nexarToken: String,
+        digikeyClientId: String,
+        digikeyToken: String,
+    ) {
+        val cleanNexar = nexarToken.trim()
+        val cleanDkId = digikeyClientId.trim()
+        val cleanDkTok = digikeyToken.trim()
+        prefs.edit {
+            putString(KEY_NEXAR_ACCESS_TOKEN, cleanNexar)
+            putString(KEY_DIGIKEY_CLIENT_ID, cleanDkId)
+            putString(KEY_DIGIKEY_ACCESS_TOKEN, cleanDkTok)
+        }
+        _settings.value = _settings.value.copy(
+            nexarAccessToken = cleanNexar,
+            digikeyClientId = cleanDkId,
+            digikeyAccessToken = cleanDkTok,
+        )
+    }
+
     companion object {
         private const val PREFS_NAME = "openobd_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "openobd_prefs_fallback"
@@ -460,5 +511,11 @@ class SettingsRepository(context: Context) {
         private const val KEY_TOLL_CUSTOM_CORRIDORS = "toll_custom_corridors_json"
         private const val KEY_FOG_VISION_CONFIG = "fog_vision_config_json"
         private const val KEY_VITAL_SNAPSHOT_CONFIG = "vital_snapshot_config_json"
+        private const val KEY_ANDROID_AUTO_CONFIG = "android_auto_config_json"
+        private const val KEY_REPAIR_GUIDE_API_KEY = "repair_guide_api_key"
+        private const val KEY_REPAIR_GUIDE_BASE_URL = "repair_guide_base_url"
+        private const val KEY_NEXAR_ACCESS_TOKEN = "nexar_access_token"
+        private const val KEY_DIGIKEY_CLIENT_ID = "digikey_client_id"
+        private const val KEY_DIGIKEY_ACCESS_TOKEN = "digikey_access_token"
     }
 }
