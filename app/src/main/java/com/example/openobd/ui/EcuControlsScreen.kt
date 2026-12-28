@@ -119,6 +119,8 @@ fun EcuControlsScreen(
     onOpenTerminal: (startOnFlashTab: Boolean) -> Unit,
     onAskAiAboutEcu: (prompt: String, badge: String) -> Unit,
     onClose: () -> Unit,
+    detectedVehicle: com.example.openobd.domain.obd.VehicleDetectionResult = com.example.openobd.domain.obd.VehicleDetectionResult(),
+    onSetManualFuelOverride: (com.example.openobd.domain.obd.DetectedFuelType?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onClose() }
@@ -363,6 +365,106 @@ fun EcuControlsScreen(
             }
         }
 
+        // 1A. Auto-Detected Vehicle, Fuel Type & Tailored OBD/DBC Profile Card
+        item {
+            val fuel = detectedVehicle.fuelType
+            val fuelTint = when (fuel) {
+                com.example.openobd.domain.obd.DetectedFuelType.EV -> OfficialCyan
+                com.example.openobd.domain.obd.DetectedFuelType.HYBRID_PETROL,
+                com.example.openobd.domain.obd.DetectedFuelType.HYBRID_DIESEL,
+                com.example.openobd.domain.obd.DetectedFuelType.PHEV -> TelemetryEmerald
+                com.example.openobd.domain.obd.DetectedFuelType.DIESEL -> AmberWarning
+                com.example.openobd.domain.obd.DetectedFuelType.CNG,
+                com.example.openobd.domain.obd.DetectedFuelType.LPG,
+                com.example.openobd.domain.obd.DetectedFuelType.E85 -> Color(0xFF9C7AFF)
+                com.example.openobd.domain.obd.DetectedFuelType.TURBO_PETROL -> CrimsonRedline
+                com.example.openobd.domain.obd.DetectedFuelType.PETROL -> TelemetryEmerald
+                com.example.openobd.domain.obd.DetectedFuelType.UNKNOWN -> GunmetalMuted
+            }
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, fuelTint.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth().testTag("ecu_auto_fuel_card"),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "AUTO VEHICLE & FUEL PROFILE",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = PureWhite,
+                        )
+                        StatusPill(
+                            label = if (detectedVehicle.isManualOverride) {
+                                "${fuel.shortBadge} · MANUAL"
+                            } else {
+                                "${fuel.shortBadge} · ${detectedVehicle.fuelConfidencePct}%"
+                            },
+                            color = fuelTint,
+                            dot = fuel != com.example.openobd.domain.obd.DetectedFuelType.UNKNOWN,
+                        )
+                    }
+                    DetailGridRow("Powertrain Type", detectedVehicle.vehicleTypeLabel, "Scan Profile", detectedVehicle.scanProfile.shortLabel)
+                    DetailGridRow(
+                        "OBDb Signal Pack",
+                        detectedVehicle.matchedObdbRepo ?: "None matched",
+                        "OpenDBC Map",
+                        detectedVehicle.matchedDbcName ?: "None matched",
+                    )
+                    if (detectedVehicle.dbcMatchSource != null) {
+                        Text("DBC Match: ${detectedVehicle.dbcMatchSource}", style = MaterialTheme.typography.labelSmall, color = OfficialCyan)
+                    }
+                    if (detectedVehicle.fuelEvidence.isNotEmpty()) {
+                        Text(
+                            "Evidence: ${detectedVehicle.fuelEvidence.joinToString(" · ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SteelSilver,
+                        )
+                    }
+                    if (detectedVehicle.recommendedChecks.isNotEmpty()) {
+                        Text("Recommended Checks (${fuel.shortBadge})", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = fuelTint)
+                        detectedVehicle.recommendedChecks.take(4).forEach { chk ->
+                            Text("• $chk", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
+                        }
+                    }
+                    HorizontalDivider(color = HairlineDivider)
+                    Text("Fuel Override (use for aftermarket CNG/LPG kits)", style = MaterialTheme.typography.labelSmall, color = GunmetalMuted)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = !detectedVehicle.isManualOverride,
+                            onClick = { onSetManualFuelOverride(null) },
+                            label = { Text("Auto OBD", fontSize = 11.sp) },
+                            modifier = Modifier.testTag("fuel_override_AUTO"),
+                        )
+                        listOf(
+                            com.example.openobd.domain.obd.DetectedFuelType.PETROL,
+                            com.example.openobd.domain.obd.DetectedFuelType.TURBO_PETROL,
+                            com.example.openobd.domain.obd.DetectedFuelType.DIESEL,
+                            com.example.openobd.domain.obd.DetectedFuelType.CNG,
+                            com.example.openobd.domain.obd.DetectedFuelType.LPG,
+                            com.example.openobd.domain.obd.DetectedFuelType.E85,
+                            com.example.openobd.domain.obd.DetectedFuelType.HYBRID_PETROL,
+                            com.example.openobd.domain.obd.DetectedFuelType.EV,
+                        ).forEach { ft ->
+                            FilterChip(
+                                selected = detectedVehicle.isManualOverride && fuel == ft,
+                                onClick = { onSetManualFuelOverride(ft) },
+                                label = { Text(ft.shortBadge, fontSize = 11.sp) },
+                                modifier = Modifier.testTag("fuel_override_${ft.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 1B. Software ECU Health, Reliability Score & Type-Specific Action Plan
         ecuInfo?.healthReport?.let { report ->
             item {
@@ -433,8 +535,14 @@ fun EcuControlsScreen(
                     )
 
                     if (mil != null) {
+                        val ignitionLabel = when {
+                            detectedVehicle.fuelType != com.example.openobd.domain.obd.DetectedFuelType.UNKNOWN ->
+                                "${detectedVehicle.fuelType.label} · ${if (mil.compressionIgnition) "CI" else "SI"}"
+                            mil.compressionIgnition -> "Diesel / CI"
+                            else -> "Spark Ignition (SI)"
+                        }
                         Text(
-                            text = "${mil.completeCount}/${mil.supportedCount} supported monitors ready (${if (mil.compressionIgnition) "Diesel/CI" else "Gasoline/SI"})",
+                            text = "${mil.completeCount}/${mil.supportedCount} supported monitors ready ($ignitionLabel)",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (mil.allReady) TelemetryEmerald else AmberWarning,
                         )
@@ -798,13 +906,23 @@ fun EcuControlsScreen(
     }
 
     if (showCleanupConfirm) {
+        val isLocked = lockState.dtcClearLocked
         AlertDialog(
             onDismissRequest = { showCleanupConfirm = false },
             containerColor = CarbonSurface,
-            title = { Text("Run Full DTC Cleanup & Sync?", color = PureWhite) },
+            title = {
+                Text(
+                    if (isLocked) "Unlock & Clear All DTCs?" else "Run Full DTC Cleanup & Sync?",
+                    color = PureWhite,
+                )
+            },
             text = {
                 Text(
-                    "OpenOBD AI will snapshot current codes & MIL status, issue Mode 04 clear (if unlocked), wait for ECU registers to settle, and re-scan Modes 03/07/0A, Readiness (0101), and counters (0131/0202) to verify your vehicle's live status.",
+                    if (isLocked) {
+                        "DTC Clear Safety Lock is currently ON to prevent accidental resets. Confirming will unlock Mode 04 clear, send ONE erase command (with ignition ON, engine OFF), flush the adapter repeat buffer, and re-scan Modes 03/07/0A + Readiness (0101) to verify."
+                    } else {
+                        "OpenOBD AI will snapshot current codes & MIL status, issue ONE Mode 04 clear, flush the adapter repeat buffer, wait for ECU registers to settle, and re-scan Modes 03/07/0A, Readiness (0101), and counters (0131/0202) to verify."
+                    },
                     color = SteelSilver,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -813,12 +931,19 @@ fun EcuControlsScreen(
                 Button(
                     onClick = {
                         showCleanupConfirm = false
+                        if (isLocked) {
+                            onToggleDtcClearLock(false)
+                        }
                         onRunFullCleanup()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonRedline),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isLocked) AmberWarning else CrimsonRedline),
                     modifier = Modifier.testTag("confirm_full_cleanup_button"),
                 ) {
-                    Text("Run Cleanup", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (isLocked) "Unlock & Clear" else "Run Cleanup",
+                        color = if (isLocked) ObsidianBlack else PureWhite,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             },
             dismissButton = {

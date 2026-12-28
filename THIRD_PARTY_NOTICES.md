@@ -105,3 +105,21 @@ Per the upstream OBDb README & signalset `notice`: if you ship a commercial/publ
   - `app/src/main/assets/deargormint/authorities.json` — Bundled MIT open directory (`version: 2026-12-17`, 72.8 KB) covering `MoRTH`, `NHAI` (`1033`), `NHIDCL`, **36** Indian State PWDs, **34** Municipal Corporations (with match aliases), and statutory legal-basis citations (`NH`, `SH`, `MDR`, `URBAN`, `RURAL`, `UNKNOWN`).
   - `app/src/main/java/com/example/openobd/domain/deargormint/` & `data/deargormint/` — Pure-Kotlin Bump Bill engine (`₹10` Minor / `₹50` Major / `₹200` Severe / `₹250` bad-stretch surcharge), offline road-authority resolver, email draft composer, ride history & photo mark store, and optional opt-in `API.md` v1 client.
 - **Disclaimer:** Satire with a purpose — not affiliated with, endorsed by, or connected to any government body. Amounts are humorous estimates, not real legal claims.
+
+---
+
+## Fog Vision
+
+- **Upstream Repository:** <https://github.com/nsisodiya/fog-vision>
+- **Author & Copyright:** **Narendra Sisodiya** (`Copyright (c) 2026 Narendra Sisodiya`)
+- **License:** MIT License
+- **Integrated Components:**
+  - `app/src/main/java/com/example/openobd/domain/fogvision/` — Kotlin port of the 6 presets (`Light fog`, `Dense fog`, `Lane assist`, `Night boost`, `Cartoon`, `Off`), 13 tunable shader parameters, 99.5th-percentile airlight histogram estimator, and full multi-pass GLSL ES 1.00 shaders (`FS_ACC`, `FS_DOWN1`, `FS_DOWN2`, `FS_BLUR`, `FS_FINAL`, `FS_COPY`, `FS_ST`, `FS_BILAT`, `FS_DOG`, `FS_FLOW`, `FS_TOON`).
+  - `app/src/main/java/com/example/openobd/data/fogvision/FogVisionGlRenderer.kt` — Native OpenGL ES 2.0/3.0 internal-GPU pipeline supporting zero-copy CameraX `GL_TEXTURE_EXTERNAL_OES` frames, photo/sample textures, Compare split rendering, live FPS/GPU telemetry, and PNG snapshot capture.
+  - `app/src/main/java/com/example/openobd/ui/fogvision/FogVisionScreen.kt` — Offline native Compose screen (no WebView, no Google Tag Manager or analytics, zero uploads).
+- **Bundled Sample Fog Photographs (`app/src/main/res/drawable-nodpi/`):**
+  - `fog_vision_sample_road.jpg` — *Car driving through fog (24364751511)* by **NPS / Hannah Schwalbe** (Public Domain, via Wikimedia Commons).
+  - `fog_vision_sample_windscreen.jpg` — *Low visibility in fog near Rocky Mountain House* by **Qwexcxewq** (**CC0 1.0**, via Wikimedia Commons).
+- **USB UVC & Wi-Fi RTSP Input Dependencies:**
+  - `io.github.mikimn:droiduvc:0.2.1` (<https://github.com/mikimn/polaroid>, **Apache License 2.0**, 16 KB aligned `libuvc` JNI wrapper for USB Video Class webcams, dashcams, and endoscopes).
+  - `androidx.media3:media3-exoplayer` & `androidx.media3:media3-exoplayer-rtsp:1.11.2` (<https://github.com/androidx/media>, **Apache License 2.0**, RTSP H.264/H.265 streaming onto OpenGL ES `SurfaceTexture`).

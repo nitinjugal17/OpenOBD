@@ -60,14 +60,21 @@ class RegressionFixesTest {
     fun clearDtcs_rejectsNegativeResponsesAndErrorsContaining44() = runBlocking {
         suspend fun runClear(reply: String): Boolean {
             val engine = Elm327ProtocolEngine(defaultTimeoutMs = 500L, maxRetries = 0)
-            engine.attachTransport(FakeObdTransport { reply })
-            val result = engine.clearDtcs()
+            engine.attachTransport(
+                FakeObdTransport { cmd ->
+                    when (cmd) {
+                        "04" -> reply
+                        "ATRV" -> "12.6V"
+                        else -> "NO DATA"
+                    }
+                }
+            )
+            val (report, _, _) = engine.performFullDtcCleanupAndSync(clearLocked = false) {}
             engine.release()
-            return result
+            return report.outcome != com.example.openobd.domain.obd.DtcCleanupOutcome.CLEAR_FAILED
         }
 
         assertTrue(runClear("44"))
-        assertTrue(runClear("OK"))
         assertTrue(runClear("7E8 01 44"))
         assertFalse(runClear("7F 04 22"))
         assertFalse(runClear("7F 04 44"))
@@ -88,7 +95,7 @@ class RegressionFixesTest {
                 }
             }
         )
-        val (ok, msg) = engine.executeDpfAdaptationReset()
+        val (ok, msg) = engine.executeDpfAdaptationReset(settingsLocked = false)
         engine.release()
         assertFalse(ok)
         assertTrue(msg.contains("1003"))

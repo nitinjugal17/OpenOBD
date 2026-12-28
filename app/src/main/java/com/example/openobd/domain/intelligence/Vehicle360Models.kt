@@ -33,6 +33,7 @@ enum class Vehicle360ToolTarget {
     TPMS,
     DPF,
     FULL_SCAN,
+    ECU_CONTROLS,
     MANUALS,
     WIRING,
     AI_MECHANIC,

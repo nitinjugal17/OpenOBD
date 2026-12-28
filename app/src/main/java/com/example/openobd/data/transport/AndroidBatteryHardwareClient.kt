@@ -23,7 +23,11 @@ import com.example.openobd.domain.battery.BatteryProtocolKind
 import com.example.openobd.domain.battery.BatteryProtocolParser
 import com.example.openobd.domain.battery.DiscoveredBatteryDevice
 import com.example.openobd.domain.battery.LiveBatteryReading
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
@@ -92,8 +97,14 @@ class AndroidBatteryHardwareClient(private val context: Context) {
     @Volatile
     private var notifyIsStandardBas = false
 
+    private val clientScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var connectTimeoutJob: kotlinx.coroutines.Job? = null
+    @Volatile
     private var activeGatt: BluetoothGatt? = null
+    @Volatile
     private var writeChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var notifyChar: BluetoothGattCharacteristic? = null
 
     fun setConfigProvider(provider: () -> BatteryConfig) {
@@ -141,6 +152,10 @@ class AndroidBatteryHardwareClient(private val context: Context) {
         }
 
         override fun onScanFailed(errorCode: Int) {
+            if (errorCode == ScanCallback.SCAN_FAILED_ALREADY_STARTED) {
+                _isScanning.value = true
+                return
+            }
             _isScanning.value = false
             _statusMessage.value = "BLE scan error ($errorCode). Check Bluetooth is enabled."
         }
@@ -153,17 +168,29 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
+                        connectTimeoutJob?.cancel()
+                        connectTimeoutJob = null
                         _connectionStatus.value = BatteryConnectionStatus.ERROR
                         _statusMessage.value = "GATT connection failed (status=$status)."
+                        activeGatt = null
+                        runCatching { gatt.disconnect() }
+                        runCatching { gatt.close() }
                         return
                     }
                     _rawLogs.tryEmit("SYS: GATT connected (status=$status), discovering services…")
                     if (!gatt.discoverServices()) {
+                        connectTimeoutJob?.cancel()
+                        connectTimeoutJob = null
                         _connectionStatus.value = BatteryConnectionStatus.ERROR
                         _statusMessage.value = "Failed to start GATT service discovery."
+                        activeGatt = null
+                        runCatching { gatt.disconnect() }
+                        runCatching { gatt.close() }
                     }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    connectTimeoutJob?.cancel()
+                    connectTimeoutJob = null
                     _rawLogs.tryEmit("SYS: GATT disconnected (status=$status)")
                     _connectionStatus.value = BatteryConnectionStatus.DISCONNECTED
                     _statusMessage.value = "Hardware disconnected."
@@ -177,15 +204,25 @@ class AndroidBatteryHardwareClient(private val context: Context) {
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (activeGatt !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
+                connectTimeoutJob?.cancel()
+                connectTimeoutJob = null
                 _connectionStatus.value = BatteryConnectionStatus.ERROR
                 _statusMessage.value = "Service discovery failed (status=$status)."
+                activeGatt = null
+                runCatching { gatt.disconnect() }
+                runCatching { gatt.close() }
                 return
             }
             val resolved = resolveCharacteristics(gatt)
             if (resolved == null) {
+                connectTimeoutJob?.cancel()
+                connectTimeoutJob = null
                 _connectionStatus.value = BatteryConnectionStatus.ERROR
                 _statusMessage.value = "No compatible battery GATT service found (expected FFF0, FFE0, Nordic UART, or 180F)."
                 _rawLogs.tryEmit("ERR: Services found = ${gatt.services.orEmpty().joinToString { it.uuid.toString().take(8) }}")
+                activeGatt = null
+                runCatching { gatt.disconnect() }
+                runCatching { gatt.close() }
                 return
             }
             writeChar = resolved.write
@@ -221,6 +258,8 @@ class AndroidBatteryHardwareClient(private val context: Context) {
                     gatt.readCharacteristic(nChar)
                 }
             }
+            connectTimeoutJob?.cancel()
+            connectTimeoutJob = null
             _connectionStatus.value = BatteryConnectionStatus.CONNECTED
             _statusMessage.value = "Connected — streaming live hardware frames."
         }
@@ -264,6 +303,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
+            if (activeGatt !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 @Suppress("DEPRECATION")
                 characteristic.value?.let { handleIncomingBytes(it) }
@@ -276,6 +316,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             value: ByteArray,
             status: Int,
         ) {
+            if (activeGatt !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 handleIncomingBytes(value)
             }
@@ -325,7 +366,7 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
         runCatching {
             val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
                 .build()
             scanner.startScan(null, settings, leCallback)
         }.onFailure { err ->
@@ -362,7 +403,22 @@ class AndroidBatteryHardwareClient(private val context: Context) {
             val gatt = remote.connectGatt(context, false, gattCallback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
                 ?: throw IllegalStateException("Android Bluetooth stack returned null GATT handle")
             activeGatt = gatt
+            connectTimeoutJob?.cancel()
+            connectTimeoutJob = clientScope.launch {
+                delay(12_000L)
+                if (activeGatt === gatt && _connectionStatus.value == BatteryConnectionStatus.CONNECTING) {
+                    activeGatt = null
+                    _rawLogs.tryEmit("ERR: GATT connect timed out after 12s for ${device.name}")
+                    runCatching { gatt.disconnect() }
+                    delay(100L)
+                    runCatching { gatt.close() }
+                    _connectionStatus.value = BatteryConnectionStatus.ERROR
+                    _statusMessage.value = "Timed out connecting to ${device.name}. Check power, range & retry."
+                }
+            }
         }.onFailure { err ->
+            connectTimeoutJob?.cancel()
+            connectTimeoutJob = null
             _connectionStatus.value = BatteryConnectionStatus.ERROR
             _statusMessage.value = "Connect failed: ${err.localizedMessage ?: "GATT error"}"
         }
@@ -401,19 +457,30 @@ class AndroidBatteryHardwareClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = null
         stopScan()
-        runCatching {
-            activeGatt?.disconnect()
-            activeGatt?.close()
-        }
+        val oldGatt = activeGatt
         activeGatt = null
         writeChar = null
         notifyChar = null
+        if (oldGatt != null) {
+            runCatching { oldGatt.disconnect() }
+            clientScope.launch {
+                delay(120L)
+                runCatching { oldGatt.close() }
+            }
+        }
         if (_connectionStatus.value == BatteryConnectionStatus.CONNECTED ||
             _connectionStatus.value == BatteryConnectionStatus.CONNECTING
         ) {
             _connectionStatus.value = BatteryConnectionStatus.DISCONNECTED
         }
+    }
+
+    fun release() {
+        disconnect()
+        clientScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     private data class ResolvedGatt(

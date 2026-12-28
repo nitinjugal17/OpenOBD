@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import com.example.openobd.domain.deargormint.DearGormintBillingEngine
 import com.example.openobd.domain.deargormint.DearGormintConfig
 import com.example.openobd.domain.deargormint.DearGormintEmailComposer
@@ -327,8 +328,8 @@ class DearGormintRepository private constructor(context: Context) {
     private fun httpGet(url: String, deviceId: String): String? = try {
         val req = Request.Builder()
             .url(url)
-            .header("X-App", "com.aistudio.openobdai.krxmzp")
-            .header("X-App-Version", "1.0.0")
+            .header("X-App", appContext.packageName)
+            .header("X-App-Version", BuildConfig.VERSION_NAME)
             .header("X-Device", deviceId)
             .get()
             .build()
@@ -342,8 +343,8 @@ class DearGormintRepository private constructor(context: Context) {
     private fun httpPost(url: String, jsonBody: String, deviceId: String): String? = try {
         val req = Request.Builder()
             .url(url)
-            .header("X-App", "com.aistudio.openobdai.krxmzp")
-            .header("X-App-Version", "1.0.0")
+            .header("X-App", appContext.packageName)
+            .header("X-App-Version", BuildConfig.VERSION_NAME)
             .header("X-Device", deviceId)
             .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()

@@ -42,11 +42,13 @@ class SessionLogBuffer(private val maxSamples: Int = DEFAULT_MAX_SAMPLES) {
     private val lock = Any()
     private val samples = ArrayDeque<VehicleHealthSnapshot>()
     private var startedAtMs: Long? = null
+    private var droppedCount: Int = 0
 
     fun reset() {
         synchronized(lock) {
             samples.clear()
             startedAtMs = null
+            droppedCount = 0
         }
     }
 
@@ -56,10 +58,13 @@ class SessionLogBuffer(private val maxSamples: Int = DEFAULT_MAX_SAMPLES) {
             samples.addLast(snapshot)
             while (samples.size > maxSamples) {
                 samples.removeFirst()
+                droppedCount++
             }
             return samples.size
         }
     }
+
+    fun droppedSampleCount(): Int = synchronized(lock) { droppedCount }
 
     fun snapshot(): List<VehicleHealthSnapshot> = synchronized(lock) { samples.toList() }
 
@@ -353,14 +358,22 @@ object SessionExportFormatter {
         sb.appendLine("unit_system,${csvEscape(payload.unitSystem.name)}")
         sb.appendLine("sample_count,${payload.samples.size}")
         sb.appendLine("dtc_count,${payload.dtcs.size}")
+        payload.cleanupReport?.let { rep ->
+            sb.appendLine("last_dtc_cleanup_status,${csvEscape(rep.summary)}")
+            sb.appendLine("last_dtc_cleanup_outcome,${csvEscape(rep.outcome.name)}")
+            sb.appendLine("last_dtc_cleanup_before_stored,${rep.beforeStoredCount}")
+            sb.appendLine("last_dtc_cleanup_after_stored,${rep.afterStoredCount}")
+        }
         return sb.toString()
     }
 
-    private fun formatIso(ms: Long): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date(ms))
+    private val isoFmt = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
     }
+
+    private fun formatIso(ms: Long): String = isoFmt.get()?.format(Date(ms)) ?: ms.toString()
 
     private fun round2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
 
@@ -368,7 +381,13 @@ object SessionExportFormatter {
         v?.let { String.format(Locale.US, "%.${decimals}f", it) }.orEmpty()
 
     private fun csvEscape(raw: String): String {
-        val needsQuote = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
-        return if (!needsQuote) raw else "\"${raw.replace("\"", "\"\"")}\""
+        val clean = raw.replace('\r', ' ').replace('\n', ' ')
+        val safe = if (clean.isNotEmpty() && clean[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+            "'$clean"
+        } else {
+            clean
+        }
+        val needsQuote = safe.contains(',') || safe.contains('"')
+        return if (!needsQuote) safe else "\"${safe.replace("\"", "\"\"")}\""
     }
 }

@@ -74,16 +74,21 @@ fun ShiftLightStrip(
     val fraction = (((rpm ?: 0.0) - startRpm) / span).toFloat().coerceIn(0f, 1.15f)
     val isShiftFlash = (rpm ?: 0.0) >= redlineRpm
 
-    val flashTransition = rememberInfiniteTransition(label = "shift_flash")
-    val flashAlpha by flashTransition.animateColor(
-        initialValue = skin.shiftHigh,
-        targetValue = skin.redlineAccent.copy(alpha = 0.25f),
-        animationSpec = infiniteRepeatable(
-            animation = tween(110, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "shift_color",
-    )
+    val flashAlpha = if (isShiftFlash) {
+        val flashTransition = rememberInfiniteTransition(label = "shift_flash")
+        val animColor by flashTransition.animateColor(
+            initialValue = skin.shiftHigh,
+            targetValue = skin.redlineAccent.copy(alpha = 0.25f),
+            animationSpec = infiniteRepeatable(
+                animation = tween(110, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "shift_color",
+        )
+        animColor
+    } else {
+        skin.shiftHigh
+    }
 
     val ledCount = 12
     Surface(

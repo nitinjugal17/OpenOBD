@@ -20,18 +20,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +54,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.openobd.data.settings.UserSettings
 import com.example.openobd.domain.ai.CloudAiProvider
 import com.example.openobd.domain.ai.DeviceAiCapabilities
@@ -104,8 +112,19 @@ fun SettingsScreen(
     onSetShowOverLockScreen: (Boolean) -> Unit = {},
     onSetTouchLockHoldMs: (Int) -> Unit = {},
     onLockScreenNow: () -> Unit = {},
+    dtcClearLocked: Boolean = true,
+    onSetDtcClearLocked: (Boolean) -> Unit = {},
+    obdLogSizeBytes: Long = 0L,
+    onReadObdLog: () -> String = { "" },
+    onClearObdLog: () -> Unit = {},
+    onExportObdLog: () -> Unit = {},
+    vitalStorageSummary: String = "",
+    onOpenVitalSnapshots: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    var showLogDialog by remember { mutableStateOf(false) }
+    var logDialogText by remember { mutableStateOf("") }
     var apiKey by remember(settings.cloudProvider, settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
     var baseUrl by remember(settings.cloudProvider, settings.cloudBaseUrl) { mutableStateOf(settings.cloudBaseUrl) }
     var modelName by remember(settings.cloudProvider, settings.cloudModelName) { mutableStateOf(settings.cloudModelName) }
@@ -603,5 +622,158 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Real-Vehicle Safety Lock & Persistent Diagnostic Session Log
+        item {
+            SectionHeader(title = "Safety Lock & Diagnostic Log")
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, (if (dtcClearLocked) TelemetryEmerald else AmberWarning).copy(alpha = 0.5f)),
+                modifier = Modifier.testTag("settings_safety_and_log_card"),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("DTC Clear Safety Lock", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text(
+                                if (dtcClearLocked) {
+                                    "ON — blocks Mode 04 & UDS 14 clears so the engine light cannot turn off accidentally."
+                                } else {
+                                    "OFF — Mode 04 & UDS 14 fault clears are unlocked for this vehicle."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (dtcClearLocked) TelemetryEmerald else AmberWarning,
+                            )
+                        }
+                        Switch(
+                            checked = dtcClearLocked,
+                            onCheckedChange = onSetDtcClearLocked,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PureWhite,
+                                checkedTrackColor = TelemetryEmerald,
+                            ),
+                            modifier = Modifier.testTag("settings_dtc_clear_lock_switch"),
+                        )
+                    }
+                    HorizontalDivider(color = HairlineDivider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Vital Snapshots & Multi-Trip Storage", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text(
+                                vitalStorageSummary.ifBlank {
+                                    val cfg = settings.vitalSnapshotConfig
+                                    val perHr = (3600 / cfg.intervalSec.coerceAtLeast(1))
+                                    "Auto ${if (cfg.autoRecordEnabled) "ON" else "OFF"} · every ${cfg.intervalSec}s ($perHr logs/hr) · ${cfg.maxStorageMb} MB quota"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GunmetalMuted,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenVitalSnapshots,
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier.testTag("settings_open_vital_snapshots_button"),
+                        ) {
+                            Text("Manage", color = OfficialCyan, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    HorizontalDivider(color = HairlineDivider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val sizeKb = (obdLogSizeBytes / 1024L).coerceAtLeast(if (obdLogSizeBytes > 0L) 1L else 0L)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Persistent OBD Session Log", style = MaterialTheme.typography.titleSmall, color = PureWhite)
+                            Text(
+                                "Stores connect/disconnect, TX/RX, timeout & clear traces on-device ($sizeKb KB / 512 KB cap).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GunmetalMuted,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    logDialogText = onReadObdLog().ifBlank { "No OBD diagnostic log entries recorded yet." }
+                                    showLogDialog = true
+                                },
+                                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("settings_view_obd_log_button"),
+                            ) {
+                                Text("View Log", color = TelemetryEmerald, maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = onExportObdLog,
+                                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("settings_export_obd_log_button"),
+                            ) {
+                                Text("Export", color = OfficialCyan, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogDialog = false },
+            containerColor = CarbonSurface,
+            title = { Text("OBD Diagnostic Session Log", color = PureWhite, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .background(ObsidianBlack, RoundedCornerShape(10.dp))
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = logDialogText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = PureWhite,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogDialog = false }) {
+                    Text("Close", color = OfficialCyan)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("OpenOBD Log", logDialogText))
+                    }) {
+                        Text("Copy", color = TelemetryEmerald)
+                    }
+                    TextButton(onClick = {
+                        onClearObdLog()
+                        logDialogText = "Log cleared."
+                    }) {
+                        Text("Clear", color = AmberWarning)
+                    }
+                }
+            },
+        )
     }
 }

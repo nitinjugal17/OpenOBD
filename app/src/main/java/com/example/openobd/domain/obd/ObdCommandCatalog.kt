@@ -160,12 +160,17 @@ object ObdCommandCatalog {
         val cmd = rawCommand.trim().uppercase(Locale.US).replace(" ", "")
         if (cmd.isEmpty()) return CommandRiskLevel.SAFE_READ
         return when {
-            cmd.startsWith("1002") || cmd.startsWith("27") || cmd.startsWith("34") ||
-                cmd.startsWith("35") || cmd.startsWith("36") || cmd == "37" ||
-                cmd.startsWith("8502") || cmd.startsWith("31") -> CommandRiskLevel.FLASH_CRITICAL
-            cmd == "04" || cmd.startsWith("14") || cmd.startsWith("2E") ||
-                cmd.startsWith("2F") || cmd.startsWith("11") || cmd.startsWith("ATSH7C") -> CommandRiskLevel.WRITE_CAUTION
-            cmd.startsWith("ATZ") || cmd.startsWith("ATWS") || cmd.startsWith("ATSP") ||
+            cmd.startsWith("1002") || cmd.startsWith("1082") || cmd.startsWith("27") || cmd.startsWith("34") ||
+                cmd.startsWith("35") || cmd.startsWith("36") || cmd.startsWith("37") ||
+                cmd.startsWith("3D") ||
+                (cmd.startsWith("85") && !cmd.startsWith("8501") && !cmd.startsWith("8581")) ||
+                cmd.startsWith("31") -> CommandRiskLevel.FLASH_CRITICAL
+            cmd.startsWith("04") || cmd.startsWith("08") || cmd.startsWith("14") || cmd.startsWith("28") ||
+                cmd.startsWith("2E") || cmd.startsWith("2F") || cmd.startsWith("30") || cmd.startsWith("3B") ||
+                cmd.startsWith("11") ||
+                cmd.startsWith("8501") || cmd.startsWith("8581") || cmd.startsWith("ATSH7C") -> CommandRiskLevel.WRITE_CAUTION
+            cmd.startsWith("ATZ") || cmd.startsWith("ATWS") || cmd.startsWith("ATD") ||
+                cmd.startsWith("ATPP") || cmd.startsWith("ATWM") || cmd.startsWith("ATSP") ||
                 cmd.startsWith("ATSH") || cmd.startsWith("ATH") || cmd.startsWith("ATE") ||
                 cmd.startsWith("ATS") || cmd.startsWith("ATL") || cmd.startsWith("10") -> CommandRiskLevel.CONFIG
             else -> CommandRiskLevel.SAFE_READ

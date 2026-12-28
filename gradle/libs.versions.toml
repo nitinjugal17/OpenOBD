@@ -44,6 +44,8 @@ kotlinxSerializationJson = "1.8.1"
 securityCrypto = "1.1.0"
 mediapipeTasksGenai = "0.10.27"
 pdfboxAndroid = "2.0.27.0"
+droiduvc = "0.2.1"
+media3 = "1.11.2"
 
 
 [libraries]
@@ -102,6 +104,9 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 mediapipe-tasks-genai = { group = "com.google.mediapipe", name = "tasks-genai", version.ref = "mediapipeTasksGenai" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
+droiduvc = { group = "io.github.mikimn", name = "droiduvc", version.ref = "droiduvc" }
+androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+androidx-media3-exoplayer-rtsp = { group = "androidx.media3", name = "media3-exoplayer-rtsp", version.ref = "media3" }
 
 
 [plugins]

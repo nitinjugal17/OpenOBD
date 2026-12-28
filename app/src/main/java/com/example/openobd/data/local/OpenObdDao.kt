@@ -139,4 +139,114 @@ interface OpenObdDao {
 
     @Query("DELETE FROM custom_pids")
     suspend fun clearCustomPids()
+
+    // --- Multi-Trip Vehicle Vital Snapshots ---
+    @Query("SELECT * FROM vital_trips ORDER BY startedAtMs DESC LIMIT 200")
+    fun observeVitalTrips(): Flow<List<VitalTripEntity>>
+
+    @Query("SELECT * FROM vital_trips ORDER BY startedAtMs DESC LIMIT 200")
+    suspend fun getAllVitalTrips(): List<VitalTripEntity>
+
+    @Query("SELECT * FROM vital_trips WHERE id = :tripId LIMIT 1")
+    suspend fun getVitalTripById(tripId: Long): VitalTripEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVitalTrip(trip: VitalTripEntity): Long
+
+    @androidx.room.Update
+    suspend fun updateVitalTrip(trip: VitalTripEntity)
+
+    @Query("DELETE FROM vital_trips WHERE id = :tripId")
+    suspend fun deleteVitalTrip(tripId: Long)
+
+    @Query("DELETE FROM vital_trips")
+    suspend fun clearAllVitalTrips()
+
+    @Query("SELECT * FROM vital_snapshots WHERE tripId = :tripId ORDER BY timestampMs ASC")
+    fun observeSnapshotsForTrip(tripId: Long): Flow<List<VitalSnapshotEntity>>
+
+    @Query("SELECT * FROM vital_snapshots WHERE tripId = :tripId ORDER BY timestampMs ASC")
+    suspend fun getSnapshotsForTrip(tripId: Long): List<VitalSnapshotEntity>
+
+    @Query("SELECT * FROM vital_snapshots ORDER BY timestampMs ASC")
+    suspend fun getAllVitalSnapshots(): List<VitalSnapshotEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVitalSnapshot(snapshot: VitalSnapshotEntity): Long
+
+    @Query("SELECT COUNT(*) FROM vital_snapshots")
+    suspend fun countVitalSnapshots(): Int
+
+    @Query("SELECT COUNT(*) FROM vital_trips")
+    suspend fun countVitalTrips(): Int
+
+    @Query("SELECT COALESCE(SUM(payloadBytes), 0) FROM vital_snapshots")
+    suspend fun sumVitalSnapshotBytes(): Long
+
+    @Query("SELECT COALESCE(SUM(estimatedBytes), 0) FROM vital_trips")
+    suspend fun sumVitalTripBytes(): Long
+
+    @Query("SELECT MIN(timestampMs) FROM vital_snapshots")
+    suspend fun getOldestVitalSnapshotTimestamp(): Long?
+
+    @Query("SELECT MAX(timestampMs) FROM vital_snapshots")
+    suspend fun getNewestVitalSnapshotTimestamp(): Long?
+
+    @Query("DELETE FROM vital_snapshots WHERE id IN (SELECT id FROM vital_snapshots ORDER BY timestampMs ASC LIMIT :deleteCount)")
+    suspend fun deleteOldestVitalSnapshots(deleteCount: Int)
+
+    @Query("DELETE FROM vital_trips WHERE id IN (SELECT id FROM vital_trips WHERE endedAtMs IS NOT NULL ORDER BY startedAtMs ASC LIMIT :deleteCount)")
+    suspend fun deleteOldestCompletedVitalTrips(deleteCount: Int)
+
+    @Query("SELECT vehicleKey, COUNT(*) AS snapCount, COALESCE(SUM(payloadBytes), 0) AS snapBytes FROM vital_snapshots GROUP BY vehicleKey")
+    suspend fun getVitalSnapshotUsageByVehicle(): List<VehicleVitalUsageRow>
+
+    @Query("DELETE FROM vital_trips WHERE endedAtMs IS NOT NULL AND (sampleCount = 0 OR NOT EXISTS (SELECT 1 FROM vital_snapshots s WHERE s.tripId = vital_trips.id))")
+    suspend fun deleteEmptyCompletedVitalTrips()
+
+    // --- Electrical Crank Breakout Events & Trip Amp Summaries ---
+    @Query("SELECT * FROM electrical_crank_events ORDER BY startedAtMs DESC LIMIT 200")
+    fun observeElectricalCrankEvents(): Flow<List<ElectricalCrankEventEntity>>
+
+    @Query("SELECT * FROM electrical_crank_events ORDER BY startedAtMs DESC LIMIT 200")
+    suspend fun getAllElectricalCrankEvents(): List<ElectricalCrankEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertElectricalCrankEvent(event: ElectricalCrankEventEntity): Long
+
+    @Query("DELETE FROM electrical_crank_events WHERE id = :id")
+    suspend fun deleteElectricalCrankEvent(id: Long)
+
+    @Query("DELETE FROM electrical_crank_events")
+    suspend fun clearElectricalCrankEvents()
+
+    @Query("DELETE FROM electrical_crank_events WHERE id NOT IN (SELECT id FROM electrical_crank_events ORDER BY startedAtMs DESC LIMIT :keep)")
+    suspend fun trimElectricalCrankEvents(keep: Int)
+
+    @Query("SELECT * FROM electrical_trip_summaries ORDER BY startedAtMs DESC LIMIT 200")
+    fun observeElectricalTripSummaries(): Flow<List<ElectricalTripSummaryEntity>>
+
+    @Query("SELECT * FROM electrical_trip_summaries ORDER BY startedAtMs DESC LIMIT 200")
+    suspend fun getAllElectricalTripSummaries(): List<ElectricalTripSummaryEntity>
+
+    @Query("SELECT * FROM electrical_trip_summaries WHERE sessionKey = :sessionKey LIMIT 1")
+    suspend fun getElectricalTripSummaryByKey(sessionKey: String): ElectricalTripSummaryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertElectricalTripSummary(summary: ElectricalTripSummaryEntity): Long
+
+    @Query("DELETE FROM electrical_trip_summaries WHERE id = :id")
+    suspend fun deleteElectricalTripSummary(id: Long)
+
+    @Query("DELETE FROM electrical_trip_summaries")
+    suspend fun clearElectricalTripSummaries()
+
+    @Query("DELETE FROM electrical_trip_summaries WHERE id NOT IN (SELECT id FROM electrical_trip_summaries ORDER BY startedAtMs DESC LIMIT :keep)")
+    suspend fun trimElectricalTripSummaries(keep: Int)
 }
+
+data class VehicleVitalUsageRow(
+    val vehicleKey: String,
+    val snapCount: Int,
+    val snapBytes: Long,
+)

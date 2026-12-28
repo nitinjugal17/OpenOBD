@@ -43,13 +43,14 @@ object ObdSignatures {
         "TOPDON",
     )
 
+    // BLE GATT service UUID hints only — generic Classic BT SPP (0x1101) is intentionally excluded
+    // because headphones, printers, and GPS pucks also advertise it.
     val KNOWN_BLE_SERVICE_UUID_HINTS = listOf(
         "fff0" to "BLE-FFF0",
         "ffe0" to "BLE-FFE0",
         "6e400001" to "NORDIC-UART",
         "18f0" to "OBD-18F0",
         "e7810a71" to "OBD-UART",
-        "00001101" to "SPP",
     )
 
     fun match(deviceName: String?): String? {

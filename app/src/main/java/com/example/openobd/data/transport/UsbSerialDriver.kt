@@ -151,7 +151,7 @@ class UsbSerialDriver private constructor(
                 controlOut(REQ_TYPE_HOST_TO_DEV_VENDOR, FTDI_REQ_RESET, 0x0000, portIdx)
                 controlOut(REQ_TYPE_HOST_TO_DEV_VENDOR, FTDI_REQ_SET_DATA, 0x0008, portIdx) // 8N1
                 controlOut(REQ_TYPE_HOST_TO_DEV_VENDOR, FTDI_REQ_SET_FLOW_CTRL, 0x0000, portIdx)
-                controlOut(REQ_TYPE_HOST_TO_DEV_VENDOR, FTDI_REQ_SET_LATENCY_TIMER, 2, portIdx)
+                controlOut(REQ_TYPE_HOST_TO_DEV_VENDOR, FTDI_REQ_SET_LATENCY_TIMER, 12, portIdx)
                 setBaudRate(baudRate)
                 setDtrRts(dtr = true, rts = true)
                 purge()
@@ -352,6 +352,7 @@ class UsbSerialDriver private constructor(
                 if (zeroRetries > 3) {
                     throw IOException("USB bulkTransfer write timed out (0 bytes sent) on ${profile.chipName}")
                 }
+                Thread.sleep(10L)
                 continue
             }
             zeroRetries = 0

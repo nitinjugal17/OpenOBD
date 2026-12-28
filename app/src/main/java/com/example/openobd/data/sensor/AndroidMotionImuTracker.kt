@@ -53,8 +53,22 @@ class AndroidMotionImuTracker(
     private var latestGyroZDegS = 0f
     private var lastAccelTsNs = 0L
     private var smoothedHz = 0f
+    @Volatile private var cachedRotation: Int = Surface.ROTATION_0
+    private var displayListenerRegistered = false
     @Volatile var isRunning: Boolean = false
         private set
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                cachedRotation = runCatching {
+                    displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                }.getOrNull() ?: Surface.ROTATION_0
+            }
+        }
+    }
 
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -89,7 +103,7 @@ class AndroidMotionImuTracker(
                         ax -= gravity[0]; ay -= gravity[1]; az -= gravity[2]
                     }
 
-                    val rot = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+                    val rot = cachedRotation
                     val (rx, ry) = when (rot) {
                         Surface.ROTATION_90 -> ay to -ax
                         Surface.ROTATION_180 -> -ax to -ay
@@ -129,11 +143,20 @@ class AndroidMotionImuTracker(
         gravityInit = false
         lastAccelTsNs = 0L
         smoothedHz = 0f
+        cachedRotation = runCatching {
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+        }.getOrNull() ?: Surface.ROTATION_0
+        if (!displayListenerRegistered) {
+            runCatching {
+                displayManager?.registerDisplayListener(displayListener, null)
+                displayListenerRegistered = true
+            }
+        }
         val okAccel = runCatching {
-            sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)
+            sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
         }.getOrDefault(false)
         gyroSensor?.let { g ->
-            runCatching { sm.registerListener(listener, g, SensorManager.SENSOR_DELAY_GAME) }
+            runCatching { sm.registerListener(listener, g, SensorManager.SENSOR_DELAY_UI) }
         }
         isRunning = okAccel
         return okAccel
@@ -141,6 +164,10 @@ class AndroidMotionImuTracker(
 
     fun stop() {
         runCatching { sensorManager?.unregisterListener(listener) }
+        if (displayListenerRegistered) {
+            runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+            displayListenerRegistered = false
+        }
         isRunning = false
         lastAccelTsNs = 0L
         smoothedHz = 0f

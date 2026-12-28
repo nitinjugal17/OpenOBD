@@ -5,6 +5,7 @@
     <!-- Network & Wi-Fi OBD-II TCP sockets + Cloud AI calls -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Legacy Bluetooth (Android 11 / API 30 and below) -->
@@ -45,6 +46,12 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.microphone"

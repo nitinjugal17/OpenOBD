@@ -47,6 +47,7 @@ class TripTelemetryStore(context: Context) {
     }
 
     private val maxGpsBytes = 8L * 1024L * 1024L // 8 MB rolling cap (~45k GPS points)
+    private val maxMotionEventsBytes = 4L * 1024L * 1024L // 4 MB rolling cap (~15k IMU events)
 
     fun loadMeta(): RecorderMetaState = synchronized(lock) {
         if (!metaFile.exists()) return RecorderMetaState()
@@ -76,6 +77,9 @@ class TripTelemetryStore(context: Context) {
 
     fun appendMotionEvent(event: RecordedMotionEvent) = synchronized(lock) {
         runCatching {
+            if (eventsFile.exists() && eventsFile.length() > maxMotionEventsBytes) {
+                compactJsonl(eventsFile, keepLastLines = 8_000)
+            }
             eventsFile.appendText(json.encodeToString(event) + "\n")
         }
     }

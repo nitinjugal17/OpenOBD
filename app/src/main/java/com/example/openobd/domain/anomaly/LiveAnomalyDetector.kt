@@ -16,6 +16,12 @@ class LiveAnomalyDetector(
     private var engineStartTimestampMs: Long? = null
     private var highTrimSinceMs: Long? = null
     private var simulatedRuntimeOverrideMs: Long? = null
+    @Volatile private var activeFuelType: com.example.openobd.domain.obd.DetectedFuelType =
+        com.example.openobd.domain.obd.DetectedFuelType.UNKNOWN
+
+    fun setFuelType(fuelType: com.example.openobd.domain.obd.DetectedFuelType) {
+        activeFuelType = fuelType
+    }
 
     fun setSimulatedRuntimeOverride(runtimeMs: Long?) {
         simulatedRuntimeOverrideMs = runtimeMs
@@ -45,9 +51,12 @@ class LiveAnomalyDetector(
             }
         }
 
-        // Track sustained |STFT + LTFT| > 15%
+        // Track sustained |STFT + LTFT| > fuel-appropriate threshold
+        val trimLimit = activeFuelType.fuelTrimLimitPct
         val combinedTrim = snapshot.combinedFuelTrimPercent
-        if (combinedTrim != null && abs(combinedTrim) > 15.0) {
+        if (activeFuelType != com.example.openobd.domain.obd.DetectedFuelType.EV &&
+            combinedTrim != null && abs(combinedTrim) > trimLimit
+        ) {
             if (highTrimSinceMs == null) highTrimSinceMs = snapshot.timestampMs
         } else {
             highTrimSinceMs = null
@@ -57,10 +66,12 @@ class LiveAnomalyDetector(
         val alerts = mutableListOf<AnomalyAlert>()
 
         evaluateCoolingSystem(snapshot, trends)?.let(alerts::add)
-        evaluateFuelTrim(snapshot, trends)?.let(alerts::add)
+        if (activeFuelType != com.example.openobd.domain.obd.DetectedFuelType.EV) {
+            evaluateFuelTrim(snapshot, trends)?.let(alerts::add)
+            evaluateIdleInstability(snapshot, trends)?.let(alerts::add)
+            evaluateMafPlausibility(snapshot, trends)?.let(alerts::add)
+        }
         evaluateChargingSystem(snapshot, trends)?.let(alerts::add)
-        evaluateIdleInstability(snapshot, trends)?.let(alerts::add)
-        evaluateMafPlausibility(snapshot, trends)?.let(alerts::add)
 
         return alerts.sortedByDescending { it.severity == AnomalySeverity.CRITICAL }
     }
@@ -90,28 +101,42 @@ class LiveAnomalyDetector(
         trends: TelemetryTrendSummary,
     ): AnomalyAlert? {
         val coolant = latest.coolantTempC ?: return null
-        if (coolant > 105.0) {
+        val fuel = activeFuelType
+        val overheatC = fuel.coolantOverheatC
+        if (coolant > overheatC) {
+            val isEv = fuel == com.example.openobd.domain.obd.DetectedFuelType.EV
             return AnomalyAlert(
                 ruleId = "COOLANT_OVERHEAT",
                 severity = AnomalySeverity.CRITICAL,
-                title = "Engine Overheating",
-                summary = "Coolant exceeded 105°C. Safely pull over to inspect radiator fan, coolant level, and thermostat.",
-                evidenceReading = "ECT ${"%.1f".format(Locale.US, coolant)}°C (threshold > 105°C)",
+                title = if (isEv) "EV Coolant / Thermal Loop High" else "Engine Overheating",
+                summary = if (isEv) {
+                    "Battery/inverter coolant exceeded ${overheatC.toInt()}°C. Reduce load and inspect cooling loop."
+                } else {
+                    "Coolant exceeded ${overheatC.toInt()}°C (${fuel.shortBadge}). Safely pull over to inspect radiator fan, coolant level, and thermostat."
+                },
+                evidenceReading = "ECT ${"%.1f".format(Locale.US, coolant)}°C (threshold > ${overheatC.toInt()}°C)",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
         }
+        if (fuel == com.example.openobd.domain.obd.DetectedFuelType.EV) return null
 
         val elapsedMs = simulatedRuntimeOverrideMs
             ?: engineStartTimestampMs?.let { latest.timestampMs - it }
             ?: 0L
+        val minWarmMs = if (fuel == com.example.openobd.domain.obd.DetectedFuelType.UNKNOWN) {
+            thermostatMinRuntimeMs
+        } else {
+            fuel.thermostatWarmupMin * 60_000L
+        }
+        val minWarmC = fuel.thermostatMinWarmC
 
-        if (elapsedMs >= thermostatMinRuntimeMs && coolant < 65.0) {
+        if (elapsedMs >= minWarmMs && coolant < minWarmC) {
             return AnomalyAlert(
                 ruleId = "THERMOSTAT_STUCK_OPEN",
                 severity = AnomalySeverity.WARNING,
                 title = "Thermostat May Be Stuck Open",
-                summary = "Engine has run > 8 minutes but coolant remains below 65°C, causing rich running and poor heater output.",
+                summary = "${fuel.label} engine ran > ${minWarmMs / 60_000L} minutes but coolant remains below ${minWarmC.toInt()}°C, causing poor efficiency and heater output.",
                 evidenceReading = "ECT ${"%.1f".format(Locale.US, coolant)}°C after ${elapsedMs / 60_000L}m runtime",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
@@ -127,16 +152,23 @@ class LiveAnomalyDetector(
         val combined = latest.combinedFuelTrimPercent ?: return null
         val since = highTrimSinceMs ?: return null
         val sustainedMs = latest.timestampMs - since
-        if (abs(combined) > 15.0 && sustainedMs >= fuelTrimSustainedMs) {
-            val isLean = combined > 15.0
+        val trimLimit = activeFuelType.fuelTrimLimitPct
+        if (abs(combined) > trimLimit && sustainedMs >= fuelTrimSustainedMs) {
+            val isLean = combined > trimLimit
+            val fuelNote = when {
+                activeFuelType.isGasTrimRelevant -> " (check CNG/LPG rail pressure, injector calibration & gas-petrol switchover)"
+                activeFuelType.isCompressionIgnition -> " (diesel trims tolerate wider range — verify injector correction & EGR/MAF)"
+                activeFuelType == com.example.openobd.domain.obd.DetectedFuelType.E85 -> " (verify ethanol % sensor 0152)"
+                else -> ""
+            }
             return AnomalyAlert(
                 ruleId = if (isLean) "FUEL_TRIM_LEAN" else "FUEL_TRIM_RICH",
                 severity = AnomalySeverity.WARNING,
                 title = if (isLean) "Sustained Lean Mixture" else "Sustained Rich Mixture",
                 summary = if (isLean) {
-                    "Combined fuel trim > +15% for ${sustainedMs / 1000L}s — check for vacuum leaks, cracked PCV hoses, weak fuel pump, or dirty MAF."
+                    "Combined fuel trim > +${trimLimit.toInt()}% for ${sustainedMs / 1000L}s — check for vacuum leaks, cracked PCV hoses, weak fuel pump, or dirty MAF$fuelNote."
                 } else {
-                    "Combined fuel trim < -15% for ${sustainedMs / 1000L}s — check for leaking injector, stuck EVAP purge valve, or skewed MAF sensor."
+                    "Combined fuel trim < -${trimLimit.toInt()}% for ${sustainedMs / 1000L}s — check for leaking injector, stuck EVAP purge valve, or skewed MAF sensor$fuelNote."
                 },
                 evidenceReading = "STFT ${"%.1f".format(Locale.US, latest.stftPercent ?: 0.0)}% + LTFT ${"%.1f".format(Locale.US, latest.ltftPercent ?: 0.0)}% = ${"%.1f".format(Locale.US, combined)}%",
                 triggeredAtMs = latest.timestampMs,
@@ -152,27 +184,29 @@ class LiveAnomalyDetector(
     ): AnomalyAlert? {
         val voltage = latest.voltageV ?: return null
         val rpm = latest.rpm
-        if (rpm == 0.0 && voltage < 12.1) {
+        val minV = activeFuelType.chargingMinV
+        val maxV = activeFuelType.chargingMaxV
+        if (rpm != null && rpm < 150.0 && voltage < 12.1) {
             return AnomalyAlert(
                 ruleId = "BATTERY_LOW_OFF",
                 severity = AnomalySeverity.WARNING,
                 title = "Weak Battery Voltage",
-                summary = "Resting battery voltage below 12.1V with engine off — battery may be discharged or aging.",
-                evidenceReading = "${"%.2f".format(Locale.US, voltage)} V at 0 RPM",
+                summary = "Resting 12V battery voltage below 12.1V — battery may be discharged or aging.",
+                evidenceReading = "${"%.2f".format(Locale.US, voltage)} V at ${rpm.toInt()} RPM",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,
             )
         }
-        if (rpm != null && rpm > 600.0 && (voltage < 13.2 || voltage > 14.9)) {
-            val low = voltage < 13.2
+        if (rpm != null && rpm > 600.0 && (voltage < minV || voltage > maxV)) {
+            val low = voltage < minV
             return AnomalyAlert(
                 ruleId = if (low) "CHARGING_UNDER" else "CHARGING_OVER",
                 severity = AnomalySeverity.CRITICAL,
                 title = if (low) "Failing Alternator / Undercharge" else "Overcharging Voltage Regulator",
                 summary = if (low) {
-                    "Charging voltage dropped below 13.2V while engine is running — check alternator belt, ground straps, and alternator output."
+                    "Charging voltage dropped below ${"%.1f".format(Locale.US, minV)}V while running — check ${if (activeFuelType.isHighVoltageRelevant) "DC-DC converter / 12V battery" else "alternator belt, grounds, and output"}."
                 } else {
-                    "Charging voltage exceeded 14.9V while running — risk of boiling battery or damaging ECU modules."
+                    "Charging voltage exceeded ${"%.1f".format(Locale.US, maxV)}V while running — risk of boiling battery or damaging ECU modules."
                 },
                 evidenceReading = "${"%.2f".format(Locale.US, voltage)} V at ${rpm.toInt()} RPM",
                 triggeredAtMs = latest.timestampMs,
@@ -189,10 +223,10 @@ class LiveAnomalyDetector(
         val speed = latest.speedKmh ?: return null
         val coolant = latest.coolantTempC ?: return null
         val throttle = latest.throttlePercent ?: return null
-        if (speed != 0.0 || coolant <= 75.0 || throttle >= 15.0) return null
+        if (speed > 2.0 || coolant <= 75.0 || throttle >= 15.0) return null
 
         val idleSamples = samples.filter {
-            (it.speedKmh ?: 1.0) == 0.0 &&
+            (it.speedKmh ?: 99.0) <= 2.0 &&
                 (it.coolantTempC ?: 0.0) > 75.0 &&
                 (it.throttlePercent ?: 100.0) < 15.0 &&
                 it.rpm != null
@@ -204,11 +238,16 @@ class LiveAnomalyDetector(
         val swingHalf = (maxRpm - minRpm) / 2.0
 
         if (swingHalf > 120.0 || minRpm < 550.0) {
+            val cause = if (activeFuelType.isCompressionIgnition) {
+                "inspect injectors, fuel-rail pressure, EGR valve, and crank sensor."
+            } else {
+                "inspect ignition coils, spark plugs, throttle body, and vacuum lines."
+            }
             return AnomalyAlert(
                 ruleId = "IDLE_INSTABILITY",
                 severity = AnomalySeverity.WARNING,
                 title = "Idle Instability / Misfire Risk",
-                summary = "Warm idle fluctuates > ±120 RPM or dipped below 550 RPM — inspect ignition coils, spark plugs, throttle body, and vacuum lines.",
+                summary = "Warm idle fluctuates > ±120 RPM or dipped below 550 RPM — $cause",
                 evidenceReading = "Idle ${minRpm.toInt()}–${maxRpm.toInt()} RPM (±${swingHalf.toInt()})",
                 triggeredAtMs = latest.timestampMs,
                 trendSummary = trends,

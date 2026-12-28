@@ -767,6 +767,7 @@ internal fun TabletFuelStatusCard(
     palette: GaugeSkinPalette,
     onResetTrip: () -> Unit,
     onOpenAlerts: () -> Unit,
+    onOpenDtcs: () -> Unit = onOpenAlerts,
     modifier: Modifier = Modifier,
 ) {
     val (instVal, instUnit) = fuelEconomy.formatInstant(unitSystem)
@@ -874,7 +875,7 @@ internal fun TabletFuelStatusCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(palette.alertSurface)
-                                .clickable(onClick = onOpenAlerts)
+                                .clickable(onClick = if (dtcCount > 0) onOpenDtcs else onOpenAlerts)
                                 .padding(horizontal = 5.dp, vertical = 2.dp),
                         )
                     } else if (fuelEconomy.hasValidSample) {

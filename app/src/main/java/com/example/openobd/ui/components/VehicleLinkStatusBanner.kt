@@ -149,7 +149,9 @@ fun VehicleLinkStatusBanner(
                     )
                 }
             }
-            if (onActionClick != null && (health.showRetryAction || !health.isRealVehicleConnected)) {
+            if (onActionClick != null &&
+                (health.showRetryAction || !health.isRealVehicleConnected || health.status == VehicleLinkStatus.CONNECTING)
+            ) {
                 OutlinedButton(
                     onClick = onActionClick,
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),

@@ -1,6 +1,7 @@
 package com.example.openobd.ui.oil
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,14 +32,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.OilBarrel
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,13 +86,17 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.openobd.domain.oil.CarOilCapacityCatalog
 import com.example.openobd.domain.oil.CarOilSpec
 import com.example.openobd.domain.oil.OilCheckVerdict
+import com.example.openobd.domain.oil.OilDecisionPoint
+import com.example.openobd.domain.oil.OilDecisionSeverity
 import com.example.openobd.domain.oil.OilDrivingCondition
 import com.example.openobd.domain.oil.OilFactorResult
 import com.example.openobd.domain.oil.OilFactorStatus
+import com.example.openobd.domain.oil.OilFuelType
 import com.example.openobd.domain.oil.OilHealthAssessment
 import com.example.openobd.domain.oil.OilHealthEngine
 import com.example.openobd.domain.oil.OilSensorProbeResult
 import com.example.openobd.domain.oil.OilServiceProfile
+import com.example.openobd.domain.oil.OilSpecMatchSource
 import com.example.openobd.domain.transport.ConnectionState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CarbonSurface
@@ -107,6 +120,7 @@ fun OilCheckScreen(
     assessment: OilHealthAssessment?,
     isProbing: Boolean,
     onRunCheck: () -> Unit,
+    onAutoFetchCar: () -> Unit,
     onSelectCar: (String) -> Unit,
     onSaveCustomCar: (
         make: String,
@@ -118,6 +132,7 @@ fun OilCheckScreen(
         spec: String,
         intervalKm: Int,
         intervalMonths: Int,
+        fuelType: OilFuelType,
     ) -> Unit,
     onChangeDrivingCondition: (OilDrivingCondition) -> Unit,
     onUpdateOdometers: (lastChangeKm: Int, currentKm: Int) -> Unit,
@@ -131,6 +146,7 @@ fun OilCheckScreen(
     val eval = assessment ?: remember(profile, probe) { OilHealthEngine.assess(profile, probe) }
     var showCarPicker by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showResetGuideSteps by remember { mutableStateOf(false) }
     var lastOdoInput by remember(profile.lastChangeOdometerKm) {
         mutableStateOf(if (profile.lastChangeOdometerKm > 0) profile.lastChangeOdometerKm.toString() else "")
     }
@@ -140,6 +156,7 @@ fun OilCheckScreen(
 
     val verdictColor = when (eval.verdict) {
         OilCheckVerdict.GOOD -> TelemetryEmerald
+        OilCheckVerdict.EV_NOT_APPLICABLE -> OfficialCyan
         OilCheckVerdict.SOON -> AmberWarning
         OilCheckVerdict.CHANGE_NEEDED -> CrimsonRedline
         OilCheckVerdict.CRITICAL_STOP -> CrimsonRedline
@@ -153,7 +170,7 @@ fun OilCheckScreen(
             // Header
             Surface(color = CarbonSurface) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onClose, modifier = Modifier.testTag("oil_check_back_button")) {
@@ -161,8 +178,8 @@ fun OilCheckScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Engine Oil Check",
-                            style = MaterialTheme.typography.titleLarge,
+                            text = "Engine Oil Check (Mobil)",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Black,
                             color = PureWhite,
                             maxLines = 1,
@@ -170,15 +187,27 @@ fun OilCheckScreen(
                         )
                         Text(
                             text = if (connectionState == ConnectionState.CONNECTED) {
-                                "Live OBD-II sensors + car capacity guide"
+                                "Live OBD-II + VIN/Caruspex + ${eval.spec.fuelType.shortLabel} rules"
                             } else {
-                                "Offline estimate — connect adapter for live check"
+                                "Offline ${eval.spec.fuelType.shortLabel} estimate — connect OBD for live check"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = OfficialCyan,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    OutlinedButton(
+                        onClick = onAutoFetchCar,
+                        enabled = !isProbing,
+                        border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).padding(end = 6.dp).testTag("oil_autofetch_button"),
+                    ) {
+                        Icon(Icons.Filled.Sync, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sync", color = TelemetryEmerald, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                     }
                     Button(
                         onClick = onRunCheck,
@@ -189,7 +218,7 @@ fun OilCheckScreen(
                         ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("oil_run_check_button"),
+                        modifier = Modifier.heightIn(min = 44.dp).testTag("oil_run_check_button"),
                     ) {
                         if (isProbing) {
                             CircularProgressIndicator(
@@ -200,7 +229,7 @@ fun OilCheckScreen(
                         } else {
                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(if (isProbing) "Checking" else "Check", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
@@ -216,7 +245,7 @@ fun OilCheckScreen(
                     Surface(
                         color = CarbonSurface,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth().testTag("oil_verdict_card"),
                     ) {
                         Box(
@@ -224,8 +253,8 @@ fun OilCheckScreen(
                                 .fillMaxWidth()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(verdictColor.copy(alpha = 0.14f), Color.Transparent)
-                                    )
+                                        listOf(verdictColor.copy(alpha = 0.16f), Color.Transparent),
+                                    ),
                                 )
                                 .padding(16.dp),
                         ) {
@@ -233,63 +262,88 @@ fun OilCheckScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
-                                OilLifeRadialGauge(
-                                    remainingPercent = eval.remainingLifePercent,
-                                    accentColor = verdictColor,
-                                    modifier = Modifier.size(104.dp),
-                                )
+                                if (eval.isEvNoEngineOil) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(100.dp)
+                                            .background(OfficialCyan.copy(alpha = 0.14f), CircleShape)
+                                            .padding(8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(Icons.Filled.ElectricBolt, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(34.dp))
+                                            Text("NO OIL", color = OfficialCyan, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                        }
+                                    }
+                                } else {
+                                    OilLifeRadialGauge(
+                                        remainingPercent = eval.remainingLifePercent,
+                                        accentColor = verdictColor,
+                                        modifier = Modifier.size(104.dp),
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Surface(
-                                        color = verdictColor.copy(alpha = 0.18f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.5f)),
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Text(
-                                            text = eval.verdict.shortLabel,
-                                            color = verdictColor,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 0.6.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
+                                        MiniBadge(eval.verdict.shortLabel, verdictColor)
+                                        MiniBadge(eval.spec.fuelType.shortLabel, AmberWarning)
+                                        MiniBadge(eval.matchSource.badge, if (eval.matchSource == OilSpecMatchSource.LIVE_VIN_CARUSPEX || eval.matchSource == OilSpecMatchSource.CONNECTED_PROFILE) TelemetryEmerald else SteelSilver)
                                     }
                                     Text(
-                                        text = eval.verdict.title,
+                                        text = eval.decisionHeadline,
                                         color = PureWhite,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        lineHeight = 20.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 17.sp,
+                                        lineHeight = 22.sp,
                                     )
                                     Text(
-                                        text = "${probe.supportedSensorCount}/${probe.totalProbedCount} ECU sensors · ${eval.confidenceLabel} confidence",
+                                        text = eval.decisionSummary,
                                         color = SteelSilver,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                     )
-                                    val remainLine = buildString {
-                                        eval.kmRemaining?.let {
-                                            append(if (it >= 0) "${String.format(Locale.US, "%,d", it)} km left" else "Overdue by ${String.format(Locale.US, "%,d", -it)} km")
-                                        }
-                                        if (eval.kmRemaining != null && eval.daysRemaining != null) append(" · ")
-                                        eval.daysRemaining?.let {
-                                            append(if (it >= 0) "$it days left" else "Overdue by ${-it} d")
-                                        }
-                                    }.ifBlank { "Set odometer & date below for exact countdown" }
                                     Text(
-                                        text = remainLine,
-                                        color = if (eval.verdict == OilCheckVerdict.GOOD) TelemetryEmerald else verdictColor,
+                                        text = "${probe.supportedSensorCount}/${probe.totalProbedCount} ECU signals · ${eval.confidenceLabel} confidence",
+                                        color = GunmetalMuted,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
                                     )
+                                    if (!eval.isEvNoEngineOil) {
+                                        val remainLine = buildString {
+                                            eval.kmRemaining?.let {
+                                                append(if (it >= 0) "${String.format(Locale.US, "%,d", it)} km left" else "Overdue by ${String.format(Locale.US, "%,d", -it)} km")
+                                            }
+                                            if (eval.kmRemaining != null && eval.daysRemaining != null) append(" · ")
+                                            eval.daysRemaining?.let {
+                                                append(if (it >= 0) "$it days left" else "Overdue by ${-it} d")
+                                            }
+                                        }.ifBlank { "Set odometer & last change date for exact countdown" }
+                                        Text(
+                                            text = remainLine,
+                                            color = if (eval.verdict == OilCheckVerdict.GOOD) TelemetryEmerald else verdictColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 2. Car Model & Exact Oil Quantity Card
+                // 2. Explicit WHY TO CHANGE vs WHY NOT TO CHANGE Decision Matrix
+                item {
+                    WhyChangeMatrixCard(
+                        reasonsToChange = eval.reasonsToChange,
+                        reasonsToKeep = eval.reasonsToKeep,
+                    )
+                }
+
+                // 3. Car Model, Match Provenance & Exact Oil Quantity Card
                 item {
                     Surface(
                         color = CarbonSurface,
@@ -305,7 +359,12 @@ fun OilCheckScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(Icons.Filled.OilBarrel, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(22.dp))
+                                Icon(
+                                    imageVector = if (eval.isEvNoEngineOil) Icons.Filled.ElectricBolt else Icons.Filled.OilBarrel,
+                                    contentDescription = null,
+                                    tint = if (eval.isEvNoEngineOil) OfficialCyan else AmberWarning,
+                                    modifier = Modifier.size(22.dp),
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = eval.spec.displayTitle,
@@ -318,13 +377,18 @@ fun OilCheckScreen(
                                         color = GunmetalMuted,
                                         fontSize = 11.sp,
                                     )
+                                    Text(
+                                        text = eval.matchDetail,
+                                        color = if (eval.spec.isEstimated) AmberWarning else TelemetryEmerald,
+                                        fontSize = 10.sp,
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = { showCarPicker = true },
                                     border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.7f)),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("oil_change_car_button"),
+                                    modifier = Modifier.heightIn(min = 44.dp).testTag("oil_change_car_button"),
                                 ) {
                                     Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
@@ -332,16 +396,15 @@ fun OilCheckScreen(
                                 }
                             }
 
-                            // 2x2 Quantity & Spec Grid
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SpecStatTile(
-                                    label = "WITH FILTER",
+                                    label = if (eval.isEvNoEngineOil) "ENGINE OIL" else "WITH FILTER",
                                     value = eval.refillWithFilterText,
-                                    accent = TelemetryEmerald,
+                                    accent = if (eval.isEvNoEngineOil) OfficialCyan else TelemetryEmerald,
                                     modifier = Modifier.weight(1f),
                                 )
                                 SpecStatTile(
-                                    label = "WITHOUT FILTER",
+                                    label = if (eval.isEvNoEngineOil) "DRIVETRAIN FLUID" else "WITHOUT FILTER",
                                     value = eval.refillWithoutFilterText,
                                     accent = OfficialCyan,
                                     modifier = Modifier.weight(1f),
@@ -349,14 +412,14 @@ fun OilCheckScreen(
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SpecStatTile(
-                                    label = "OIL GRADE",
+                                    label = if (eval.isEvNoEngineOil) "GEAR FLUID" else "OIL GRADE",
                                     value = eval.spec.viscosity,
                                     accent = AmberWarning,
                                     modifier = Modifier.weight(1f),
                                 )
                                 SpecStatTile(
                                     label = "INTERVAL (ADJ.)",
-                                    value = "${String.format(Locale.US, "%,d", eval.effectiveIntervalKm)} km / ${eval.spec.normalIntervalMonths} mo",
+                                    value = "${String.format(Locale.US, "%,d", eval.effectiveIntervalKm)} km / ${eval.effectiveIntervalMonths} mo",
                                     accent = SteelSilver,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -372,7 +435,12 @@ fun OilCheckScreen(
                     }
                 }
 
-                // 3. Warnings Banner (only when present)
+                // 4. Fuel-Type Oil Science Card
+                item {
+                    FuelScienceCard(eval)
+                }
+
+                // 5. Warnings Banner (only when present)
                 if (eval.warnings.isNotEmpty()) {
                     item {
                         Surface(
@@ -397,144 +465,146 @@ fun OilCheckScreen(
                     }
                 }
 
-                // 4. Service Tracker & Driving Condition Card
-                item {
-                    Surface(
-                        color = CarbonSurface,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, HairlineDivider),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                // 6. Service Tracker & Driving Condition Card (for ICE / Hybrid)
+                if (!eval.isEvNoEngineOil) {
+                    item {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, HairlineDivider),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth(),
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("Service Tracker", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text(eval.odometerSource, color = GunmetalMuted, fontSize = 11.sp)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = lastOdoInput,
-                                    onValueChange = { raw ->
-                                        val digits = raw.filter(Char::isDigit).take(7)
-                                        lastOdoInput = digits
-                                        onUpdateOdometers(digits.toIntOrNull() ?: 0, curOdoInput.toIntOrNull() ?: 0)
-                                    },
-                                    label = { Text("Last Change (km)", fontSize = 11.sp) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    colors = oilTextFieldColors(),
-                                    modifier = Modifier.weight(1f).testTag("oil_last_odo_input"),
-                                )
-                                OutlinedTextField(
-                                    value = curOdoInput,
-                                    onValueChange = { raw ->
-                                        val digits = raw.filter(Char::isDigit).take(7)
-                                        curOdoInput = digits
-                                        onUpdateOdometers(lastOdoInput.toIntOrNull() ?: 0, digits.toIntOrNull() ?: 0)
-                                    },
-                                    label = { Text("Current (km)", fontSize = 11.sp) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    colors = oilTextFieldColors(),
-                                    modifier = Modifier.weight(1f).testTag("oil_current_odo_input"),
-                                )
-                            }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Service Tracker", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(eval.odometerSource, color = GunmetalMuted, fontSize = 11.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = lastOdoInput,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter(Char::isDigit).take(7)
+                                            lastOdoInput = digits
+                                            onUpdateOdometers(digits.toIntOrNull() ?: 0, curOdoInput.toIntOrNull() ?: 0)
+                                        },
+                                        label = { Text("Last Change (km)", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = oilTextFieldColors(),
+                                        modifier = Modifier.weight(1f).testTag("oil_last_odo_input"),
+                                    )
+                                    OutlinedTextField(
+                                        value = curOdoInput,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter(Char::isDigit).take(7)
+                                            curOdoInput = digits
+                                            onUpdateOdometers(lastOdoInput.toIntOrNull() ?: 0, digits.toIntOrNull() ?: 0)
+                                        },
+                                        label = { Text("Current (km)", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = oilTextFieldColors(),
+                                        modifier = Modifier.weight(1f).testTag("oil_current_odo_input"),
+                                    )
+                                }
 
-                            Text("Last Oil Change Age", color = SteelSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                val now = System.currentTimeMillis()
-                                val presets = listOf(
-                                    "Today" to 0L,
-                                    "3 mo" to 91L,
-                                    "6 mo" to 182L,
-                                    "9 mo" to 274L,
-                                    "12 mo" to 365L,
-                                )
-                                presets.forEach { (label, daysAgo) ->
-                                    val targetMs = now - daysAgo * 86_400_000L
-                                    val selected = profile.lastChangeDateMs > 0L &&
-                                        kotlin.math.abs(eval.daysSinceChange?.minus(daysAgo.toInt()) ?: 999) <= 20
-                                    Surface(
-                                        color = if (selected) OfficialCyan.copy(alpha = 0.2f) else ElevatedPanel,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, if (selected) OfficialCyan else HairlineDivider),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clickable { onUpdateLastChangeDate(targetMs) },
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                Text("Last Oil Change Age", color = SteelSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    val now = System.currentTimeMillis()
+                                    val presets = listOf(
+                                        "Today" to 0L,
+                                        "3 mo" to 91L,
+                                        "6 mo" to 182L,
+                                        "9 mo" to 274L,
+                                        "12 mo" to 365L,
+                                    )
+                                    presets.forEach { (label, daysAgo) ->
+                                        val targetMs = now - daysAgo * 86_400_000L
+                                        val selected = profile.lastChangeDateMs > 0L &&
+                                            kotlin.math.abs(eval.daysSinceChange?.minus(daysAgo.toInt()) ?: 999) <= 20
+                                        Surface(
+                                            color = if (selected) OfficialCyan.copy(alpha = 0.2f) else ElevatedPanel,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, if (selected) OfficialCyan else HairlineDivider),
+                                            modifier = Modifier
+                                                .heightIn(min = 44.dp)
+                                                .clickable { onUpdateLastChangeDate(targetMs) },
                                         ) {
-                                            Text(
-                                                text = label,
-                                                color = if (selected) OfficialCyan else PureWhite,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (selected) OfficialCyan else PureWhite,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            Text("Driving Condition", color = SteelSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                OilDrivingCondition.entries.forEach { cond ->
-                                    val selected = profile.drivingCondition == cond
-                                    Surface(
-                                        color = if (selected) AmberWarning.copy(alpha = 0.2f) else ElevatedPanel,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, if (selected) AmberWarning else HairlineDivider),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clickable { onChangeDrivingCondition(cond) }
-                                            .testTag("oil_condition_${cond.name.lowercase(Locale.US)}"),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                Text("Driving Condition", color = SteelSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    OilDrivingCondition.entries.forEach { cond ->
+                                        val selected = profile.drivingCondition == cond
+                                        Surface(
+                                            color = if (selected) AmberWarning.copy(alpha = 0.2f) else ElevatedPanel,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, if (selected) AmberWarning else HairlineDivider),
+                                            modifier = Modifier
+                                                .heightIn(min = 44.dp)
+                                                .clickable { onChangeDrivingCondition(cond) }
+                                                .testTag("oil_condition_${cond.name.lowercase(Locale.US)}"),
                                         ) {
-                                            Text(
-                                                text = cond.label,
-                                                color = if (selected) AmberWarning else PureWhite,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(
+                                                    text = cond.label,
+                                                    color = if (selected) AmberWarning else PureWhite,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            OutlinedButton(
-                                onClick = { showResetConfirm = true },
-                                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("oil_mark_changed_button"),
-                            ) {
-                                Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Mark Oil Changed Today (Reset Timer)", color = TelemetryEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                OutlinedButton(
+                                    onClick = { showResetConfirm = true },
+                                    border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 46.dp)
+                                        .testTag("oil_mark_changed_button"),
+                                ) {
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Mark Oil Changed Today (Reset Timer)", color = TelemetryEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
 
-                // 5. Sensor Diagnostics Breakdown
+                // 7. Sensor Diagnostics Breakdown
                 item {
                     Surface(
                         color = CarbonSurface,
@@ -551,7 +621,7 @@ fun OilCheckScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Sensor & Wear Checks", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("All Sensor & Wear Checks", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Text(probe.sourceLabel, color = OfficialCyan, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             eval.factors.forEachIndexed { idx, factor ->
@@ -564,7 +634,65 @@ fun OilCheckScreen(
                     }
                 }
 
-                // 6. Guidance & Dipstick Honesty Notice
+                // 8. Caruspex Offline OEM Service / Oil-Reset Guide (when matched)
+                eval.caruspexResetGuide?.let { guide ->
+                    item {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth().testTag("oil_reset_guide_card"),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showResetGuideSteps = !showResetGuideSteps },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Filled.Build, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "OEM Oil Light Reset Guide (Caruspex)",
+                                            color = PureWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                        )
+                                        Text(
+                                            text = "${guide.brand} ${guide.model} ${guide.generation} · ${guide.yearSummary}",
+                                            color = OfficialCyan,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Icon(
+                                        if (showResetGuideSteps) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = SteelSilver,
+                                    )
+                                }
+                                AnimatedVisibility(visible = showResetGuideSteps) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        if (guide.workshopOnly) {
+                                            Text("Workshop scan tool required on this model.", color = AmberWarning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (guide.look.isNotBlank()) {
+                                            Text("Menu path: ${guide.look}", color = SteelSilver, fontSize = 11.sp)
+                                        }
+                                        guide.steps.forEachIndexed { idx, step ->
+                                            Text("${idx + 1}. $step", color = PureWhite, fontSize = 12.sp, lineHeight = 17.sp)
+                                        }
+                                        guide.notes.forEach { n ->
+                                            Text("Note: $n", color = GunmetalMuted, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 9. Data Sources Checked + Honest OBD Blind Spots + Refill Tips
                 item {
                     Surface(
                         color = ElevatedPanel,
@@ -574,19 +702,30 @@ fun OilCheckScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Refill & Inspection Tips", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            eval.recommendations.forEach { rec ->
-                                Text("• $rec", color = SteelSilver, fontSize = 12.sp, lineHeight = 17.sp)
+                            Text("Resources Checked", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                eval.dataSources.forEach { src ->
+                                    MiniBadge(src, OfficialCyan)
+                                }
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Note: Standard OBD-II cannot physically see oil color, viscosity, or dipstick level. Always confirm on the dipstick or vehicle oil menu after any refill or warning.",
-                                color = GunmetalMuted,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                            )
+                            HorizontalDivider(color = HairlineDivider, thickness = 0.5.dp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.VisibilityOff, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(16.dp))
+                                Text("What OBD-II Cannot Physically See", color = AmberWarning, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            eval.unknownChecks.forEach { u ->
+                                Text("• $u", color = SteelSilver, fontSize = 11.sp, lineHeight = 16.sp)
+                            }
+                            HorizontalDivider(color = HairlineDivider, thickness = 0.5.dp)
+                            Text("Actionable Tips", color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            eval.recommendations.forEach { rec ->
+                                Text("• $rec", color = SteelSilver, fontSize = 11.sp, lineHeight = 16.sp)
+                            }
                         }
                     }
                 }
@@ -604,8 +743,8 @@ fun OilCheckScreen(
                 onSelectCar(id)
                 showCarPicker = false
             },
-            onSaveCustom = { mk, md, eng, wL, woL, visc, std, intKm, intMo ->
-                onSaveCustomCar(mk, md, eng, wL, woL, visc, std, intKm, intMo)
+            onSaveCustom = { mk, md, eng, wL, woL, visc, std, intKm, intMo, fuelType ->
+                onSaveCustomCar(mk, md, eng, wL, woL, visc, std, intKm, intMo, fuelType)
                 showCarPicker = false
             },
             onDismiss = { showCarPicker = false },
@@ -641,6 +780,173 @@ fun OilCheckScreen(
                     Text("Cancel", color = SteelSilver)
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun WhyChangeMatrixCard(
+    reasonsToChange: List<OilDecisionPoint>,
+    reasonsToKeep: List<OilDecisionPoint>,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("oil_why_matrix_card")) {
+        val sideBySide = maxWidth >= 680.dp
+        if (sideBySide) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DecisionColumn(
+                    title = "WHY TO CHANGE (${reasonsToChange.size})",
+                    emptyText = "No active oil-change triggers detected right now.",
+                    accent = CrimsonRedline,
+                    items = reasonsToChange,
+                    isChangeColumn = true,
+                    modifier = Modifier.weight(1f),
+                )
+                DecisionColumn(
+                    title = "WHY NOT TO CHANGE (${reasonsToKeep.size})",
+                    emptyText = "Insufficient healthy checks — verify odometer, date & dipstick.",
+                    accent = TelemetryEmerald,
+                    items = reasonsToKeep,
+                    isChangeColumn = false,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DecisionColumn(
+                    title = "WHY TO CHANGE (${reasonsToChange.size})",
+                    emptyText = "No active oil-change triggers detected right now.",
+                    accent = CrimsonRedline,
+                    items = reasonsToChange,
+                    isChangeColumn = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DecisionColumn(
+                    title = "WHY NOT TO CHANGE (${reasonsToKeep.size})",
+                    emptyText = "Insufficient healthy checks — verify odometer, date & dipstick.",
+                    accent = TelemetryEmerald,
+                    items = reasonsToKeep,
+                    isChangeColumn = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DecisionColumn(
+    title: String,
+    emptyText: String,
+    accent: Color,
+    items: List<OilDecisionPoint>,
+    isChangeColumn: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    imageVector = if (isChangeColumn) Icons.Filled.Warning else Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+            }
+            if (items.isEmpty()) {
+                Text(emptyText, color = GunmetalMuted, fontSize = 11.sp, lineHeight = 15.sp)
+            } else {
+                items.forEach { pt ->
+                    val dotColor = when (pt.severity) {
+                        OilDecisionSeverity.CRITICAL -> CrimsonRedline
+                        OilDecisionSeverity.HIGH -> CrimsonRedline
+                        OilDecisionSeverity.MEDIUM -> AmberWarning
+                        OilDecisionSeverity.INFO -> if (isChangeColumn) AmberWarning else TelemetryEmerald
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 5.dp)
+                                .size(7.dp)
+                                .background(dotColor, CircleShape),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(pt.title, color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
+                            Text(pt.evidence, color = SteelSilver, fontSize = 11.sp, lineHeight = 14.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FuelScienceCard(eval: OilHealthAssessment) {
+    val fp = eval.fuelProfile
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().testTag("oil_fuel_science_card"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = if (eval.isEvNoEngineOil) Icons.Filled.ElectricBolt else Icons.Filled.LocalGasStation,
+                    contentDescription = null,
+                    tint = AmberWarning,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Fuel-Type Oil Science · ${fp.fuelType.label}",
+                    color = AmberWarning,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                )
+            }
+            Text(
+                text = "Primary risk: ${fp.primaryDegradationRisk}",
+                color = PureWhite,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Target spec: ${fp.recommendedSpecSummary}",
+                color = OfficialCyan,
+                fontSize = 11.sp,
+            )
+            fp.keyCareRules.forEach { rule ->
+                Text("• $rule", color = SteelSilver, fontSize = 11.sp, lineHeight = 16.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniBadge(text: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(7.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         )
     }
 }
@@ -710,7 +1016,7 @@ private fun SpecStatTile(
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Text(label, color = GunmetalMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
             Spacer(Modifier.height(2.dp))
-            Text(value, color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -743,21 +1049,24 @@ private fun OilFactorRow(factor: OilFactorResult) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CarOilModelPickerDialog(
     selectedId: String,
     profile: OilServiceProfile,
     onSelect: (String) -> Unit,
-    onSaveCustom: (String, String, String, Double, Double, String, String, Int, Int) -> Unit,
+    onSaveCustom: (String, String, String, Double, Double, String, String, Int, Int, OilFuelType) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var makeFilter by remember { mutableStateOf<String?>(null) }
+    var fuelFilter by remember { mutableStateOf<OilFuelType?>(null) }
     var customMode by remember { mutableStateOf(false) }
 
     var cMake by remember { mutableStateOf(profile.customMake) }
     var cModel by remember { mutableStateOf(profile.customModel) }
     var cEngine by remember { mutableStateOf(profile.customEngine) }
+    var cFuel by remember { mutableStateOf(profile.customFuelType) }
     var cWithL by remember { mutableStateOf(String.format(Locale.US, "%.1f", profile.customCapacityWithFilterL)) }
     var cWithoutL by remember { mutableStateOf(String.format(Locale.US, "%.1f", profile.customCapacityWithoutFilterL)) }
     var cVisc by remember { mutableStateOf(profile.customViscosity) }
@@ -765,8 +1074,8 @@ private fun CarOilModelPickerDialog(
     var cIntKm by remember { mutableStateOf(profile.customIntervalKm.toString()) }
     var cIntMo by remember { mutableStateOf(profile.customIntervalMonths.toString()) }
 
-    val filtered = remember(query, makeFilter) {
-        CarOilCapacityCatalog.search(query, makeFilter)
+    val filtered = remember(query, makeFilter, fuelFilter) {
+        CarOilCapacityCatalog.search(query, makeFilter, fuelFilter)
     }
 
     Dialog(
@@ -794,11 +1103,11 @@ private fun CarOilModelPickerDialog(
                             fontWeight = FontWeight.Black,
                             fontSize = 15.sp,
                         )
-                        Text("Oil capacity, viscosity & interval database", color = OfficialCyan, fontSize = 11.sp)
+                        Text("All fuel types: Petrol, Turbo, Diesel, CNG, E20/E85, HEV, PHEV & EV", color = OfficialCyan, fontSize = 10.5.sp)
                     }
                     TextButton(
                         onClick = { customMode = !customMode },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
                     ) {
                         Text(if (customMode) "Browse List" else "Custom Car", color = AmberWarning, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -820,18 +1129,32 @@ private fun CarOilModelPickerDialog(
                             OutlinedTextField(value = cModel, onValueChange = { cModel = it }, label = { Text("Model (e.g. Accord)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.fillMaxWidth())
                         }
                         item {
-                            OutlinedTextField(value = cEngine, onValueChange = { cEngine = it }, label = { Text("Engine (e.g. 2.0L Turbo)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = cEngine, onValueChange = { cEngine = it }, label = { Text("Engine (e.g. 3.0L V6)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.fillMaxWidth())
                         }
                         item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = cWithL, onValueChange = { cWithL = it }, label = { Text("With Filter (L)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = cWithoutL, onValueChange = { cWithoutL = it }, label = { Text("No Filter (L)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
+                            Text("Fuel / Powertrain Type", color = SteelSilver, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OilFuelType.entries.forEach { ft ->
+                                    MakeFilterChip(ft.shortLabel, cFuel == ft) { cFuel = ft }
+                                }
+                            }
+                        }
+                        if (cFuel.hasEngineOil) {
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = cWithL, onValueChange = { cWithL = it }, label = { Text("With Filter (L)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = cWithoutL, onValueChange = { cWithoutL = it }, label = { Text("No Filter (L)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = cVisc, onValueChange = { cVisc = it }, label = { Text("Grade (0W-20)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = cSpec, onValueChange = { cSpec = it }, label = { Text("Standard (API SP)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = cVisc, onValueChange = { cVisc = it }, label = { Text("Grade / Fluid") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = cSpec, onValueChange = { cSpec = it }, label = { Text("Standard (API SP / C3)") }, singleLine = true, colors = oilTextFieldColors(), modifier = Modifier.weight(1f))
                             }
                         }
                         item {
@@ -841,22 +1164,41 @@ private fun CarOilModelPickerDialog(
                             }
                         }
                         item {
-                            Button(
-                                onClick = {
-                                    onSaveCustom(
-                                        cMake, cModel, cEngine,
-                                        cWithL.toDoubleOrNull() ?: 4.0,
-                                        cWithoutL.toDoubleOrNull() ?: 3.7,
-                                        cVisc, cSpec,
-                                        cIntKm.toIntOrNull() ?: 10_000,
-                                        cIntMo.toIntOrNull() ?: 12,
+                            val withFilterVal = cWithL.toDoubleOrNull()
+                            val noFilterVal = cWithoutL.toDoubleOrNull()
+                            val intervalKmVal = cIntKm.toIntOrNull()
+                            val intervalMoVal = cIntMo.toIntOrNull()
+                            val isValid = cMake.isNotBlank() && cModel.isNotBlank() &&
+                                (cFuel == OilFuelType.EV || (withFilterVal != null && withFilterVal > 0.0 && noFilterVal != null && noFilterVal > 0.0)) &&
+                                (intervalKmVal != null && intervalKmVal >= 1_000) &&
+                                (intervalMoVal != null && intervalMoVal in 1..60)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (!isValid) {
+                                    Text(
+                                        text = "Enter Make, Model, valid liters (>0), interval km (≥1000) & months (1–60).",
+                                        color = AmberWarning,
+                                        fontSize = 10.sp,
                                     )
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = TelemetryEmerald, contentColor = ObsidianBlack),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                Text("Save Custom Car Spec", fontWeight = FontWeight.Black)
+                                }
+                                Button(
+                                    onClick = {
+                                        onSaveCustom(
+                                            cMake.trim(), cModel.trim(), cEngine.trim(),
+                                            withFilterVal ?: 0.0,
+                                            noFilterVal ?: 0.0,
+                                            cVisc.trim(), cSpec.trim(),
+                                            intervalKmVal ?: 10_000,
+                                            intervalMoVal ?: 12,
+                                            cFuel,
+                                        )
+                                    },
+                                    enabled = isValid,
+                                    colors = ButtonDefaults.buttonColors(containerColor = TelemetryEmerald, contentColor = ObsidianBlack),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Text("Save Custom Car Spec", fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                     }
@@ -864,20 +1206,34 @@ private fun CarOilModelPickerDialog(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("Search car (Swift, Creta, City, Innova, Civic...)") },
+                        placeholder = { Text("Search car (Accord, Swift, Creta, Nexon EV, Innova...)") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OfficialCyan) },
                         singleLine = true,
                         colors = oilTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("oil_car_search_input"),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("oil_car_search_input"),
                     )
+                    // Fuel Filter Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        MakeFilterChip("All", makeFilter == null) { makeFilter = null }
+                        MakeFilterChip("All Fuels", fuelFilter == null) { fuelFilter = null }
+                        OilFuelType.entries.forEach { ft ->
+                            MakeFilterChip(ft.shortLabel, fuelFilter == ft) { fuelFilter = if (fuelFilter == ft) null else ft }
+                        }
+                    }
+                    // Make Filter Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MakeFilterChip("All Makes", makeFilter == null) { makeFilter = null }
                         CarOilCapacityCatalog.makes.forEach { mk ->
                             MakeFilterChip(mk, makeFilter == mk) { makeFilter = if (makeFilter == mk) null else mk }
                         }
@@ -898,7 +1254,7 @@ private fun CarOilModelPickerDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text("No matching car found", color = PureWhite, fontWeight = FontWeight.Bold)
-                                    Text("Tap 'Custom Car' above to enter any model's oil quantity.", color = SteelSilver, fontSize = 12.sp)
+                                    Text("Tap 'Custom Car' above to enter any model's oil & fuel spec.", color = SteelSilver, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -915,10 +1271,10 @@ private fun MakeFilterChip(label: String, selected: Boolean, onClick: () -> Unit
         color = if (selected) OfficialCyan.copy(alpha = 0.22f) else CarbonSurface,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (selected) OfficialCyan else HairlineDivider),
-        modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
+        modifier = Modifier.heightIn(min = 38.dp).clickable(onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(label, color = if (selected) OfficialCyan else PureWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(label, color = if (selected) OfficialCyan else PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -937,14 +1293,22 @@ private fun CarSpecRow(spec: CarOilSpec, selected: Boolean, onClick: () -> Unit)
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                modifier = Modifier.size(10.dp).background(if (selected) TelemetryEmerald else OfficialCyan.copy(alpha = 0.6f), CircleShape)
+                modifier = Modifier.size(10.dp).background(
+                    if (selected) TelemetryEmerald else if (!spec.fuelType.hasEngineOil) OfficialCyan else AmberWarning.copy(alpha = 0.7f),
+                    CircleShape,
+                ),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(spec.displayTitle, color = PureWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${spec.years} · ${spec.fuelType.label} · ${spec.viscosity}", color = SteelSilver, fontSize = 11.sp)
+                Text("${spec.years} · ${spec.fuelType.shortLabel} · ${spec.viscosity}", color = SteelSilver, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(String.format(Locale.US, "%.1f L", spec.capacityWithFilterL), color = TelemetryEmerald, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                Text(
+                    if (!spec.fuelType.hasEngineOil) "EV (No Oil)" else String.format(Locale.US, "%.1f L", spec.capacityWithFilterL),
+                    color = if (!spec.fuelType.hasEngineOil) OfficialCyan else TelemetryEmerald,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 13.sp,
+                )
                 Text("${String.format(Locale.US, "%,d", spec.normalIntervalKm)} km", color = GunmetalMuted, fontSize = 10.sp)
             }
         }

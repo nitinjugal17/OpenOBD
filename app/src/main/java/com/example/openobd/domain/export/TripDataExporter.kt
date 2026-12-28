@@ -235,8 +235,14 @@ object TripDataExporter {
     private fun fmt(v: Double, decimals: Int): String = String.format(Locale.US, "%.${decimals}f", v)
 
     private fun csv(raw: String): String {
-        val quote = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
-        return if (!quote) raw else "\"${raw.replace("\"", "\"\"")}\""
+        val clean = raw.replace('\r', ' ').replace('\n', ' ')
+        val safe = if (clean.isNotEmpty() && clean[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+            "'$clean"
+        } else {
+            clean
+        }
+        val quote = safe.contains(',') || safe.contains('"')
+        return if (!quote) safe else "\"${safe.replace("\"", "\"\"")}\""
     }
 
     private fun xml(raw: String): String = raw

@@ -365,6 +365,9 @@ fun LiveDashboardScreen(
                 onOpenPerfHub = onOpenPerfHub,
                 onOpenVehicle360 = onOpenVehicle360,
                 onOpenOneClickDiag = onOpenOneClickDiag,
+                onOpenEcuScreen = onOpenEcuScreen,
+                onClearDtcs = onClearDtcs,
+                dtcClearLocked = dtcClearLocked,
                 simpleMode = simpleMode,
                 onToggleSimpleMode = onToggleSimpleMode,
                 onOpenToolHub = onOpenToolHub,
@@ -2298,8 +2301,7 @@ fun LiveDashboardScreen(
                 subtitle = if (isEditingLayout) {
                     "Use arrows to reorder · star to set hero · X to hide"
                 } else {
-                    connection.lastRawFrame.takeIf { it.isNotBlank() }?.let { "RX: $it" }
-                        ?: "${dashboardLayout.pinnedMetrics.size} PIDs · ${dashboardLayout.tileStyle.label} view"
+                    "${dashboardLayout.pinnedMetrics.size} PIDs · ${dashboardLayout.tileStyle.label} view"
                 },
                 trailing = {
                     if (isEditingLayout) {

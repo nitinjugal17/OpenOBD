@@ -1,5 +1,8 @@
 package com.example.openobd.data.transport
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.openobd.domain.transport.ConnectionState
 import com.example.openobd.domain.transport.ObdDevice
 import com.example.openobd.domain.transport.ObdTransport
@@ -31,6 +34,8 @@ class WifiObdTransport(
     private val host: String = DEFAULT_HOST,
     private val port: Int = DEFAULT_PORT,
     private val connectTimeoutMs: Int = 5_000,
+    private val context: Context? = null,
+    private val onLinkEvent: ((String, String) -> Unit)? = null,
 ) : ObdTransport {
 
     companion object {
@@ -49,7 +54,8 @@ class WifiObdTransport(
     override val incomingData: Flow<String> = _incomingData.asSharedFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val writeLock = Any()
+    private val socketLock = Any()
+    private val txMutex = kotlinx.coroutines.sync.Mutex()
     @Volatile private var readJob: Job? = null
     @Volatile private var socket: Socket? = null
     @Volatile private var inputStream: InputStream? = null
@@ -60,16 +66,24 @@ class WifiObdTransport(
         if (port !in 1..65535) throw IOException("Wi-Fi OBD port must be between 1 and 65535")
         _connectionState.value = ConnectionState.CONNECTING
         val tcp = Socket()
+        synchronized(socketLock) { socket = tcp }
         try {
+            // Bind to active Wi-Fi network so no-internet ELM327 Wi-Fi APs are not routed over cellular.
+            bindToWifiNetworkIfAvailable(tcp)
             tcp.tcpNoDelay = true
             tcp.keepAlive = true
+            tcp.soTimeout = 5_000
+            onLinkEvent?.invoke("WIFI", "TCP connect → ${host.trim()}:$port")
             tcp.connect(InetSocketAddress(host.trim(), port), connectTimeoutMs)
-            socket = tcp
-            inputStream = tcp.getInputStream()
-            outputStream = tcp.getOutputStream()
+            synchronized(socketLock) {
+                inputStream = tcp.getInputStream()
+                outputStream = tcp.getOutputStream()
+            }
+            onLinkEvent?.invoke("WIFI", "TCP connected OK to ${host.trim()}:$port")
             _connectionState.value = ConnectionState.CONNECTED
             startReaderLoop()
         } catch (t: Throwable) {
+            onLinkEvent?.invoke("WIFI_ERR", "TCP connect failed (${host.trim()}:$port): ${t.localizedMessage ?: t.javaClass.simpleName}")
             runCatching { tcp.close() }
             withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
             if (t is kotlinx.coroutines.CancellationException) throw t
@@ -78,32 +92,49 @@ class WifiObdTransport(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun bindToWifiNetworkIfAvailable(tcp: Socket) {
+        val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            val wifiNet = cm.allNetworks.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            wifiNet?.bindSocket(tcp)
+        }
+    }
+
     override suspend fun sendCommand(rawCommand: String) = withContext(Dispatchers.IO) {
-        val bytes = (rawCommand.trim() + "\r").toByteArray(Charsets.US_ASCII)
-        synchronized(writeLock) {
+        val trimmed = rawCommand.trim()
+        if (trimmed.isEmpty()) return@withContext
+        val bytes = (trimmed + "\r").toByteArray(Charsets.US_ASCII)
+        txMutex.lock()
+        try {
             val out = outputStream ?: throw IOException("Wi-Fi OBD socket not connected")
             out.write(bytes)
             out.flush()
+        } finally {
+            txMutex.unlock()
         }
     }
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         readJob?.cancel()
         readJob = null
+        // Close socket FIRST without waiting on txMutex so blocked I/O unblocks immediately.
+        val oldSocket: Socket?
         val oldIn: InputStream?
         val oldOut: OutputStream?
-        val oldSocket: Socket?
-        synchronized(writeLock) {
+        synchronized(socketLock) {
+            oldSocket = socket
             oldIn = inputStream
             oldOut = outputStream
-            oldSocket = socket
+            socket = null
             inputStream = null
             outputStream = null
-            socket = null
         }
+        runCatching { oldSocket?.close() }
         runCatching { oldIn?.close() }
         runCatching { oldOut?.close() }
-        runCatching { oldSocket?.close() }
         _connectionState.value = ConnectionState.DISCONNECTED
     }
 
@@ -114,12 +145,18 @@ class WifiObdTransport(
             val stream = inputStream ?: return@launch
             try {
                 while (isActive) {
-                    val count = stream.read(buffer)
+                    val count = try {
+                        stream.read(buffer)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        // Idle SO_TIMEOUT wake-up keeps the reader cooperative with cancellation
+                        // without tearing down an idle Wi-Fi OBD-II link every 5 seconds.
+                        continue
+                    }
                     if (count <= 0) break
                     _incomingData.tryEmit(String(buffer, 0, count, Charsets.US_ASCII))
                 }
-            } catch (_: IOException) {
-                // Closed remotely or disconnected
+            } catch (ioe: IOException) {
+                onLinkEvent?.invoke("WIFI_DROP", "TCP read ended (${host.trim()}:$port): ${ioe.localizedMessage ?: "IO error"}")
             } finally {
                 if (_connectionState.value == ConnectionState.CONNECTED) {
                     _connectionState.value = ConnectionState.DISCONNECTED

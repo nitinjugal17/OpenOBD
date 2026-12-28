@@ -120,6 +120,7 @@ class AndroidTpmsClient(private val context: Context) {
     val gattServices: StateFlow<List<com.example.openobd.domain.tpms.GattServiceSnapshot>> = _gattServices.asStateFlow()
 
     private val nextDebugPacketId = java.util.concurrent.atomic.AtomicLong(1L)
+    private val autoRelinkInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val lastUnmappedDebugEmitMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private sealed interface GattOp {
@@ -153,7 +154,11 @@ class AndroidTpmsClient(private val context: Context) {
 
     private fun emitLog(line: String) {
         _rawLogs.tryEmit(line)
-        runCatching { Log.i(LOG_TAG, line) }
+        if (line.startsWith("SYS:") || line.startsWith("ERR:") || line.startsWith("WARN:") ||
+            line.startsWith("TX:") || line.startsWith("RX:")
+        ) {
+            runCatching { Log.i(LOG_TAG, line) }
+        }
     }
 
     private fun shortUuid(uuid: UUID): String {
@@ -857,10 +862,18 @@ class AndroidTpmsClient(private val context: Context) {
                 !decodedAdv &&
                 !userRequestedDisconnect &&
                 activeGatt == null &&
-                _connectionStatus.value == TpmsConnectionStatus.SCANNING
+                _connectionStatus.value == TpmsConnectionStatus.SCANNING &&
+                autoRelinkInFlight.compareAndSet(false, true)
             ) {
+                _connectionStatus.value = TpmsConnectionStatus.CONNECTING
                 _statusMessage.value = "Found saved TPMS receiver ${savedMatch.name} — auto-linking…"
-                connectReceiver(item, isAutoRelink = true)
+                scope.launch {
+                    try {
+                        connectReceiver(item, isAutoRelink = true)
+                    } finally {
+                        autoRelinkInFlight.set(false)
+                    }
+                }
             }
         }
     }
@@ -1012,10 +1025,16 @@ class AndroidTpmsClient(private val context: Context) {
                 if (notifyChars.isEmpty() && readChars.isEmpty()) {
                     connectTimeoutJob?.cancel()
                     connectTimeoutJob = null
+                    val wasProbe = isGattProbeOnly
+                    isGattProbeOnly = false
                     _connectionStatus.value = TpmsConnectionStatus.ERROR
                     _statusMessage.value = "No readable/notify GATT service on TPMS device — use passive BLE scan (Map)."
                     emitLog("SYS: No notify/read characteristics found on $addr")
                     closeActiveGattOnly()
+                    if (wasProbe) {
+                        _gattProbeStatus.value = "No notify/read GATT services on $addr — use passive BLE scan."
+                        startScan(clearPrevious = false)
+                    }
                     return
                 }
 
@@ -1321,13 +1340,9 @@ class AndroidTpmsClient(private val context: Context) {
         }
         runCatching {
             val builder = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
                 .setReportDelay(0L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                builder.setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                    .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-                    .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            }
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             scanner.startScan(null, builder.build(), scanCallback)
             if (continuousMonitorEnabled) {
                 startScanRefreshWatchdog()
@@ -1352,13 +1367,9 @@ class AndroidTpmsClient(private val context: Context) {
                 if (!continuousMonitorEnabled || userRequestedDisconnect) break
                 runCatching {
                     val builder = ScanSettings.Builder()
-                        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                        .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
                         .setReportDelay(0L)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        builder.setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-                            .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-                    }
+                        .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                     scanner.startScan(null, builder.build(), scanCallback)
                     emitLog("SYS: Continuous TPMS scan refreshed.")
                 }
@@ -1374,19 +1385,16 @@ class AndroidTpmsClient(private val context: Context) {
     fun refreshPassiveScanOnce() {
         val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return
         if (!hasBlePermissions() || bluetoothAdapter?.isEnabled != true) return
+        if (!continuousMonitorEnabled || userRequestedDisconnect || activeGatt != null) return
         scope.launch {
             runCatching { scanner.stopScan(scanCallback) }
             delay(250L)
-            if (userRequestedDisconnect) return@launch
+            if (userRequestedDisconnect || !continuousMonitorEnabled || activeGatt != null) return@launch
             runCatching {
                 val builder = ScanSettings.Builder()
-                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
                     .setReportDelay(0L)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    builder.setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                        .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-                        .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-                }
+                    .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 scanner.startScan(null, builder.build(), scanCallback)
                 _isScanning.value = true
                 if (_connectionStatus.value != TpmsConnectionStatus.CONNECTED_BLE) {
@@ -1470,6 +1478,7 @@ class AndroidTpmsClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun connectReceiver(device: DiscoveredTpmsDevice, isAutoRelink: Boolean = false) {
+        if (isAutoRelink && (userRequestedDisconnect || activeGatt != null)) return
         if (device.isAdvertisementSensor && !device.isReceiverGatt) {
             _statusMessage.value = "${device.name} is a passive BLE sensor — map it to a wheel to monitor live."
             if (!_isScanning.value) startScan(clearPrevious = false)
@@ -1608,6 +1617,7 @@ class AndroidTpmsClient(private val context: Context) {
             if (!userRequestedDisconnect && _connectionStatus.value == TpmsConnectionStatus.CONNECTING) {
                 connectTimeoutJob?.cancel()
                 connectTimeoutJob = null
+                lastReceiverDevice = null
                 closeActiveGattOnly()
                 _connectionStatus.value = TpmsConnectionStatus.DISCONNECTED
                 if (savedSensors.any { !it.isReceiverGatt && it.enabled }) {
@@ -1616,6 +1626,8 @@ class AndroidTpmsClient(private val context: Context) {
                 } else {
                     _statusMessage.value = "Could not link ${device.name}. Check power/range or use Scan BLE for passive sensors."
                 }
+            } else if (!userRequestedDisconnect && _connectionStatus.value != TpmsConnectionStatus.CONNECTED_BLE) {
+                lastReceiverDevice = null
             }
         }
     }

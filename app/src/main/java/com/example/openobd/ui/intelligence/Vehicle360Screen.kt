@@ -651,6 +651,14 @@ private fun TandemToolsTab(
             icon = Icons.Filled.VerifiedUser,
             target = Vehicle360ToolTarget.FULL_SCAN,
         ),
+        TandemCardSpec(
+            title = "Clear DTCs & ECU Locks",
+            subtitle = "Unlock safety lock, erase Mode 04 / UDS 14 faults & verify",
+            badge = "LOCK",
+            color = AmberWarning,
+            icon = Icons.Filled.Warning,
+            target = Vehicle360ToolTarget.ECU_CONTROLS,
+        ),
     )
 
     LazyColumn(

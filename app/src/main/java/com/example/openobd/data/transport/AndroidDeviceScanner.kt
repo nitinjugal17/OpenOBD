@@ -179,7 +179,7 @@ class AndroidDeviceScanner(
                             transportType = TransportType.SPP,
                             rssi = rssi,
                             matchedSignature = ObdSignatures.match(name),
-                            isBonded = btDevice.bondState == BluetoothDevice.BOND_BONDED,
+                            isBonded = runCatching { btDevice.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false),
                         )
                     )
                 }
@@ -213,12 +213,12 @@ class AndroidDeviceScanner(
             _isScanning.value = false
             return
         }
-        if (!adapter.isEnabled) {
+        if (!runCatching { adapter.isEnabled }.getOrDefault(false)) {
             if (usbFound.isEmpty()) {
                 _discoveryFailed.value = true
-                _statusMessage.value = "Bluetooth is turned off. Enable Bluetooth, plug in a USB OTG adapter, or use Wi-Fi TCP."
+                _statusMessage.value = "Bluetooth is off or permission denied. Enable Bluetooth & Nearby Devices permission, plug in a USB OTG adapter, or use Wi-Fi TCP."
             } else {
-                _statusMessage.value = "Bluetooth is off — showing ${usbFound.size} USB adapter(s)."
+                _statusMessage.value = "Bluetooth unavailable — showing ${usbFound.size} USB adapter(s)."
             }
             _isScanning.value = false
             return
@@ -252,8 +252,9 @@ class AndroidDeviceScanner(
             _statusMessage.value = "Bluetooth permission required to read paired adapters. Grant Nearby Devices / Location permission and retry."
         }
 
-        // 2. Start Bluetooth Classic active discovery
+        // 2. Start Bluetooth Classic active discovery (cancel stale discovery before registering receiver)
         runCatching {
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
             if (!classicReceiverRegistered) {
                 val filter = IntentFilter().apply {
                     addAction(BluetoothDevice.ACTION_FOUND)
@@ -267,14 +268,13 @@ class AndroidDeviceScanner(
                 }
                 classicReceiverRegistered = true
             }
-            if (adapter.isDiscovering) adapter.cancelDiscovery()
             classicDiscoveryActive = adapter.startDiscovery()
         }
 
-        // 3. Start BLE scan simultaneously (with 15s battery-safe timeout)
+        // 3. Start BLE scan (use BALANCED mode so dual-mode BT radios don't drop Classic discovery packets / GATT status=133).
         runCatching {
             val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
                 .build()
             val leScanner = adapter.bluetoothLeScanner
             if (leScanner != null) {
@@ -428,7 +428,8 @@ class AndroidDeviceScanner(
         _devices.update { current ->
             val filtered = current.filterNot { it.id == device.id }
             (filtered + device).sortedWith(
-                compareByDescending<ObdDevice> { it.isKnownObdSignature }
+                compareByDescending<ObdDevice> { it.transportType == TransportType.USB }
+                    .thenByDescending { it.isKnownObdSignature }
                     .thenByDescending { it.isBonded }
                     .thenByDescending { it.rssi ?: -200 }
                     .thenBy { it.name.lowercase(java.util.Locale.US) }

@@ -102,13 +102,18 @@ object CaruspexVinDecoder {
         val checkValid = expectedCheck?.let { it == clean[8] }
         val year = if (wmiEntry?.yearRule == 2) null else decodeModelYear(clean[9], clean[6])
 
-        // Model code extraction from position rules
+        // Model code extraction from position rules (strict brand guard when WMI unknown)
         val matchedRule = modelRules.firstOrNull { rule ->
             val wmiOk = rule.wmi.isEmpty() || wmi3.startsWith(rule.wmi) || clean.startsWith(rule.wmi)
             if (!wmiOk) return@firstOrNull false
             val at = rule.atIndex - 1 // CSV "at" is 1-indexed (e.g. 4 = VIN positions 4..6)
             if (at < 0 || at >= clean.length) return@firstOrNull false
-            val brandOk = wmiEntry == null || wmiEntry.brands.lowercase(Locale.US).contains(rule.brand.lowercase(Locale.US))
+            // Prevent empty-WMI rules from falsely matching unrelated unknown WMIs
+            if (wmiEntry == null && rule.wmi.isEmpty()) return@firstOrNull false
+            val brandOk = wmiEntry == null ||
+                com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(wmiEntry.brands)
+                    .lowercase(Locale.US)
+                    .contains(com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(rule.brand).lowercase(Locale.US))
             if (!brandOk && rule.wmi.isEmpty()) return@firstOrNull false
             rule.codes.any { code ->
                 at + code.length <= clean.length && clean.substring(at, at + code.length) == code

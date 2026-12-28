@@ -508,7 +508,7 @@ object OneClickDiagnosisEngine {
             }
             val status = when {
                 hds == null -> DiagStageStatus.SKIPPED
-                dtcMatches.isNotEmpty() -> DiagStageStatus.WARN
+                isHonda && dtcMatches.isNotEmpty() -> DiagStageStatus.WARN
                 isHonda -> DiagStageStatus.PASS
                 else -> DiagStageStatus.INFO
             }
@@ -538,6 +538,8 @@ object OneClickDiagnosisEngine {
         val obdbCatalog = safeCall { obdbRepository?.loadCatalog()?.vehicles.orEmpty() }.orEmpty()
         val dbcIndex = safeCall { opendbcRepository?.loadIndex()?.entries.orEmpty() }.orEmpty()
         val modelYear = vinDecode?.modelYear ?: com.example.openobd.domain.bridge.VehicleMakeNormalizer.extractYear(vehicleLabel)
+        val detectedFuel = com.example.openobd.domain.obd.DetectedFuelType.fromObdFuelLabel(ecuInfo?.fuelTypeLabel)
+            ?: if (ecuInfo?.milReadiness?.compressionIgnition == true) com.example.openobd.domain.obd.DetectedFuelType.DIESEL else null
         val bridge = UnifiedVehicleLibraryBridge.matchVehicle(
             vehicleLabel = vehicleLabel.takeUnless { it.equals("Vehicle", ignoreCase = true) }.orEmpty(),
             obdbCatalog = obdbCatalog,
@@ -546,13 +548,16 @@ object OneClickDiagnosisEngine {
             caruspexPidPacks = cpxPidPacks,
             obdbAliases = obdbAliases,
             modelYear = modelYear,
+            fuelHintTokens = detectedFuel?.hintTokens().orEmpty(),
             maxPerLibrary = 5,
         )
 
+        val obdbMatchedPackLoaded = mutableListOf<Boolean>()
         runStage(DiagStageId.OBDB_SIGNALS) {
             val matchedRepos = bridge.obdbMatches
             val pidLines = mutableListOf<String>()
             var liveReadOk = 0
+            var signalSetLoaded = false
             if (obdbRepository != null && matchedRepos.isNotEmpty()) {
                 val top = matchedRepos.first()
                 val ss = safeCall {
@@ -560,6 +565,7 @@ object OneClickDiagnosisEngine {
                     else obdbRepository.loadSignalSet(top.repo)
                 }
                 if (ss != null) {
+                    signalSetLoaded = true
                     pidLines.add("Matched ${top.repo} (${ss.commands.size} commands / ${ss.totalSignals} signals)")
                     val safeCmds = ss.commands.filter { ObdbSignalDecoder.isAllowedReadService(it.service) }.take(2)
                     if (liveEngine != null && safeCmds.isNotEmpty()) {
@@ -579,6 +585,8 @@ object OneClickDiagnosisEngine {
                             pidLines.add("Ready (read-only ${cmd.requestHex}): $sigNames")
                         }
                     }
+                } else {
+                    pidLines.add("Matched ${top.repo} in catalog — download signalset in OBDb Browser for offline PID reads.")
                 }
                 if (matchedRepos.size > 1) {
                     pidLines.add("Also matched: ${matchedRepos.drop(1).take(3).joinToString(", ") { it.repo }}")
@@ -586,15 +594,18 @@ object OneClickDiagnosisEngine {
             } else {
                 pidLines.add("No direct OBDb repo match for '$vehicleLabel' (${obdbCatalog.size} catalog repos indexed).")
             }
+            obdbMatchedPackLoaded.add(signalSetLoaded)
             obdbReadSummary = when {
                 matchedRepos.isEmpty() -> "No OBDb match"
                 liveReadOk > 0 -> "${matchedRepos.first().repo} · $liveReadOk live read(s)"
-                else -> "${matchedRepos.first().repo} · ${matchedRepos.size} repo match(es)"
+                signalSetLoaded -> "${matchedRepos.first().repo} · pack loaded"
+                else -> "${matchedRepos.first().repo} · download needed"
             }
             OneClickStageResult(
                 id = DiagStageId.OBDB_SIGNALS,
                 status = when {
-                    liveReadOk > 0 || matchedRepos.isNotEmpty() -> DiagStageStatus.PASS
+                    liveReadOk > 0 || signalSetLoaded -> DiagStageStatus.PASS
+                    matchedRepos.isNotEmpty() -> DiagStageStatus.INFO
                     obdbRepository == null -> DiagStageStatus.SKIPPED
                     else -> DiagStageStatus.INFO
                 },
@@ -764,21 +775,30 @@ object OneClickDiagnosisEngine {
             }
             val d = dpfSnap
             if (d == null) {
-                dpfSummary = "Not scanned yet"
+                val fuelKnown = ecuInfo?.fuelTypeLabel?.takeIf { it.isNotBlank() }
+                dpfSummary = if (fuelKnown != null && !fuelKnown.contains("diesel", ignoreCase = true)) {
+                    "Not applicable ($fuelKnown)"
+                } else {
+                    "Not scanned yet"
+                }
                 OneClickStageResult(
                     id = DiagStageId.DPF_EMISSIONS,
                     status = DiagStageStatus.INFO,
-                    headline = "No DPF snapshot available (petrol/offline)",
+                    headline = if (fuelKnown != null && !fuelKnown.contains("diesel", ignoreCase = true)) {
+                        "DPF not applicable ($fuelKnown)"
+                    } else {
+                        "No DPF snapshot available (offline / fuel pending)"
+                    },
                     detailLines = listOf("Connect a diesel vehicle or run DPF screen scan to read soot, ash, ΔP & regen temps."),
                     jumpTarget = Vehicle360ToolTarget.DPF,
                     jumpLabel = "DPF",
                 )
             } else if (!d.supported && !d.isDieselEngine) {
-                dpfSummary = "Not detected (petrol / non-DPF)"
+                dpfSummary = "Not fitted (${ecuInfo?.fuelTypeLabel ?: "non-DPF"})"
                 OneClickStageResult(
                     id = DiagStageId.DPF_EMISSIONS,
                     status = DiagStageStatus.INFO,
-                    headline = "DPF not fitted / not detected",
+                    headline = "DPF not fitted / not applicable",
                     detailLines = listOf(d.dataSourceNote),
                     jumpTarget = Vehicle360ToolTarget.DPF,
                     jumpLabel = "DPF",

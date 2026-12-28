@@ -60,4 +60,9 @@
     <usb-device vendor-id="2821" product-id="6091" /> <!-- 0x0B05:0x17CB ASUS USB-BT400 -->
     <usb-device vendor-id="2652" product-id="8680" /> <!-- 0x0A5C:0x21E8 Broadcom BCM20702A0 -->
     <usb-device class="224" subclass="1" protocol="1" /> <!-- Generic USB Bluetooth HCI (E0:01:01) -->
+
+    <!-- USB Video Class (UVC) webcams, endoscopes, dashcams & HDMI capture dongles (for Fog Vision) -->
+    <usb-device class="14" subclass="1" /> <!-- UVC Video Control -->
+    <usb-device class="14" subclass="2" /> <!-- UVC Video Streaming -->
+    <usb-device class="239" subclass="2" protocol="1" /> <!-- Composite IAD (UVC webcams / capture cards) -->
 </resources>

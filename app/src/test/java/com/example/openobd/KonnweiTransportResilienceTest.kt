@@ -210,4 +210,100 @@ class KonnweiTransportResilienceTest {
             engine.release()
         }
     }
+
+    @Test
+    fun bleTimeoutMessageAndResolverMapCleanlyToActionableConnectionFailed() {
+        val raw = "BLE connection timed out after 10s for KONNWEI (stage=GATT_CONNECT)"
+        val described = com.example.openobd.domain.transport.VehicleLinkStatusResolver.describeConnectionError(raw, "KONNWEI")
+        assertTrue(described.contains("Timed out reaching 'KONNWEI'"))
+        val health = com.example.openobd.domain.transport.VehicleLinkStatusResolver.resolve(
+            state = ConnectionState.ERROR,
+            transportType = TransportType.BLE,
+            activeDeviceName = "KONNWEI",
+            errorMessage = raw,
+        )
+        assertEquals(com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTION_FAILED, health.status)
+        assertTrue(health.showRetryAction)
+        assertTrue(health.detail.contains("KONNWEI"))
+
+        val connectingHealth = com.example.openobd.domain.transport.VehicleLinkStatusResolver.resolve(
+            state = ConnectionState.CONNECTING,
+            transportType = TransportType.BLE,
+            activeDeviceName = "KONNWEI",
+        )
+        assertEquals(com.example.openobd.domain.transport.VehicleLinkStatus.CONNECTING, connectingHealth.status)
+        assertTrue(connectingHealth.headline.contains("KONNWEI"))
+        assertTrue(connectingHealth.blocksSimulations)
+    }
+
+    @Test
+    fun timeoutCancellationExceptionIsDistinguishedFromCallerCancellation() = runBlocking {
+        var caughtAsTimeout = false
+        var caughtAsCallerCancel = false
+        try {
+            withTimeout(10L) {
+                kotlinx.coroutines.delay(500L)
+            }
+        } catch (te: TimeoutCancellationException) {
+            caughtAsTimeout = true
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtAsCallerCancel = true
+        }
+        assertTrue(caughtAsTimeout)
+        assertTrue(!caughtAsCallerCancel)
+    }
+
+    @Test
+    fun can29BitProtocolUsesAtcpPlus6HexHeadersAndNeverSendsAtsh7dfOrBareAt() = runBlocking {
+        val transport = FakeHardwareTransport { cmd, incoming ->
+            val reply = when (cmd) {
+                "ATZ" -> "KDIAG327 v1.5>"
+                "ATE0", "ATL0", "ATS0", "ATSP0", "ATH0", "ATCAF1", "ATAT1", "ATCRA" -> "OK>"
+                "ATDP" -> "ISO 15765-4 (CAN 29/500)>"
+                "ATDPN" -> "7>"
+                "ATI" -> "ELM327 v1.5>"
+                "ATCP18" -> "OK>"
+                "ATSHDB33F1", "ATSHDA10F1" -> "OK>"
+                "ATSH18DB33F1", "ATSH18DA10F1" -> "?>" // Mimics real KDIAG327 v1.5 rejecting 8-hex ATSH!
+                "0100" -> "4100BE1FA813>"
+                "010C" -> "410C0FA0>" // 1000 RPM
+                "0105" -> "NO DATA>"
+                else -> "NO DATA>"
+            }
+            incoming.tryEmit(reply)
+        }
+        val engine = Elm327ProtocolEngine(defaultTimeoutMs = 300L, maxRetries = 0)
+        try {
+            engine.attachTransport(transport)
+            val report = engine.initialize()
+            assertEquals("ISO 15765-4 (CAN 29/500)", report.protocolDescription)
+            assertTrue("Must NOT send 11-bit ATSH7DF on 29-bit CAN!", "ATSH7DF" !in transport.sentCommands)
+            assertTrue("Must NOT send 8-hex ATSH18DB33F1 to v1.5 clones!", "ATSH18DB33F1" !in transport.sentCommands)
+            assertTrue("Must use ATCP18 + ATSHDB33F1 on 29-bit CAN", transport.sentCommands.contains("ATCP18") && transport.sentCommands.contains("ATSHDB33F1"))
+
+            // Trigger light ECU identity (falls back from 0902 to 22F190 on ECM physical header)
+            transport.sentCommands.clear()
+            engine.readLightEcuIdentity(report.adapterVersion, report.protocolDescription, report.supportedPids)
+            assertTrue("Must NOT send 11-bit ATSH7E0 on 29-bit CAN!", "ATSH7E0" !in transport.sentCommands)
+            assertTrue("Must NOT restore ATSH7DF on 29-bit CAN!", "ATSH7DF" !in transport.sentCommands)
+            assertTrue("Must address 29-bit ECM via ATCP18 + ATSHDA10F1", "ATSHDA10F1" in transport.sentCommands)
+
+            // Trigger bus sync recovery — must use ATI (not bare AT) and restore 18DB33F1
+            transport.sentCommands.clear()
+            assertTrue(engine.recoverBusSync())
+            assertTrue("Must NOT send bare AT to KDIAG327 v1.5", "AT" !in transport.sentCommands)
+            assertTrue("ATI" in transport.sentCommands)
+            assertTrue("ATSHDB33F1" in transport.sentCommands)
+
+            // Verify core PID 0105 is NOT permanently retired after 3 NO DATA misses (uses backoff only)
+            repeat(3) { engine.pollSnapshot(setOf(PidId.RPM.pidByte, PidId.COOLANT_TEMP.pidByte)) }
+            val callsAfter3 = transport.sentCommands.count { it == "0105" }
+            assertEquals(3, callsAfter3)
+            // After 6 backoff cycles it is retried automatically
+            repeat(7) { engine.pollSnapshot(setOf(PidId.RPM.pidByte, PidId.COOLANT_TEMP.pidByte)) }
+            assertTrue("Core PID 0105 must retry after backoff, never retire permanently", transport.sentCommands.count { it == "0105" } > callsAfter3)
+        } finally {
+            engine.release()
+        }
+    }
 }

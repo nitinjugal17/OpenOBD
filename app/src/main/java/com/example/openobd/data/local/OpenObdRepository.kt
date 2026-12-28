@@ -25,6 +25,12 @@ import com.example.openobd.domain.manual.VehicleProfile
 import com.example.openobd.domain.obd.CustomPidDefinition
 import com.example.openobd.domain.obd.CustomPidProtocolParser
 import com.example.openobd.domain.obd.DtcRecord
+import com.example.openobd.domain.electrical.AmpMeasurementBasis
+import com.example.openobd.domain.electrical.CrankBreakoutCause
+import com.example.openobd.domain.electrical.CrankBreakoutEventRecord
+import com.example.openobd.domain.electrical.ElectricalTripSummaryRecord
+import com.example.openobd.domain.vitals.VehicleVitalSnapshot
+import com.example.openobd.domain.vitals.VitalTripRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -478,7 +484,342 @@ class OpenObdRepository(private val dao: OpenObdDao) {
     suspend fun deleteCustomPid(id: Long) = dao.deleteCustomPid(id)
     suspend fun clearCustomPids() = dao.clearCustomPids()
 
+    // --- Multi-Trip Vehicle Vital Snapshots ---
+    val vitalTrips: Flow<List<VitalTripRecord>> = dao.observeVitalTrips().map { rows ->
+        rows.map { it.toDomain() }
+    }
+
+    suspend fun getAllVitalTrips(): List<VitalTripRecord> = dao.getAllVitalTrips().map { it.toDomain() }
+
+    suspend fun getVitalTripById(tripId: Long): VitalTripRecord? = dao.getVitalTripById(tripId)?.toDomain()
+
+    suspend fun insertVitalTrip(trip: VitalTripRecord): Long = dao.insertVitalTrip(trip.toEntity())
+
+    suspend fun updateVitalTrip(trip: VitalTripRecord) = dao.updateVitalTrip(trip.toEntity())
+
+    suspend fun deleteVitalTrip(tripId: Long) = dao.deleteVitalTrip(tripId)
+
+    suspend fun clearAllVitalTrips() = dao.clearAllVitalTrips()
+
+    fun observeSnapshotsForTrip(tripId: Long): Flow<List<VehicleVitalSnapshot>> =
+        dao.observeSnapshotsForTrip(tripId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getSnapshotsForTrip(tripId: Long): List<VehicleVitalSnapshot> =
+        dao.getSnapshotsForTrip(tripId).map { it.toDomain() }
+
+    suspend fun getAllVitalSnapshots(): List<VehicleVitalSnapshot> =
+        dao.getAllVitalSnapshots().map { it.toDomain() }
+
+    suspend fun insertVitalSnapshot(snapshot: VehicleVitalSnapshot): Long =
+        dao.insertVitalSnapshot(snapshot.toEntity())
+
+    suspend fun countVitalSnapshots(): Int = dao.countVitalSnapshots()
+    suspend fun countVitalTrips(): Int = dao.countVitalTrips()
+    suspend fun sumVitalSnapshotBytes(): Long = dao.sumVitalSnapshotBytes()
+    suspend fun sumVitalTripBytes(): Long = dao.sumVitalTripBytes()
+    suspend fun getVitalSnapshotUsageByVehicle(): Map<String, Pair<Int, Long>> =
+        dao.getVitalSnapshotUsageByVehicle().associate { it.vehicleKey to (it.snapCount to it.snapBytes) }
+    suspend fun getOldestVitalSnapshotTimestamp(): Long? = dao.getOldestVitalSnapshotTimestamp()
+    suspend fun getNewestVitalSnapshotTimestamp(): Long? = dao.getNewestVitalSnapshotTimestamp()
+    suspend fun deleteOldestVitalSnapshots(count: Int) {
+        if (count > 0) dao.deleteOldestVitalSnapshots(count)
+    }
+    suspend fun deleteOldestCompletedVitalTrips(count: Int) {
+        if (count > 0) dao.deleteOldestCompletedVitalTrips(count)
+    }
+    suspend fun deleteEmptyCompletedVitalTrips() = dao.deleteEmptyCompletedVitalTrips()
+
+    private fun VitalTripEntity.toDomain(): VitalTripRecord = VitalTripRecord(
+        id = id,
+        tripKey = tripKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        fuelType = fuelType,
+        adapterName = adapterName,
+        protocolName = protocolName,
+        isSimulated = isSimulated,
+        startedAtMs = startedAtMs,
+        endedAtMs = endedAtMs,
+        sampleCount = sampleCount,
+        dtcCodesAtStart = decodeList(dtcCodesAtStartJson),
+        dtcCodesAtEnd = decodeList(dtcCodesAtEndJson),
+        peakCoolantC = peakCoolantC,
+        minVoltageV = minVoltageV,
+        avgVoltageV = avgVoltageV,
+        peakRpm = peakRpm,
+        peakSpeedKmh = peakSpeedKmh,
+        avgStftPct = avgStftPct,
+        avgLtftPct = avgLtftPct,
+        peakEgtC = peakEgtC,
+        peakDpfSootPct = peakDpfSootPct,
+        estimatedBytes = estimatedBytes,
+        notes = notes,
+    )
+
+    private fun VitalTripRecord.toEntity(): VitalTripEntity = VitalTripEntity(
+        id = id,
+        tripKey = tripKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        fuelType = fuelType,
+        adapterName = adapterName,
+        protocolName = protocolName,
+        isSimulated = isSimulated,
+        startedAtMs = startedAtMs,
+        endedAtMs = endedAtMs,
+        sampleCount = sampleCount,
+        dtcCodesAtStartJson = json.encodeToString(dtcCodesAtStart),
+        dtcCodesAtEndJson = json.encodeToString(dtcCodesAtEnd),
+        peakCoolantC = peakCoolantC,
+        minVoltageV = minVoltageV,
+        avgVoltageV = avgVoltageV,
+        peakRpm = peakRpm,
+        peakSpeedKmh = peakSpeedKmh,
+        avgStftPct = avgStftPct,
+        avgLtftPct = avgLtftPct,
+        peakEgtC = peakEgtC,
+        peakDpfSootPct = peakDpfSootPct,
+        estimatedBytes = estimatedBytes,
+        notes = notes,
+    )
+
+    private fun VitalSnapshotEntity.toDomain(): VehicleVitalSnapshot = VehicleVitalSnapshot(
+        id = id,
+        tripId = tripId,
+        timestampMs = timestampMs,
+        elapsedSec = elapsedSec,
+        vehicleKey = vehicleKey,
+        triggerReason = triggerReason,
+        rpm = rpm,
+        speedKmh = speedKmh,
+        coolantTempC = coolantTempC,
+        intakeAirTempC = intakeAirTempC,
+        mafGramsPerSec = mafGramsPerSec,
+        throttlePercent = throttlePercent,
+        engineLoadPercent = engineLoadPercent,
+        stftPercent = stftPercent,
+        ltftPercent = ltftPercent,
+        mapKpa = mapKpa,
+        voltageV = voltageV,
+        combinedFuelTrimPct = combinedFuelTrimPct,
+        egtTempC = egtTempC,
+        dpfSootPct = dpfSootPct,
+        hvSocPct = hvSocPct,
+        steeringAngleDeg = steeringAngleDeg,
+        tpmsMinPsi = tpmsMinPsi,
+        tpmsMaxPsi = tpmsMaxPsi,
+        tpmsAlertCount = tpmsAlertCount,
+        gpsLat = gpsLat,
+        gpsLon = gpsLon,
+        dtcCount = dtcCount,
+        dtcCodesCsv = dtcCodesCsv,
+        anomalyCount = anomalyCount,
+        payloadBytes = payloadBytes,
+    )
+
+    private fun VehicleVitalSnapshot.toEntity(): VitalSnapshotEntity = VitalSnapshotEntity(
+        id = id,
+        tripId = tripId,
+        timestampMs = timestampMs,
+        elapsedSec = elapsedSec,
+        vehicleKey = vehicleKey,
+        triggerReason = triggerReason,
+        rpm = rpm,
+        speedKmh = speedKmh,
+        coolantTempC = coolantTempC,
+        intakeAirTempC = intakeAirTempC,
+        mafGramsPerSec = mafGramsPerSec,
+        throttlePercent = throttlePercent,
+        engineLoadPercent = engineLoadPercent,
+        stftPercent = stftPercent,
+        ltftPercent = ltftPercent,
+        mapKpa = mapKpa,
+        voltageV = voltageV,
+        combinedFuelTrimPct = combinedFuelTrimPct,
+        egtTempC = egtTempC,
+        dpfSootPct = dpfSootPct,
+        hvSocPct = hvSocPct,
+        steeringAngleDeg = steeringAngleDeg,
+        tpmsMinPsi = tpmsMinPsi,
+        tpmsMaxPsi = tpmsMaxPsi,
+        tpmsAlertCount = tpmsAlertCount,
+        gpsLat = gpsLat,
+        gpsLon = gpsLon,
+        dtcCount = dtcCount,
+        dtcCodesCsv = dtcCodesCsv,
+        anomalyCount = anomalyCount,
+        payloadBytes = payloadBytes,
+    )
+
     fun decodeDtcs(dtcsJson: String): List<DtcRecord> = decodeList(dtcsJson)
+
+    // --- Electrical Crank Breakout Events & Trip Amp Summaries ---
+    val electricalCrankEvents: Flow<List<CrankBreakoutEventRecord>> =
+        dao.observeElectricalCrankEvents().map { rows -> rows.map { it.toDomain() } }
+
+    val electricalTripSummaries: Flow<List<ElectricalTripSummaryRecord>> =
+        dao.observeElectricalTripSummaries().map { rows -> rows.map { it.toDomain() } }
+
+    suspend fun getAllElectricalCrankEvents(): List<CrankBreakoutEventRecord> =
+        dao.getAllElectricalCrankEvents().map { it.toDomain() }
+
+    suspend fun getAllElectricalTripSummaries(): List<ElectricalTripSummaryRecord> =
+        dao.getAllElectricalTripSummaries().map { it.toDomain() }
+
+    suspend fun saveElectricalCrankEvent(event: CrankBreakoutEventRecord): Long {
+        val id = dao.insertElectricalCrankEvent(event.toEntity())
+        dao.trimElectricalCrankEvents(200)
+        return id
+    }
+
+    suspend fun upsertElectricalTripSummary(summary: ElectricalTripSummaryRecord): Long {
+        val existing = dao.getElectricalTripSummaryByKey(summary.sessionKey)
+        val id = dao.upsertElectricalTripSummary(summary.copy(id = existing?.id ?: summary.id).toEntity())
+        dao.trimElectricalTripSummaries(200)
+        return id
+    }
+
+    suspend fun deleteElectricalCrankEvent(id: Long) = dao.deleteElectricalCrankEvent(id)
+    suspend fun deleteElectricalTripSummary(id: Long) = dao.deleteElectricalTripSummary(id)
+
+    suspend fun clearAllElectricalLogs() {
+        dao.clearElectricalCrankEvents()
+        dao.clearElectricalTripSummaries()
+    }
+
+    private fun ElectricalCrankEventEntity.toDomain(): CrankBreakoutEventRecord = CrankBreakoutEventRecord(
+        id = id,
+        sessionKey = sessionKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        adapterName = adapterName,
+        protocolName = protocolName,
+        triggerSource = triggerSource,
+        cause = runCatching { CrankBreakoutCause.valueOf(cause) }.getOrDefault(CrankBreakoutCause.CLEAN_CRANK),
+        startedAtMs = startedAtMs,
+        recoveredAtMs = recoveredAtMs,
+        outageMs = outageMs,
+        crankDurationMs = crankDurationMs,
+        riseToChargeMs = riseToChargeMs,
+        preCrankVoltageV = preCrankVoltageV,
+        minVoltageV = minVoltageV,
+        recoveryVoltageV = recoveryVoltageV,
+        postChargeVoltageV = postChargeVoltageV,
+        sagDropV = sagDropV,
+        assumedResistanceMohm = assumedResistanceMohm,
+        peakCrankAmpsA = peakCrankAmpsA,
+        avgCrankAmpsA = avgCrankAmpsA,
+        crankAmpSeconds = crankAmpSeconds,
+        crankMahUsed = crankMahUsed,
+        postAltGenAmpsA = postAltGenAmpsA,
+        postLoadUsedAmpsA = postLoadUsedAmpsA,
+        postNetAmpsA = postNetAmpsA,
+        linkDropCount = linkDropCount,
+        emptyPollCount = emptyPollCount,
+        resetBannerSeen = resetBannerSeen,
+        basis = runCatching { AmpMeasurementBasis.valueOf(basis) }.getOrDefault(AmpMeasurementBasis.ESTIMATED),
+        isSimulated = isSimulated,
+        headline = headline,
+        recommendation = recommendation,
+        notes = notes,
+        waveform = decodeList(waveformJson),
+    )
+
+    private fun CrankBreakoutEventRecord.toEntity(): ElectricalCrankEventEntity = ElectricalCrankEventEntity(
+        id = id,
+        sessionKey = sessionKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        adapterName = adapterName,
+        protocolName = protocolName,
+        triggerSource = triggerSource,
+        cause = cause.name,
+        startedAtMs = startedAtMs,
+        recoveredAtMs = recoveredAtMs,
+        outageMs = outageMs,
+        crankDurationMs = crankDurationMs,
+        riseToChargeMs = riseToChargeMs,
+        preCrankVoltageV = preCrankVoltageV,
+        minVoltageV = minVoltageV,
+        recoveryVoltageV = recoveryVoltageV,
+        postChargeVoltageV = postChargeVoltageV,
+        sagDropV = sagDropV,
+        assumedResistanceMohm = assumedResistanceMohm,
+        peakCrankAmpsA = peakCrankAmpsA,
+        avgCrankAmpsA = avgCrankAmpsA,
+        crankAmpSeconds = crankAmpSeconds,
+        crankMahUsed = crankMahUsed,
+        postAltGenAmpsA = postAltGenAmpsA,
+        postLoadUsedAmpsA = postLoadUsedAmpsA,
+        postNetAmpsA = postNetAmpsA,
+        linkDropCount = linkDropCount,
+        emptyPollCount = emptyPollCount,
+        resetBannerSeen = resetBannerSeen,
+        basis = basis.name,
+        isSimulated = isSimulated,
+        headline = headline,
+        recommendation = recommendation,
+        notes = notes,
+        waveformJson = json.encodeToString(waveform),
+    )
+
+    private fun ElectricalTripSummaryEntity.toDomain(): ElectricalTripSummaryRecord = ElectricalTripSummaryRecord(
+        id = id,
+        sessionKey = sessionKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        adapterName = adapterName,
+        startedAtMs = startedAtMs,
+        endedAtMs = endedAtMs,
+        durationSec = durationSec,
+        sampleCount = sampleCount,
+        ahUsed = ahUsed,
+        ahGenerated = ahGenerated,
+        netAh = netAh,
+        whUsed = whUsed,
+        whGenerated = whGenerated,
+        peakLoadA = peakLoadA,
+        peakGenA = peakGenA,
+        minVoltageV = minVoltageV,
+        maxVoltageV = maxVoltageV,
+        avgVoltageV = avgVoltageV,
+        crankCount = crankCount,
+        breakoutCount = breakoutCount,
+        basis = runCatching { AmpMeasurementBasis.valueOf(basis) }.getOrDefault(AmpMeasurementBasis.ESTIMATED),
+        isSimulated = isSimulated,
+    )
+
+    private fun ElectricalTripSummaryRecord.toEntity(): ElectricalTripSummaryEntity = ElectricalTripSummaryEntity(
+        id = id,
+        sessionKey = sessionKey,
+        vehicleKey = vehicleKey,
+        vehicleLabel = vehicleLabel,
+        vin = vin,
+        adapterName = adapterName,
+        startedAtMs = startedAtMs,
+        endedAtMs = endedAtMs,
+        durationSec = durationSec,
+        sampleCount = sampleCount,
+        ahUsed = ahUsed,
+        ahGenerated = ahGenerated,
+        netAh = netAh,
+        whUsed = whUsed,
+        whGenerated = whGenerated,
+        peakLoadA = peakLoadA,
+        peakGenA = peakGenA,
+        minVoltageV = minVoltageV,
+        maxVoltageV = maxVoltageV,
+        avgVoltageV = avgVoltageV,
+        crankCount = crankCount,
+        breakoutCount = breakoutCount,
+        basis = basis.name,
+        isSimulated = isSimulated,
+    )
 
     private inline fun <reified T> decodeList(raw: String): List<T> {
         return runCatching { json.decodeFromString<List<T>>(raw) }.getOrDefault(emptyList())

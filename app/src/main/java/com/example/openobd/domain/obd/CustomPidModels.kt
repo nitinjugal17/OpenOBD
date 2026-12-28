@@ -89,7 +89,7 @@ object CustomPidProtocolParser {
     private val HEX_CLEAN_REGEX = Regex("[^0-9A-F]")
     private val FRAME_INDEX_REGEX = Regex("""(?m)^\s*[0-9A-F]+:\s*""")
     private val WRITE_OR_SENSITIVE_SERVICES = setOf(
-        "10", "11", "14", "27", "28", "2E", "2F", "31", "34", "35", "36", "37", "3D", "85",
+        "04", "08", "10", "11", "14", "27", "28", "2E", "2F", "31", "34", "35", "36", "37", "3D", "85",
     )
 
     fun normalizeHex(raw: String): String {

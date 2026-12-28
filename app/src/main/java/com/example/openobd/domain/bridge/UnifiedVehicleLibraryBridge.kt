@@ -98,13 +98,15 @@ object UnifiedVehicleLibraryBridge {
         caruspexPidPacks: List<CaruspexPidPack> = emptyList(),
         obdbAliases: List<CaruspexObdbAlias> = emptyList(),
         modelYear: Int? = VehicleMakeNormalizer.extractYear(vehicleLabel),
+        fuelHintTokens: Set<String> = emptySet(),
         maxPerLibrary: Int = 5,
     ): UnifiedVehicleMatches {
         val norm = VehicleMakeNormalizer.normalizeDiacritics(vehicleLabel).trim().lowercase(Locale.US)
         val isHonda = norm.contains("honda") || norm.contains("acura")
-        val rawTokens = norm.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val rawTokens = norm.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 || (it.length == 1 && (it[0].isDigit() || it == "y" || it == "s" || it == "x")) }
         val nonYearTokens = rawTokens.filterNot { it.matches(Regex("^\\d{4}$")) }
-        val tokens = nonYearTokens.ifEmpty { rawTokens }
+        val hasMultiCharToken = nonYearTokens.any { it.length >= 2 }
+        val tokens = if (hasMultiCharToken) nonYearTokens.ifEmpty { rawTokens } else nonYearTokens.filter { it.length >= 2 }.ifEmpty { rawTokens }
         if (tokens.isEmpty()) {
             return UnifiedVehicleMatches(vehicleLabel, isHonda, emptyList(), emptyList(), emptyList(), emptyList())
         }
@@ -130,20 +132,22 @@ object UnifiedVehicleLibraryBridge {
             val hits = tokens.count { matchesToken(hay, hayWords, it) }
             val aliasBonus = if (entry.repo.lowercase(Locale.US) in expandedAliasRepos) 50 else 0
             val makeBonus = if (matchesToken(hay, hayWords, primaryMakeToken) || (makeAlias.length >= 2 && matchesToken(hay, hayWords, makeAlias))) 15 else 0
-            if (hits == 0 && aliasBonus == 0) null else entry to (hits * 100 + aliasBonus + makeBonus)
+            val fuelBonus = if (fuelHintTokens.isNotEmpty() && fuelHintTokens.any { matchesToken(hay, hayWords, it) }) 25 else 0
+            if (hits == 0 && aliasBonus == 0) null else entry to (hits * 100 + aliasBonus + makeBonus + fuelBonus)
         }
             .sortedWith(compareByDescending<Pair<ObdbCatalogEntry, Int>> { it.second }.thenByDescending { it.first.sizeKb })
             .take(maxPerLibrary)
             .map { it.first }
 
-        val dbcHits = dbcEntries.mapNotNull { entry ->
+        val dbcHits = dbcEntries.filter { com.example.openobd.domain.opendbc.OpendbcFingerprinter.isVehicleDbc(it) }.mapNotNull { entry ->
             val hay = VehicleMakeNormalizer.normalizeDiacritics("${entry.make} ${entry.title} ${entry.name}").lowercase(Locale.US)
             val hayWords = hay.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
             val hits = tokens.count { matchesToken(hay, hayWords, it) }
             val makeHit = primaryMakeToken.isNotEmpty() &&
                 (matchesToken(hay, hayWords, primaryMakeToken) || (makeAlias.length >= 2 && matchesToken(hay, hayWords, makeAlias)))
+            val fuelBonus = if (fuelHintTokens.isNotEmpty() && fuelHintTokens.any { matchesToken(hay, hayWords, it) }) 20 else 0
             if (hits == 0 || (!makeHit && hits == 1 && nonYearTokens.size >= 2)) null
-            else entry to (hits * 100 + if (makeHit) 25 else 0)
+            else entry to (hits * 100 + (if (makeHit) 25 else 0) + fuelBonus)
         }
             .sortedWith(compareByDescending<Pair<DbcIndexEntry, Int>> { it.second }.thenByDescending { it.first.sigCount })
             .take(maxPerLibrary)

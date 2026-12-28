@@ -7,6 +7,8 @@ import com.example.openobd.domain.opendbc.DbcIndexEntry
 import com.example.openobd.domain.opendbc.DbcIndexSnapshot
 import com.example.openobd.domain.opendbc.DbcSyncMetadata
 import com.example.openobd.domain.opendbc.DbcSyncResult
+import com.example.openobd.domain.opendbc.OpendbcFingerprintMatch
+import com.example.openobd.domain.opendbc.OpendbcFingerprinter
 import com.example.openobd.domain.opendbc.OpendbcParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -57,6 +59,9 @@ class OpendbcRepository private constructor(
     @Volatile
     private var bundleExtracted = false
 
+    @Volatile
+    private var cachedArbIdMap: Map<String, Set<Int>>? = null
+
     private val parsedCache = LinkedHashMap<String, DbcFile>(6, 0.75f, true)
 
     private val dbcsDir: File get() = File(baseDir, "dbcs")
@@ -105,20 +110,68 @@ class OpendbcRepository private constructor(
         }
     }
 
-    suspend fun findMatchingEntries(vehicleHint: String, limit: Int = 5): List<DbcIndexEntry> {
+    suspend fun findMatchingEntries(
+        vehicleHint: String,
+        limit: Int = 5,
+        fuelHintTokens: Set<String> = emptySet(),
+    ): List<DbcIndexEntry> {
         val tokens = vehicleHint.lowercase(Locale.US)
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 2 }
         if (tokens.isEmpty()) return emptyList()
-        val entries = loadIndex().entries
+        val entries = loadIndex().entries.filter { OpendbcFingerprinter.isVehicleDbc(it) }
         return entries.mapNotNull { entry ->
             val hay = "${entry.make} ${entry.title} ${entry.name}".lowercase(Locale.US)
             val hits = tokens.count { hay.contains(it) }
-            if (hits == 0) null else entry to (hits * 100 + if (hay.contains(tokens.first())) 10 else 0)
+            if (hits == 0) null else {
+                val fuelBonus = if (fuelHintTokens.isNotEmpty() && fuelHintTokens.any { hay.contains(it) }) 15 else 0
+                entry to (hits * 100 + (if (hay.contains(tokens.first())) 10 else 0) + fuelBonus)
+            }
         }
             .sortedWith(compareByDescending<Pair<DbcIndexEntry, Int>> { it.second }.thenByDescending { it.first.sigCount })
             .take(limit)
             .map { it.first }
+    }
+
+    /** Lazily builds & caches `{ dbcName -> Set<arbId> }` across all bundled/custom DBCs for CAN fingerprinting. */
+    suspend fun loadArbIdIndex(): Map<String, Set<Int>> = withContext(Dispatchers.IO) {
+        cachedArbIdMap?.let { return@withContext it }
+        val entries = loadIndex().entries
+        mutex.withLock {
+            cachedArbIdMap?.let { return@withLock it }
+            ensureBundleExtractedLocked()
+            val out = HashMap<String, Set<Int>>(entries.size)
+            for (entry in entries) {
+                if (!OpendbcFingerprinter.isVehicleDbc(entry)) continue
+                val f = safeDbcFile(entry.name) ?: continue
+                if (!f.exists()) continue
+                val ids = runCatching { OpendbcFingerprinter.extractArbIdsFromDbcText(f.readText()) }.getOrDefault(emptySet())
+                if (ids.isNotEmpty()) out[entry.name] = ids
+            }
+            cachedArbIdMap = out
+            out
+        }
+    }
+
+    /** Fingerprints observed CAN arbitration IDs against all vehicle DBCs using IDF-weighted overlap. */
+    suspend fun fingerprintCanIds(
+        observedHexIds: Iterable<String>,
+        makeHint: String = "",
+        fuelHintTokens: Set<String> = emptySet(),
+        limit: Int = 5,
+    ): List<OpendbcFingerprintMatch> = withContext(Dispatchers.IO) {
+        val observed = OpendbcFingerprinter.parseHexArbIds(observedHexIds)
+        if (observed.isEmpty()) return@withContext emptyList()
+        val entries = loadIndex().entries
+        val index = loadArbIdIndex()
+        OpendbcFingerprinter.match(
+            observedIds = observed,
+            entries = entries,
+            dbcArbIdMap = index,
+            makeHint = makeHint,
+            fuelHintTokens = fuelHintTokens,
+            limit = limit,
+        )
     }
 
     /**
@@ -163,6 +216,7 @@ class OpendbcRepository private constructor(
                             target.parentFile?.mkdirs()
                             atomicWrite(target, body)
                             putParsedCacheLocked(safe, parsed)
+                            cachedArbIdMap = null
                             val m = loadMetaLocked()
                             val rec = DbcCachedRecord(
                                 name = safe,
@@ -202,6 +256,7 @@ class OpendbcRepository private constructor(
                     target.parentFile?.mkdirs()
                     atomicWrite(target, rawDbcText)
                     putParsedCacheLocked(safe, parsed)
+                    cachedArbIdMap = null
                     val m = loadMetaLocked()
                     val rec = DbcCachedRecord(
                         name = safe,

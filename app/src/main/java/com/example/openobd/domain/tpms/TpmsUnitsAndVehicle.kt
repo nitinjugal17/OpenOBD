@@ -300,11 +300,12 @@ object TpmsUnitConverter {
         val up = label?.uppercase(Locale.US)?.trim().orEmpty()
         if (up.isEmpty()) return null
         return when {
+            up.contains("HYBRID") && up.contains("DIESEL") -> TpmsFuelType.DIESEL
             up.contains("HYBRID") -> TpmsFuelType.HYBRID
             up.contains("ELECTRIC") || up == "EV" -> TpmsFuelType.EV
             up.contains("E85") || up.contains("ETHANOL") || up.contains("FLEX") -> TpmsFuelType.E85
             up.contains("DIESEL") -> TpmsFuelType.DIESEL
-            up.contains("GAS") || up.contains("PETROL") || up.contains("CNG") || up.contains("LPG") -> TpmsFuelType.GASOLINE
+            up.contains("GAS") || up.contains("PETROL") || up.contains("CNG") || up.contains("LPG") || up.contains("PROPANE") -> TpmsFuelType.GASOLINE
             else -> null
         }
     }

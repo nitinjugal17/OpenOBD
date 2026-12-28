@@ -49,6 +49,7 @@ class UsbObdTransport(
     private val profile: UsbAdapterProfile,
     override val device: ObdDevice,
     private val preferredBaudRate: Int = UsbElmCatalog.BAUD_AUTO,
+    private val onLinkEvent: ((String, String) -> Unit)? = null,
 ) : ObdTransport {
 
     companion object {
@@ -100,10 +101,12 @@ class UsbObdTransport(
 
             val winningBaud = detectWorkingBaud(opened, candidates)
             negotiatedBaudRate = winningBaud
+            onLinkEvent?.invoke("USB", "Opened ${profile.chipName} (${device.name}) @ $winningBaud baud")
             opened.purge()
             _connectionState.value = ConnectionState.CONNECTED
             startReaderLoop()
         } catch (t: Throwable) {
+            onLinkEvent?.invoke("USB_ERR", "USB connect failed for ${device.name}: ${t.localizedMessage ?: t.javaClass.simpleName}")
             withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
             if (t is CancellationException) throw t
             _connectionState.value = ConnectionState.ERROR
@@ -199,22 +202,20 @@ class UsbObdTransport(
     }
 
     override suspend fun sendCommand(rawCommand: String) = withContext(Dispatchers.IO) {
-        val bytes = (rawCommand.trim() + "\r").toByteArray(Charsets.US_ASCII)
-        synchronized(writeLock) {
-            val active = driver ?: throw IOException("USB serial adapter not connected")
-            active.write(bytes)
-        }
+        val trimmed = rawCommand.trim()
+        if (trimmed.isEmpty()) return@withContext
+        val bytes = (trimmed + "\r").toByteArray(Charsets.US_ASCII)
+        val active = driver ?: throw IOException("USB serial adapter not connected")
+        active.write(bytes)
         Unit
     }
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         readJob?.cancel()
         readJob = null
-        val d = synchronized(writeLock) {
-            val prev = driver
-            driver = null
-            prev
-        }
+        // Close driver immediately without waiting on any in-flight bulkTransfer writeLock.
+        val d = driver
+        driver = null
         runCatching { d?.close() }
         negotiatedBaudRate = null
         _connectionState.value = ConnectionState.DISCONNECTED
@@ -235,7 +236,8 @@ class UsbObdTransport(
                             _incomingData.tryEmit(String(buffer, 0, count, Charsets.US_ASCII))
                         }
                         count == 0 -> {
-                            // Normal timeout or FTDI keepalive status bytes
+                            // Yield briefly on idle timeout/FTDI status packets to avoid burning CPU in tight ioctl loop.
+                            delay(15L)
                         }
                         else -> {
                             consecutiveErrors += 1
@@ -248,8 +250,8 @@ class UsbObdTransport(
                         }
                     }
                 }
-            } catch (_: IOException) {
-                // USB detached or read failed
+            } catch (ioe: IOException) {
+                onLinkEvent?.invoke("USB_DROP", "USB read ended for ${device.name}: ${ioe.localizedMessage ?: "IO error"}")
             } finally {
                 if (_connectionState.value == ConnectionState.CONNECTED) {
                     _connectionState.value = ConnectionState.DISCONNECTED

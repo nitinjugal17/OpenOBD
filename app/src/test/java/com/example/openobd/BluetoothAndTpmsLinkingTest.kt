@@ -26,6 +26,10 @@ class BluetoothAndTpmsLinkingTest {
         assertEquals("BLE-FFE0", ObdSignatures.matchAdapter(null, listOf("0000ffe0-0000-1000-8000-00805f9b34fb")))
         assertEquals("OBDLINK", ObdSignatures.matchAdapter("OBDLink CX", listOf("000018f0-0000-1000-8000-00805f9b34fb")))
         assertNull(ObdSignatures.matchAdapter("Kitchen Speaker", listOf("0000180d-0000-1000-8000-00805f9b34fb")))
+        // Generic Classic BT SPP (0x1101) must not flag headphones or thermal printers as OBD adapters.
+        assertNull(ObdSignatures.matchAdapter("Powerbeats Pro", listOf("00001101-0000-1000-8000-00805f9b34fb")))
+        assertNull(ObdSignatures.matchAdapter("PeriPage+71CE", listOf("00001101-0000-1000-8000-00805f9b34fb")))
+        assertEquals("KONNWEI", ObdSignatures.matchAdapter("KONNWEI", listOf("00001101-0000-1000-8000-00805f9b34fb")))
     }
 
     @Test

@@ -198,9 +198,11 @@ fun SimulatedDrumDynoCard(
         curveSummary.points.minByOrNull { abs(it.rpm - target) } ?: activeLivePoint
     }
 
-    // Continuous roller rotation synced to live RPM
+    // Continuous roller rotation synced to live RPM (stops completely when idle)
     val visualRpm = inspectedPoint?.rpm ?: 0.0
-    LaunchedEffect(visualRpm, isSweeping, inputMode) {
+    val rollerActive = isSweeping || inputMode == DrumDynoInputMode.BENCH_SLIDERS || visualRpm >= 400.0
+    LaunchedEffect(visualRpm, isSweeping, inputMode, rollerActive) {
+        if (!rollerActive) return@LaunchedEffect
         while (true) {
             val speedFactor = when {
                 isSweeping -> (visualRpm / 1400.0).coerceIn(1.0, 5.5)
@@ -208,9 +210,8 @@ fun SimulatedDrumDynoCard(
                 visualRpm >= 400.0 -> (visualRpm / 2400.0).coerceIn(0.35, 3.2)
                 else -> 0.0
             }.toFloat()
-            if (speedFactor > 0f) {
-                drumPhase = (drumPhase + speedFactor * 0.11f) % (2f * PI.toFloat())
-            }
+            if (speedFactor <= 0f) break
+            drumPhase = (drumPhase + speedFactor * 0.11f) % (2f * PI.toFloat())
             delay(32L)
         }
     }

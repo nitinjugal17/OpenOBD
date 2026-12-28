@@ -81,13 +81,18 @@ fun DpfSootArcGauge(
         animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
         label = "soot_arc_fraction",
     )
-    val infinite = rememberInfiniteTransition(label = "regen_pulse")
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-        label = "regen_pulse_alpha",
-    )
+    val pulseAlpha = if (regenActive) {
+        val infinite = rememberInfiniteTransition(label = "regen_pulse")
+        val animated by infinite.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+            label = "regen_pulse_alpha",
+        )
+        animated
+    } else {
+        1.0f
+    }
 
     Column(
         modifier = modifier

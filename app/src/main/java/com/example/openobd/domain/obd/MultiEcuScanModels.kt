@@ -214,13 +214,18 @@ enum class EcuScanProfile(
     ;
 
     companion object {
-        fun suggestForVehicle(vehicleLabel: String): EcuScanProfile {
-            val l = vehicleLabel.lowercase(Locale.US)
+        fun suggestForVehicle(vehicleLabel: String, wmi: String = ""): EcuScanProfile {
+            val l = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(vehicleLabel).lowercase(Locale.US)
+            val w = wmi.trim().uppercase(Locale.US)
             return when {
-                "suzuki" in l || "maruti" in l -> MARUTI_SUZUKI_INDIA
-                "hyundai" in l || "kia" in l || "genesis" in l -> HYUNDAI_KIA_UDS
-                "toyota" in l || "lexus" in l -> TOYOTA_LEXUS_UDS
-                "mahindra" in l || "tata" in l -> MAHINDRA_TATA_INDIA
+                w in setOf("MA3", "MBH", "MA4", "TSM", "JS1", "JS2", "JS3") ||
+                    "suzuki" in l || "maruti" in l -> MARUTI_SUZUKI_INDIA
+                w in setOf("MAL", "MZB", "KMH", "KM8", "KNA", "KND", "KNE", "5NP", "5NM", "5XX", "5XY", "U5Y", "TMA", "NLH") ||
+                    "hyundai" in l || "kia" in l || "genesis" in l -> HYUNDAI_KIA_UDS
+                w in setOf("MBJ", "JT2", "JT3", "JTD", "JTE", "JTM", "JTN", "JTH", "JTJ", "MR0", "NMT", "SB1", "4T1", "4T3", "5TD", "5TF", "5YF") ||
+                    "toyota" in l || "lexus" in l -> TOYOTA_LEXUS_UDS
+                w in setOf("MA1", "MAT", "MB7") ||
+                    "mahindra" in l || "tata" in l -> MAHINDRA_TATA_INDIA
                 else -> STANDARD_ISO
             }
         }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.PlayArrow
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +128,12 @@ fun ScannerScreen(
     onOpenCaptureGuide: (ObdDevice?) -> Unit = {},
     onOpenPerfWall: () -> Unit = {},
     onOpenPaceGuard: () -> Unit = {},
+    onOpenCarXRay: () -> Unit = {},
+    onOpenFogVision: () -> Unit = {},
+    onOpenVitalSnapshots: () -> Unit = {},
+    vitalSummaryBadge: String = "AUTO",
+    onOpenCrankAmps: () -> Unit = {},
+    crankAmpsBadge: String = "LIVE A",
 ) {
     val context = LocalContext.current
     var wifiHost by remember(defaultWifiHost) { mutableStateOf(defaultWifiHost) }
@@ -145,15 +155,6 @@ fun ScannerScreen(
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun requestOrConnect(dev: ObdDevice) {
-        val isBt = dev.transportType == TransportType.BLE || dev.transportType == TransportType.SPP
-        if (!isBt || hasAllBtPermissions()) {
-            onConnectDevice(dev)
-        } else {
-            pendingConnectDevice = dev
-        }
-    }
-
     var permissionsGranted by remember { mutableStateOf(hasAllBtPermissions()) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -164,6 +165,16 @@ fun ScannerScreen(
         pendingConnectDevice = null
         if (permissionsGranted) {
             if (pending != null) onConnectDevice(pending) else onStartScan()
+        }
+    }
+
+    fun requestOrConnect(dev: ObdDevice) {
+        val isBt = dev.transportType == TransportType.BLE || dev.transportType == TransportType.SPP
+        if (!isBt || hasAllBtPermissions()) {
+            onConnectDevice(dev)
+        } else {
+            pendingConnectDevice = dev
+            permLauncher.launch(requiredPermissions)
         }
     }
 
@@ -206,10 +217,16 @@ fun ScannerScreen(
         // Always show explicit vehicle link health banner when not actively receiving live PIDs
         if (!connection.linkHealth.status.isHealthyLive) {
             item {
+                val isLinking = connection.state == ConnectionState.CONNECTING ||
+                    connection.state == ConnectionState.INITIALIZING
                 com.example.openobd.ui.components.VehicleLinkStatusBanner(
                     health = connection.linkHealth,
-                    onActionClick = if (!isScanning) onStartScan else null,
-                    actionLabel = "Scan",
+                    onActionClick = when {
+                        isLinking -> onDisconnect
+                        !isScanning -> onStartScan
+                        else -> null
+                    },
+                    actionLabel = if (isLinking) "Cancel" else "Scan",
                 )
             }
         }
@@ -257,11 +274,26 @@ fun ScannerScreen(
                             if (connection.state == ConnectionState.CONNECTING ||
                                 connection.state == ConnectionState.INITIALIZING
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = CrimsonRedline,
-                                    strokeWidth = 2.dp,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = AmberWarning,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    OutlinedButton(
+                                        onClick = onDisconnect,
+                                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.8f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("cancel_connect_button"),
+                                    ) {
+                                        Icon(Icons.Filled.Close, null, tint = AmberWarning, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Cancel", color = AmberWarning)
+                                    }
+                                }
                             } else {
                                 OutlinedButton(
                                     onClick = onDisconnect,
@@ -349,16 +381,21 @@ fun ScannerScreen(
                 title = "Connect Your Car",
                 subtitle = "Tap Scan to find Bluetooth / BLE OBD-II adapters (KONNWEI, ELM327, V-LINK, Veepeak)",
                 trailing = {
-                    val pulse = rememberInfiniteTransition(label = "scan_pulse")
-                    val scale by pulse.animateFloat(
-                        initialValue = 1f,
-                        targetValue = if (isScanning) 1.12f else 1f,
-                        animationSpec = infiniteRepeatable(
-                            tween(650, easing = LinearEasing),
-                            RepeatMode.Reverse,
-                        ),
-                        label = "scale",
-                    )
+                    val scale = if (isScanning) {
+                        val pulse = rememberInfiniteTransition(label = "scan_pulse")
+                        val animated by pulse.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 1.12f,
+                            animationSpec = infiniteRepeatable(
+                                tween(650, easing = LinearEasing),
+                                RepeatMode.Reverse,
+                            ),
+                            label = "scale",
+                        )
+                        animated
+                    } else {
+                        1f
+                    }
                     Button(
                         onClick = {
                             if (isScanning) {
@@ -674,6 +711,46 @@ fun ScannerScreen(
             }
         }
 
+        // Dedicated Home Page shortcut to Interactive 3D Live Car X-Ray
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenCarXRay() }
+                    .testTag("scanner_open_car_3d"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.ViewInAr,
+                        contentDescription = null,
+                        tint = OfficialCyan,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "3D Live Car X-Ray",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Interactive inside/outside car, live module voltage/watts & always-on noise map.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("3D LIVE", OfficialCyan, dot = false)
+                }
+            }
+        }
+
         // Dedicated Home Page shortcut to Safe Pace Guard (live GPS speed limits, hazards & ETA)
         item {
             Surface(
@@ -705,6 +782,111 @@ fun ScannerScreen(
                         )
                     }
                     StatusPill("PACE", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Fog Vision (Internal GPU GLSL Dehazing)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFFFFB300).copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenFogVision() }
+                    .testTag("scanner_open_fog_vision"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Fog Vision (Internal GPU)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Real-time GLSL dehazing, Sobel amber lane assist, night boost & compare split.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("GPU", Color(0xFFFFB300), dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Multi-Trip Vital Snapshots & Storage Analyzer
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, TelemetryEmerald.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenVitalSnapshots() }
+                    .testTag("scanner_open_vital_snapshots"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.CompareArrows, contentDescription = null, tint = TelemetryEmerald, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Vital Snapshots & Trip Diff",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Auto-save vital logs at interval, compare trips for discrepancies & inspect storage quota.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill(vitalSummaryBadge, TelemetryEmerald, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Crank Breakout & Live Amp Generation / Draw
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenCrankAmps() }
+                    .testTag("scanner_open_crank_amps"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Radar, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Crank Breakout & Live Amps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "Logs post-connect crank sag, brownouts, amps drawn, alternator generation & Ah balance.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill(crankAmpsBadge, AmberWarning, dot = false)
                 }
             }
         }

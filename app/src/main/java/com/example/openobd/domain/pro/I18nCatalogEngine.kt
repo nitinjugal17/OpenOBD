@@ -12,6 +12,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import java.util.Locale
 import androidx.core.text.HtmlCompat
 
 data class PoEntry(
@@ -30,7 +31,7 @@ data class LanguageCatalog(
 ) {
     fun tr(key: String, vararg args: Any): String {
         val raw = entries[key]?.msgStr?.takeIf { it.isNotBlank() } ?: key
-        return if (args.isEmpty()) raw else runCatching { String.format(raw, *args) }.getOrDefault(raw)
+        return if (args.isEmpty()) raw else runCatching { String.format(Locale.US, raw, *args) }.getOrDefault(raw)
     }
 
     fun completionPct(totalKeys: Int): Int {

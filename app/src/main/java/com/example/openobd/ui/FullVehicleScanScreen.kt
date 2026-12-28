@@ -26,14 +26,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -45,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +67,7 @@ import com.example.openobd.domain.obd.CaringCaribouScriptBuilder
 import com.example.openobd.domain.obd.DtcSeverity
 import com.example.openobd.domain.obd.EcuModuleScanResult
 import com.example.openobd.domain.obd.EcuModuleScanStatus
+import com.example.openobd.domain.obd.EcuModuleTarget
 import com.example.openobd.domain.obd.EcuScanProfile
 import com.example.openobd.domain.obd.FullVehicleScanReport
 import com.example.ui.theme.AmberWarning
@@ -102,6 +107,10 @@ fun FullVehicleScanScreen(
     onShareReport: (FullVehicleScanReport) -> Unit,
     onAskAi: (String) -> Unit,
     onClose: () -> Unit,
+    dtcClearLocked: Boolean = true,
+    onClearAllDtcs: () -> Unit = {},
+    onClearModuleDtcs: (EcuModuleTarget) -> Unit = {},
+    onOpenEcuControls: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onClose() }
@@ -109,6 +118,8 @@ fun FullVehicleScanScreen(
     var activeFilter by remember { mutableStateOf(ScanFilter.ALL) }
     var expandedModules by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showKaliScript by remember { mutableStateOf(false) }
+    var pendingClearAll by remember { mutableStateOf(false) }
+    var pendingClearModule by remember { mutableStateOf<EcuModuleTarget?>(null) }
 
     val isScanning = report?.isScanning == true
 
@@ -376,6 +387,29 @@ fun FullVehicleScanScreen(
                         }
                     }
 
+                    if (report != null && !isScanning && report.allFindings.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { pendingClearAll = true },
+                            enabled = isConnected,
+                            border = BorderStroke(1.dp, (if (dtcClearLocked) AmberWarning else CrimsonRedline).copy(alpha = 0.75f)),
+                            modifier = Modifier.fillMaxWidth().testTag("full_scan_clear_all_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (dtcClearLocked) Icons.Filled.Lock else Icons.Filled.CleaningServices,
+                                contentDescription = null,
+                                tint = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (dtcClearLocked) "Clear All ECU Faults (Locked)" else "Clear All ECU Faults (UDS 14)",
+                                color = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+
                     if (!isConnected) {
                         Text(
                             text = "Connect an OBD-II adapter or start the Simulator from the Scanner tab to sweep all ECUs.",
@@ -427,6 +461,9 @@ fun FullVehicleScanScreen(
             EcuModuleCard(
                 result = modResult,
                 expanded = isExpanded,
+                isConnected = isConnected,
+                dtcClearLocked = dtcClearLocked,
+                onClearModuleDtcs = { pendingClearModule = modResult.module },
                 onToggleExpand = {
                     val id = modResult.module.id
                     expandedModules = if (id in expandedModules) expandedModules - id else expandedModules + id
@@ -471,6 +508,96 @@ fun FullVehicleScanScreen(
 
         item { Spacer(Modifier.height(12.dp)) }
     }
+
+    if (pendingClearAll) {
+        AlertDialog(
+            onDismissRequest = { pendingClearAll = false },
+            containerColor = CarbonSurface,
+            title = {
+                Text(
+                    if (dtcClearLocked) "DTC Clear Lock Is ON" else "Clear Faults on All Responding ECUs?",
+                    color = PureWhite,
+                )
+            },
+            text = {
+                Text(
+                    if (dtcClearLocked) {
+                        "Unlock DTC Clear Safety Lock in ECU Controls or Settings before clearing ECU fault memory."
+                    } else {
+                        "This sends UDS 14 FF FF FF once to each ECU with faults found and re-scans Mode 03/07/0A. Keep ignition ON with engine OFF."
+                    },
+                    color = SteelSilver,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingClearAll = false
+                        if (dtcClearLocked) onOpenEcuControls() else onClearAllDtcs()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                    ),
+                ) {
+                    Text(
+                        if (dtcClearLocked) "Open ECU Locks" else "Clear All Faults",
+                        color = if (dtcClearLocked) ObsidianBlack else PureWhite,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearAll = false }) {
+                    Text("Cancel", color = GunmetalMuted)
+                }
+            },
+        )
+    }
+
+    pendingClearModule?.let { mod ->
+        AlertDialog(
+            onDismissRequest = { pendingClearModule = null },
+            containerColor = CarbonSurface,
+            title = {
+                Text(
+                    if (dtcClearLocked) "DTC Clear Lock Is ON" else "Clear ${mod.id} Fault Memory?",
+                    color = PureWhite,
+                )
+            },
+            text = {
+                Text(
+                    if (dtcClearLocked) {
+                        "Unlock DTC Clear Safety Lock in ECU Controls or Settings before clearing ${mod.name} (${mod.txHeader})."
+                    } else {
+                        "Sends UDS 14 FF FF FF once to ${mod.name} (${mod.txHeader}→${mod.rxHeader}) and flushes the adapter buffer. Keep ignition ON, engine OFF."
+                    },
+                    color = SteelSilver,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingClearModule = null
+                        if (dtcClearLocked) onOpenEcuControls() else onClearModuleDtcs(mod)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                    ),
+                ) {
+                    Text(
+                        if (dtcClearLocked) "Open ECU Locks" else "Clear ${mod.id}",
+                        color = if (dtcClearLocked) ObsidianBlack else PureWhite,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearModule = null }) {
+                    Text("Cancel", color = GunmetalMuted)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -503,6 +630,9 @@ private fun SeverityCountPill(label: String, count: Int, color: Color, modifier:
 private fun EcuModuleCard(
     result: EcuModuleScanResult,
     expanded: Boolean,
+    isConnected: Boolean,
+    dtcClearLocked: Boolean,
+    onClearModuleDtcs: () -> Unit,
     onToggleExpand: () -> Unit,
     onAskAi: (String) -> Unit,
 ) {
@@ -674,6 +804,26 @@ private fun EcuModuleCard(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Ask AI Mechanic about ${result.module.id} faults", color = OfficialCyan, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onClearModuleDtcs,
+                            enabled = isConnected,
+                            border = BorderStroke(1.dp, (if (dtcClearLocked) AmberWarning else CrimsonRedline).copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth().testTag("full_scan_clear_${result.module.id}"),
+                        ) {
+                            Icon(
+                                imageVector = if (dtcClearLocked) Icons.Filled.Lock else Icons.Filled.CleaningServices,
+                                contentDescription = null,
+                                tint = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (dtcClearLocked) "Clear ${result.module.id} Faults (Locked)" else "Clear ${result.module.id} Faults (UDS 14)",
+                                color = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }

@@ -99,6 +99,9 @@ fun MotorsportDtcAnalyzerScreen(
     onOpenOpendbc: () -> Unit,
     onOpenExternalAi: (String) -> Unit = {},
     onShareReport: (String) -> Unit,
+    isConnected: Boolean = false,
+    dtcClearLocked: Boolean = true,
+    onOpenClearDtcs: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -268,6 +271,22 @@ fun MotorsportDtcAnalyzerScreen(
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (isConnected || activeDtcs.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = onOpenClearDtcs,
+                                border = BorderStroke(1.dp, (if (dtcClearLocked) AmberWarning else CrimsonRedline).copy(alpha = 0.7f)),
+                                modifier = Modifier.fillMaxWidth().testTag("motorsport_open_clear_dtcs"),
+                            ) {
+                                Text(
+                                    text = if (dtcClearLocked) "Clear DTCs & ECU Locks (Locked)" else "Clear DTCs / Verify Sync (ECU Controls)",
+                                    color = if (dtcClearLocked) AmberWarning else CrimsonRedline,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }

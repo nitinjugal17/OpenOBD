@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%20–%2017%20(API%2024–37)-10D88A?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-00D1FF?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit%20Tests-376%20passing-10D88A?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit%20Tests-389%20passing-10D88A?style=flat-square)
 ![Lint](https://img.shields.io/badge/Android%20Lint-0%20errors-10D88A?style=flat-square)
 
 [Features](#-feature-suite) · [Screenshots](#-screenshots) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Specs](#-documentation) · [GitHub CI & Releases](#-github-ci--releases)
@@ -278,7 +278,7 @@ flowchart LR
 | Layer | Highlights |
 | --- | --- |
 | **UI** | Material 3 Compose, adaptive `NavigationBar` / `NavigationRail`, `WindowInsets.safeDrawing`, custom Canvas gauges & charts |
-| **Domain** | Pure-Kotlin engines covered by 376 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
+| **Domain** | Pure-Kotlin engines covered by 389 JVM & Robolectric unit tests (zero Android coupling inside core math/protocol parsers) |
 | **Data** | Room v4 (`openobd_ai.db`), `EncryptedSharedPreferences` with per-provider isolated API keys, SAF/Photo Picker (no broad storage permissions) |
 | **Hardware** | BLE GATT (with `GATT_SUCCESS`, stale-callback & indication handling), Classic BT SPP, Wi-Fi TCP, `LocationManager` GPS, `AudioRecord` FFT |
 
@@ -314,7 +314,7 @@ keytool -genkeypair -v -keystore debug.keystore \
 ### 3. Install & Test Without a Car
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.aistudio.openobdai.krxmzp/com.example.MainActivity
+adb shell am start -n com.openobd.ai/com.example.MainActivity
 ```
 Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Simulator**.
 
@@ -327,7 +327,7 @@ Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Si
 
 - **Credential Security**: API keys are stored via **AES-256-GCM `EncryptedSharedPreferences`**, **isolated per provider** (switching between Gemini and OpenAI-Compatible never forwards another provider's key), and excluded from cloud backups (`android:allowBackup="false"`).
 - **Archive Safety**: `ecu.zip` / XML imports enforce ZIP-Slip canonical boundary checks (`File.separator`), max entry count (`256`), per-entry cap (`16 MB`), and total extraction cap (`64 MB`).
-- **Release Hardening Applied**: Fixed `LocalMediaPipeEngine` native unload race, BLE GATT stale-callback/indication/sequencing bugs across OBD/Battery/TPMS clients, `AndroidDeviceScanner` dual-scan lifecycle + 15 s timeout, `AndroidAcousticCaptureManager` coroutine cancellation safety, `Elm327ProtocolEngine` strict Mode `04` ack & simulated flash block checks, `ATS0` ISO-TP multi-frame parsing in `DtcDecoder` & `VinAndEcuDecoder`, `LiveDashboardScreen` DPF `Pair` formatting bug, non-US locale decimal bugs (including JSON raw frames), and 3 phone UI layout polish issues (`LIVE TELEMETRY` header, `Official Web` chip, `Imperial` unit chip).
+- **Release Minification & Hardening (`§3.33`)**: Enabled R8 `isMinifyEnabled = true` and `isShrinkResources = true` on `release` (plus local/CI `r8Test` buildType signed with `debugConfig`: **72.7 MB** vs **102.5 MB** debug APK, **~29% smaller**), parameterized `applicationId` (`APP_ID`, default `com.openobd.ai`), `versionCode` (`VERSION_CODE`, default `10000`), and `versionName` (`VERSION_NAME`, default `1.0.0`), exported Room schema JSON (`app/schemas/.../6.json`), removed destructive fallback with catch-up migrations `MIGRATION_1_2`–`MIGRATION_3_4`, refactored `TripTelemetryRecorderController` onto a single `stateLock` + serialized `Dispatchers.IO.limitedParallelism(1)`, moved all `export*Uri` calls onto `Dispatchers.IO`, and extracted `OpenObdAppShell` overlay hosts.
 
 ---
 
@@ -335,8 +335,8 @@ Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Si
 
 | Workflow | Trigger | Output |
 | --- | --- | --- |
-| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 347 unit tests, builds debug APK, runs Android Lint, uploads APK & HTML reports |
-| [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | Git tag `v*.*.*` | Decodes signing secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), tests, builds signed `.apk` & `.aab`, publishes GitHub Release |
+| [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) | Push / PR to `main` | Runs 389 unit tests, builds debug APK, builds R8-minified `r8Test` APK, runs Android Lint, uploads APK & HTML reports |
+| [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) | Git tag `v*.*.*` | Decodes signing secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), tests + `:app:lintRelease`, builds signed R8-minified `.apk` & `.aab` with tag-derived `VERSION_NAME`/`VERSION_CODE`, publishes GitHub Release |
 
 See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete setup guide for GitHub Secrets, branching, PR checks, and cutting releases.
 

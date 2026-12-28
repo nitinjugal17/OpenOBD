@@ -88,12 +88,13 @@ object Vehicle360Synthesizer {
         }.getOrDefault(emptyList())
         val topGen = cpxGens.firstOrNull()
         val socketHint = cpxGens.firstOrNull { it.socketSpot != null }?.socketSpot?.label.orEmpty()
-        val engineSummary = topGen?.engines?.let { e ->
-            listOfNotNull(
-                e.petrol.takeIf { it.isNotBlank() }?.let { "Petrol: $it" },
-                e.diesel.takeIf { it.isNotBlank() }?.let { "Diesel: $it" },
-            ).joinToString(" · ")
-        }.orEmpty()
+        val engineSummary = buildList {
+            topGen?.powertrainSummary?.takeIf { it.isNotBlank() && it != "Unknown" }?.let { add("Powertrain: $it") }
+            topGen?.engines?.let { e ->
+                e.petrol.takeIf { it.isNotBlank() }?.let { add("Petrol: $it") }
+                e.diesel.takeIf { it.isNotBlank() }?.let { add("Diesel: $it") }
+            }
+        }.joinToString(" · ")
         val dimensionsSummary = topGen?.dimensions?.let { d ->
             buildList {
                 if (d.lengthMm > 0 && d.widthMm > 0) add("${d.lengthMm}×${d.widthMm}×${d.heightMm} mm")
@@ -116,7 +117,7 @@ object Vehicle360Synthesizer {
                 caruspexRepository?.loadRecallsForBrand(
                     brand = makeHint,
                     modelFilter = modelHint.substringBefore(' ').trim(),
-                    yearFilter = vinDecode?.modelYear ?: 0,
+                    yearFilter = modelYear ?: 0,
                     limit = 10,
                 ).orEmpty()
             } else emptyList()

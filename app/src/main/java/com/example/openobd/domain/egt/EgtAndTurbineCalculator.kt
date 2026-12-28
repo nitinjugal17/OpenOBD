@@ -50,15 +50,15 @@ class EgtAndTurbineCalculator(
         isSimulation: Boolean = false,
     ): EgtTelemetrySample {
         val cfg = config.normalized()
-        val rpm = (snapshot.rpm ?: 800.0).coerceIn(300.0, 9500.0)
-        val loadPct = (snapshot.engineLoadPercent ?: 25.0).coerceIn(0.0, 100.0)
-        val throttlePct = (snapshot.throttlePercent ?: 12.0).coerceIn(0.0, 100.0)
-        val iatC = (snapshot.intakeAirTempC ?: 30.0).coerceIn(-30.0, 110.0)
-        val baroKpa = (bundle.baroKpa ?: cfg.ambientPressureKpa).coerceIn(60.0, 110.0)
-        val mapKpa = (snapshot.mapKpa ?: (baroKpa * (0.32 + 0.68 * loadPct / 100.0))).coerceIn(15.0, 420.0)
+        val rpm = (snapshot.rpm?.takeIf { it.isFinite() } ?: 800.0).coerceIn(300.0, 9500.0)
+        val loadPct = (snapshot.engineLoadPercent?.takeIf { it.isFinite() } ?: 25.0).coerceIn(0.0, 100.0)
+        val throttlePct = (snapshot.throttlePercent?.takeIf { it.isFinite() } ?: 12.0).coerceIn(0.0, 100.0)
+        val iatC = (snapshot.intakeAirTempC?.takeIf { it.isFinite() } ?: 30.0).coerceIn(-30.0, 110.0)
+        val baroKpa = (bundle.baroKpa?.takeIf { it.isFinite() } ?: cfg.ambientPressureKpa).coerceIn(60.0, 110.0)
+        val mapKpa = (snapshot.mapKpa?.takeIf { it.isFinite() } ?: (baroKpa * (0.32 + 0.68 * loadPct / 100.0))).coerceIn(15.0, 420.0)
 
         // 1) Airflow: prefer real MAF (0110), else Speed-Density estimate
-        val rawMaf = snapshot.mafGramsPerSec?.takeIf { it > 0.2 }
+        val rawMaf = snapshot.mafGramsPerSec?.takeIf { it.isFinite() && it > 0.2 }
         val (airflowGps, isAirflowEstimated) = if (rawMaf != null) {
             rawMaf to false
         } else {
@@ -71,8 +71,8 @@ class EgtAndTurbineCalculator(
             ) to true
         }
 
-        // 2) Lambda / AFR: prefer Mode 0144, else derive from STFT/LTFT + high-load enrichment
-        val directLambda = bundle.commandedLambda?.takeIf { it in 0.55..1.85 }
+        // 2) Lambda / AFR: prefer Mode 0144 (allowing lean diesel λ up to 3.6), else derive from STFT/LTFT + high-load enrichment
+        val directLambda = bundle.commandedLambda?.takeIf { it in 0.55..3.6 }
         val (lambda, isLambdaEstimated) = if (directLambda != null) {
             directLambda to false
         } else {

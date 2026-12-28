@@ -70,6 +70,11 @@ object IndianAndGlobalVehicleDatabase {
         "MEX" to "Volkswagen / Škoda India",
         "MZ7" to "MG Motor India",
         "MCA" to "Fiat / Jeep India",
+        "MAJ" to "Ford India",
+        "MZZ" to "Citroën India",
+        "MBR" to "Mercedes-Benz India",
+        "MB7" to "Mahindra Reva EV",
+        "MBX" to "Piaggio India",
         "MCB" to "General Motors India",
         "MA6" to "Chevrolet India",
         "MA7" to "Mitsubishi / Hindustan Motors",
@@ -124,7 +129,7 @@ object IndianAndGlobalVehicleDatabase {
         "ZAC" to "Jeep / Fiat",
         "ZFA" to "Fiat",
         "VR3" to "Peugeot",
-        "VX1" to "Citroën / Stellantis",
+        "VX1" to "Yugo / Zastava",
     )
 
     val indianPrefixFallback: Map<String, String> = mapOf(
@@ -215,13 +220,36 @@ object IndianAndGlobalVehicleDatabase {
             typicalSuppliers = "Bosch / Delphi / Volvo Group",
             diagnosticNotes = "Commercial platforms may run 250k CAN; ensure battery supply is 24V-rated adapter safe before plugging in!",
         ),
+        "Ford India" to IndianMarketProfile(
+            brandName = "Ford India",
+            commonCompliance = "India BS4 / BS6 (EcoBoost / TDCi)",
+            typicalSuppliers = "Bosch / Continental / Delphi",
+            diagnosticNotes = "EcoSport/Endeavour/Figo use standard 11-bit CAN 500k (ATSP6) with rich Mode 01/09 and ABS/BCM UDS coverage (0x760/0x726).",
+        ),
+        "Fiat / Jeep India" to IndianMarketProfile(
+            brandName = "Fiat / Jeep India",
+            commonCompliance = "India BS6 / BS6.2 (Multijet / Turbo Petrol)",
+            typicalSuppliers = "Magneti Marelli / Bosch",
+            diagnosticNotes = "Compass/Meridian/Linea/Punto use CAN 11/500 or 29-bit CAN; newer Jeep platforms employ a Security Gateway (SGW) for writes.",
+        ),
+        "Citroën India" to IndianMarketProfile(
+            brandName = "Citroën India",
+            commonCompliance = "India BS6.2 (PureTech / ë-C3 EV)",
+            typicalSuppliers = "Bosch / Valeo / Continental",
+            diagnosticNotes = "C3/C3 Aircross/Basalt support CAN 11/500 OBD-II; ë-C3 EV exposes minimal emissions PIDs — monitor HV BMS via UDS.",
+        ),
     )
 
     fun lookupIndianProfile(manufacturer: String?): IndianMarketProfile? {
         if (manufacturer.isNullOrBlank()) return null
+        val norm = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(manufacturer).lowercase(java.util.Locale.US)
         return indianProfiles.entries.firstOrNull { (brand, _) ->
-            manufacturer.contains(brand, ignoreCase = true) ||
-                brand.contains(manufacturer.take(5), ignoreCase = true)
+            val normBrand = com.example.openobd.domain.bridge.VehicleMakeNormalizer.normalizeDiacritics(brand).lowercase(java.util.Locale.US)
+            norm.contains(normBrand) ||
+                normBrand.contains(norm.take(5)) ||
+                ("maruti" in norm && "maruti" in normBrand) ||
+                ("skoda" in norm && "skoda" in normBrand) ||
+                ("citroen" in norm && "citroen" in normBrand)
         }?.value
     }
 

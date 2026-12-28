@@ -42,6 +42,20 @@ class AndroidGForceSensorTracker(context: Context) {
     private var gravityInitialized = false
     private var lastEventTsNs: Long = 0L
     private var smoothedHz: Float = 0f
+    @Volatile private var cachedRotation: Int = Surface.ROTATION_0
+    private var displayListenerRegistered = false
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                cachedRotation = runCatching {
+                    displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                }.getOrNull() ?: Surface.ROTATION_0
+            }
+        }
+    }
 
     private val _status = MutableStateFlow(
         GForceSensorStatus(
@@ -94,7 +108,7 @@ class AndroidGForceSensorTracker(context: Context) {
                 az -= gravity[2]
             }
 
-            val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+            val rotation = cachedRotation
             _readings.value = GForceSensorReading(
                 axMps2 = ax,
                 ayMps2 = ay,
@@ -134,6 +148,15 @@ class AndroidGForceSensorTracker(context: Context) {
         gravityInitialized = false
         lastEventTsNs = 0L
         smoothedHz = 0f
+        cachedRotation = runCatching {
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+        }.getOrNull() ?: Surface.ROTATION_0
+        if (!displayListenerRegistered) {
+            runCatching {
+                displayManager?.registerDisplayListener(displayListener, null)
+                displayListenerRegistered = true
+            }
+        }
         val ok = runCatching {
             sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
         }.getOrDefault(false)
@@ -151,6 +174,10 @@ class AndroidGForceSensorTracker(context: Context) {
 
     fun stop() {
         runCatching { sensorManager?.unregisterListener(listener) }
+        if (displayListenerRegistered) {
+            runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+            displayListenerRegistered = false
+        }
         lastEventTsNs = 0L
         smoothedHz = 0f
         _status.value = _status.value.copy(

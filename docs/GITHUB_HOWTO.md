@@ -61,7 +61,7 @@ keytool -genkeypair -v \
 ```bash
 adb devices -l
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.aistudio.openobdai.krxmzp/com.example.MainActivity
+adb shell am start -n com.openobd.ai/com.example.MainActivity
 ```
 
 To test without a car: open **Scanner** → choose a fault scenario → tap **Launch Simulator**.

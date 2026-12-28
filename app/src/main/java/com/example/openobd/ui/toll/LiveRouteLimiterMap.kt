@@ -235,13 +235,18 @@ internal fun LiveRouteLimiterMap(
     val nextTollGateId = liveNavProgress?.nextTollGate?.id
     val passedTollCount = liveNavProgress?.passedTollCount ?: 0
 
-    val pulseTransition = rememberInfiniteTransition(label = "toll_pulse")
-    val tollPulse by pulseTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "toll_pulse_alpha",
-    )
+    val tollPulse = if (nextTollGateId != null) {
+        val pulseTransition = rememberInfiniteTransition(label = "toll_pulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+            label = "toll_pulse_alpha",
+        )
+        animated
+    } else {
+        0.35f
+    }
 
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }

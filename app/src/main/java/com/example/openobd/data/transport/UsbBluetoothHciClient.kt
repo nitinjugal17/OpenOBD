@@ -299,8 +299,16 @@ class UsbBluetoothHciClient(private val context: Context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 if (intent.action != ACTION_USB_BT_PERMISSION) return
-                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                deferred.complete(granted)
+                val extraDevice: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                }
+                if (extraDevice == null || extraDevice.deviceName == target.deviceName) {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    deferred.complete(granted)
+                }
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION_USB_BT_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED)

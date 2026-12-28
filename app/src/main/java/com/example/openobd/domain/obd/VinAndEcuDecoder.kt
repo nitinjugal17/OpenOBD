@@ -68,6 +68,9 @@ object VinAndEcuDecoder {
         // India / China / Australia / South America
         "MAT" to "Tata Motors", "MA1" to "Mahindra", "MA3" to "Maruti Suzuki", "MBH" to "Maruti Suzuki",
         "MAK" to "Honda India", "MAL" to "Hyundai India", "MEE" to "Renault India", "MZB" to "Kia India",
+        "MBJ" to "Toyota Kirloskar India", "MDH" to "Nissan India", "MEX" to "Volkswagen / Škoda India",
+        "MZ7" to "MG Motor India", "MCA" to "Fiat / Jeep India", "MAJ" to "Ford India", "MZZ" to "Citroën India",
+        "MBR" to "Mercedes-Benz India", "MB7" to "Mahindra Reva EV", "MBX" to "Piaggio India",
         "LGX" to "BYD", "LSJ" to "MG Motor", "LSV" to "SAIC-VW", "LVG" to "Toyota China", "LVS" to "Ford China",
         "6G1" to "Holden", "6FP" to "Ford Australia", "6T1" to "Toyota Australia",
         "9BW" to "Volkswagen Brazil", "9BG" to "Chevrolet Brazil", "9BF" to "Ford Brazil", "9BD" to "Fiat Brazil",
@@ -96,12 +99,14 @@ object VinAndEcuDecoder {
     )
 
     fun parseSupportedMode09Pids(rawResponse: String): Set<Int> {
-        val cleaned = rawResponse.uppercase(java.util.Locale.US).replace("SEARCHING...", "").replace(Regex("[^0-9A-F]"), "")
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.trim().startsWith("7F")) return emptySet()
+        val cleaned = upper.replace("SEARCHING...", "").replace(Regex("[^0-9A-F]"), "")
         val idx = cleaned.indexOf("4900")
         if (idx < 0 || cleaned.length < idx + 12) return emptySet()
-        // Handle optional frame count byte ("490001XXXXXXXX") or direct ("4900XXXXXXXX")
         val after = cleaned.substring(idx + 4)
-        val maskHex = if (after.length >= 10 && after.startsWith("01")) after.substring(2, 10) else after.take(8)
+        // Strip optional 1-byte item count (01) ONLY when payload is 5+ bytes (count + 4-byte bitmask)
+        val maskHex = if (after.length == 10 && after.startsWith("01")) after.substring(2, 10) else after.take(8)
         if (maskHex.length < 8) return emptySet()
         val mask = maskHex.toLongOrNull(16) ?: return emptySet()
         val out = mutableSetOf<Int>()
@@ -114,8 +119,9 @@ object VinAndEcuDecoder {
     /**
      * Parses a 17-character VIN from Mode 09 PID 02 across:
      * - ISO 15765-4 CAN multi-frame (`014 0: 49 02 01 ... 1: ... 2: ...`)
-     * - Stripped hex stream (`490201...`)
-     * - ISO 9141-2 / KWP2000 multi-line (`49 02 01 00 00 00 31 ... 49 02 02 ...`)
+     * - Raw ISO-TP FF/CF with headers (`7E8 10 14 49 02 01 ...`, `18DAF110 10 14 ...`)
+     * - Stripped hex stream (`490201...` or `4902<17 bytes>`)
+     * - ISO 9141-2 / KWP2000 multi-line (`49 02 01 ... 49 02 02 ...`)
      */
     fun decodeVinResponse(rawResponse: String): DecodedVinInfo? {
         if (rawResponse.isBlank()) return null
@@ -132,14 +138,40 @@ object VinAndEcuDecoder {
             .map { it.toChar() }
             .joinToString("")
             .uppercase(java.util.Locale.US)
+            .replace(Regex("\\s+"), "")
 
         val vinMatch = Regex("[A-HJ-NPR-Z0-9]{17}").find(ascii) ?: return null
         return decodeVinString(vinMatch.value, sourceCommand = "0902")
     }
 
-    fun decodeVinString(rawVin: String, sourceCommand: String = "0902"): DecodedVinInfo? {
-        val vin = rawVin.trim().uppercase(java.util.Locale.US).filter { it in validVinChars }
-        if (vin.length != 17) return null
+    /** Decodes a 17-character VIN from UDS ReadDataByIdentifier `22F190` (`62 F1 90 ...`). */
+    fun decodeUdsVinResponse(rawResponse: String): DecodedVinInfo? {
+        if (rawResponse.isBlank()) return null
+        val upper = rawResponse.uppercase(java.util.Locale.US)
+        if (upper.contains("NO DATA") || upper.contains("ERROR") || upper.contains("DISCONNECTED") ||
+            upper.contains("TIMEOUT") || upper.contains("STOPPED")
+        ) {
+            return null
+        }
+        val stream = stripIsoTpAndCanFraming(upper)
+        val idx = stream.indexOf("62F190")
+        if (idx < 0) return null
+        val hexPayload = stream.substring(idx + 6)
+        val chars = StringBuilder()
+        var i = 0
+        while (i + 1 < hexPayload.length) {
+            val b = hexPayload.substring(i, i + 2).toIntOrNull(16)
+            if (b != null && b in 0x21..0x7E) chars.append(b.toChar())
+            i += 2
+        }
+        val match = Regex("[A-HJ-NPR-Z0-9]{17}").find(chars.toString().uppercase(java.util.Locale.US)) ?: return null
+        return decodeVinString(match.value, sourceCommand = "22F190")
+    }
+
+    fun decodeVinString(rawVin: String, sourceCommand: String = "0902", skipModelYear: Boolean = false): DecodedVinInfo? {
+        val trimmed = rawVin.trim().uppercase(java.util.Locale.US)
+        if (trimmed.length != 17 || trimmed.any { it !in validVinChars }) return null
+        val vin = trimmed
 
         val wmi = vin.substring(0, 3)
         val manufacturer = IndianAndGlobalVehicleDatabase.indianAndExtraWmis[wmi]
@@ -148,7 +180,12 @@ object VinAndEcuDecoder {
             ?: wmiPrefixFallback[vin.substring(0, 2)]
             ?: "Unknown Manufacturer ($wmi)"
         val region = decodeRegion(vin[0])
-        val modelYear = decodeModelYear(vin[9])
+        // Maruti Suzuki MBH & Nissan India MDH use non-year character at pos 10 (Caruspex yearRule==2)
+        val modelYear = if (skipModelYear || wmi in setOf("MBH", "MDH")) {
+            null
+        } else {
+            decodeModelYear(vin[9], vin[6])
+        }
         val plantCode = vin[10].toString()
         val serial = vin.substring(11, 17)
         val checkValid = validateCheckDigit(vin)
@@ -232,26 +269,72 @@ object VinAndEcuDecoder {
         return payload.take(8).takeIf { it.length == 8 && it != "00000000" }
     }
 
-    private fun extractMode09AsciiBytes(upperRaw: String, pidHex: String): List<Int> {
-        // Strip ISO-TP frame headers like `014 `, `0:`, `1:`, `2:` and spaces/newlines
-        val sanitized = upperRaw
-            .replace("SEARCHING...", " ")
-            .replace(Regex("\\b0[0-9A-F]{2}\\b"), " ")
-            .replace(Regex("\\b[0-9A-F]:"), " ")
-            .replace(Regex("[^0-9A-F]"), "")
+    /** Strips CAN arbitration headers, ELM multi-frame counters (`014`, `0:`), and raw ISO-TP FF/CF PCI bytes. */
+    fun stripIsoTpAndCanFraming(upperRaw: String): String {
+        val negRespLine = Regex("""^(?:7[0-9A-F]{2}|18DAF1[0-9A-F]{2})?(?:03)?7F(?:09|22)[0-9A-F]{2}""")
+        val canHeaderPrefix = Regex("""^(18DAF1[0-9A-F]{2}|7[0-9A-F]{2})(?:\s+|(?=[0-9A-F]{6,}))""")
+        val elmIndexPrefix = Regex("""^[0-9A-F]{1,2}:\s*""")
 
+        val lines = upperRaw
+            .replace("SEARCHING...", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .map { it.trim() }
+            .filter { line ->
+                if (line.isEmpty() || line.startsWith("NO DATA") || line.startsWith("7F")) return@filter false
+                val compact = line.replace(Regex("\\s+"), "")
+                !negRespLine.containsMatchIn(compact)
+            }
+
+        val firstEcuId = lines.firstNotNullOfOrNull { canHeaderPrefix.find(it)?.groupValues?.get(1) }
+        val buf = StringBuilder()
+        for (rawLine in lines) {
+            var line = rawLine
+            val lineIdMatch = canHeaderPrefix.find(line)
+            if (lineIdMatch != null) {
+                val id = lineIdMatch.groupValues[1]
+                // Avoid concatenating two different ECUs answering the same broadcast request
+                if (firstEcuId != null && id != firstEcuId) continue
+                line = line.substring(lineIdMatch.value.length).trim()
+            }
+            // Strip ELM327 length line ("014") or inline prefix ("0: ", "1: ", "2: ")
+            if (Regex("^0[0-9A-F]{2}$").matches(line)) continue
+            val hadElmIndex = elmIndexPrefix.containsMatchIn(line)
+            if (hadElmIndex) {
+                line = line.replaceFirst(elmIndexPrefix, "")
+            }
+            val noSpace = line.replace(Regex("[^0-9A-F]"), "")
+            if (noSpace.isEmpty()) continue
+            // Strip raw ISO-TP First-Frame PCI ("10XX") or Consecutive-Frame PCI ("21".."2F") when 8-byte CAN frame.
+            // Skip raw CF stripping when ELM already emitted an explicit "N:" index (otherwise data byte 0x20..0x2F is dropped!).
+            val strippedPci = when {
+                !hadElmIndex && noSpace.length >= 10 && noSpace.startsWith("10") &&
+                    (noSpace.substring(4).startsWith("49") || noSpace.substring(4).startsWith("62")) ->
+                    noSpace.substring(4)
+                !hadElmIndex && noSpace.length in 10..16 && Regex("^2[0-9A-F]").containsMatchIn(noSpace) &&
+                    buf.isNotEmpty() && !noSpace.startsWith("49") && !noSpace.startsWith("62") ->
+                    noSpace.substring(2)
+                else -> noSpace
+            }
+            buf.append(strippedPci)
+        }
+        return buf.toString()
+    }
+
+    private fun extractMode09AsciiBytes(upperRaw: String, pidHex: String): List<Int> {
+        val sanitized = stripIsoTpAndCanFraming(upperRaw)
         val marker = "49$pidHex"
         val idx = sanitized.indexOf(marker)
         if (idx < 0) return emptyList()
 
-        // Drop "49XX" and the 1-byte message count (e.g. "01")
         val afterMarker = sanitized.substring(idx + 4)
-        val hexPayload = if (afterMarker.length >= 4 && afterMarker.startsWith("01")) {
+        // Skip 1-byte item count (01..0A) ONLY when count byte is present (e.g., 490201 + 17 ASCII bytes = 36 hex chars; raw 4902 + 17 bytes = 34 chars)
+        val hexPayload = if (afterMarker.length >= 36 && afterMarker.startsWith("01")) {
             afterMarker.substring(2)
-        } else if (afterMarker.length >= 2) {
+        } else if (pidHex != "02" && afterMarker.length >= 4 && afterMarker.substring(0, 2).toIntOrNull(16) in 1..9) {
             afterMarker.substring(2)
         } else {
-            return emptyList()
+            afterMarker
         }
 
         // Parse pairs of hex digits, skipping repeated "49XX02", "49XX03" headers if ISO 9141/KWP multi-line
@@ -365,6 +448,7 @@ object VinAndEcuDecoder {
         val hex = stripHeader(rawResponse, "4151") ?: return null
         val code = hex.take(2).toIntOrNull(16) ?: return null
         return when (code) {
+            0 -> null // Not available per SAE J1979 — allow callers to fall back to 0101 CI bit / PID fingerprint
             1 -> "Gasoline"
             2 -> "Methanol"
             3 -> "Ethanol (E85)"
@@ -380,13 +464,28 @@ object VinAndEcuDecoder {
             13 -> "Bifuel (CNG)"
             14 -> "Bifuel (Propane)"
             15 -> "Bifuel (Electric)"
+            16 -> "Bifuel (Electric & Combustion)"
             17 -> "Hybrid (Gasoline)"
             18 -> "Hybrid (Ethanol)"
             19 -> "Hybrid (Diesel)"
             20 -> "Hybrid (Electric)"
-            23 -> "Hybrid (Regenerative)"
+            21 -> "Hybrid (Electric & Combustion)"
+            22 -> "Hybrid (Regenerative)"
+            23 -> "Bifuel (Diesel)"
             else -> "Fuel Code $code"
         }
+    }
+
+    /** Mode `0152` — Ethanol fuel percentage (`A * 100 / 255`). */
+    fun decodeEthanolPercent(rawResponse: String): Double? {
+        val v = decodeOneByteUInt("4152", rawResponse) ?: return null
+        return (v * 100.0 / 255.0).coerceIn(0.0, 100.0)
+    }
+
+    /** Mode `015B` — Hybrid/EV battery pack remaining life / SOC (`A * 100 / 255`). */
+    fun decodeHybridBatteryPct(rawResponse: String): Double? {
+        val v = decodeOneByteUInt("415B", rawResponse) ?: return null
+        return (v * 100.0 / 255.0).coerceIn(0.0, 100.0)
     }
 
     fun decodeTwoByteUInt(expectedHeader: String, rawResponse: String): Int? {
@@ -421,24 +520,30 @@ object VinAndEcuDecoder {
     }
 
     /**
-     * Identifies CAN responder ECU IDs from an `ATH1` response to `0100`.
+     * Identifies CAN responder ECU IDs from an `ATH1` response to `0100` (and optional UDS sweeps).
      */
     fun parseDetectedCanModules(rawWithHeaders: String): List<String> {
         val found = linkedSetOf<String>()
         val upper = rawWithHeaders.uppercase(java.util.Locale.US)
-        val idMatches = Regex("(?:^|\\s)(7E[8-F]|18DAF1[0-9A-F]{2})").findAll(upper)
+        val idMatches = Regex("""(?:^|[\r\n\s])(18DAF1[0-9A-F]{2}|7[0-9A-F]{2})(?=\s|$|[0-9A-F]{6,})""").findAll(upper)
         for (match in idMatches) {
             val id = match.groupValues[1]
             val label = when {
-                id == "7E8" || id.endsWith("10") -> "$id · Engine ECM"
-                id == "7E9" || id.endsWith("18") -> "$id · Transmission TCM"
-                id == "7EA" -> "$id · Hybrid / HV Controller"
-                id == "7EB" -> "$id · Powertrain Aux"
-                id == "7EC" -> "$id · Chassis / Battery"
-                id == "7ED" -> "$id · Brake / ABS Module"
-                id == "7EE" -> "$id · Body / Gateway"
+                id == "7E8" || id == "18DAF110" -> "$id · Engine ECM"
+                id == "7E9" || id == "18DAF118" -> "$id · Transmission TCM"
+                id == "7EA" -> "$id · ABS / ESP / Hybrid Aux"
+                id == "7EB" -> "$id · Airbag / Powertrain Aux"
+                id == "7EC" -> "$id · BMS / EPS / Chassis"
+                id == "7ED" -> "$id · HVAC / Brake Module"
+                id == "7EE" -> "$id · BMS / Body / Gateway"
                 id == "7EF" -> "$id · Auxiliary ECU"
-                else -> "$id · ECU Module"
+                id == "768" -> "$id · ABS / ESC Module"
+                id == "728" -> "$id · Instrument Cluster (IPC)"
+                id == "7A8" -> "$id · Body Control (BCM)"
+                id == "7C8" -> "$id · Body / HVAC Module"
+                id == "7D9" || id == "7DA" || id == "7DC" -> "$id · ADAS / Chassis Module"
+                id == "758" || id == "788" || id == "7B8" -> "$id · Safety / Telematics Module"
+                else -> continue
             }
             found.add(label)
         }

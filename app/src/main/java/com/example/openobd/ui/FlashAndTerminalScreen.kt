@@ -141,6 +141,7 @@ fun FlashAndTerminalScreen(
     onShareTerminalLog: () -> Unit,
     onTogglePollingPause: (Boolean) -> Unit,
     onToggleEcuSettingsLock: (Boolean) -> Unit,
+    onToggleDtcClearLock: (Boolean) -> Unit = {},
     onLoadFirmwareUri: (Uri) -> Unit,
     onLoadSampleFirmware: () -> Unit,
     onCaptureFlashBackup: () -> Unit,
@@ -457,7 +458,9 @@ fun FlashAndTerminalScreen(
 
     // Confirmation gate for WRITE_CAUTION / FLASH_CRITICAL raw terminal commands
     pendingRiskyCommand?.let { (cmd, risk) ->
-        val blockedByLock = lockState.ecuSettingsLocked
+        val compactCmd = cmd.uppercase(java.util.Locale.US).replace(Regex("\\s+"), "")
+        val isDtcClearCmd = compactCmd.startsWith("04") || compactCmd.startsWith("14")
+        val blockedByLock = if (isDtcClearCmd) lockState.dtcClearLocked else lockState.ecuSettingsLocked
         AlertDialog(
             onDismissRequest = { pendingRiskyCommand = null },
             containerColor = CarbonSurface,
@@ -469,7 +472,11 @@ fun FlashAndTerminalScreen(
                         tint = if (risk == CommandRiskLevel.FLASH_CRITICAL) CrimsonRedline else AmberWarning,
                     )
                     Text(
-                        text = if (blockedByLock) "ECU Write Lock Active" else "Confirm ${risk.badge}",
+                        text = when {
+                            blockedByLock && isDtcClearCmd -> "DTC Clear Lock Active"
+                            blockedByLock -> "ECU Write Lock Active"
+                            else -> "Confirm ${risk.badge}"
+                        },
                         color = PureWhite,
                     )
                 }
@@ -489,7 +496,11 @@ fun FlashAndTerminalScreen(
                     )
                     if (blockedByLock) {
                         Text(
-                            text = "Unlock 'ECU Settings & Flash Write Lock' first if you intentionally want to send this command.",
+                            text = if (isDtcClearCmd) {
+                                "Unlock 'DTC Clear Safety Lock' to send $cmd (Mode 04 / UDS 14). Keep ignition ON with engine OFF."
+                            } else {
+                                "Unlock 'ECU Settings & Flash Write Lock' first if you intentionally want to send this command."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = AmberWarning,
                         )
@@ -506,7 +517,11 @@ fun FlashAndTerminalScreen(
                 if (blockedByLock) {
                     Button(
                         onClick = {
-                            onToggleEcuSettingsLock(false)
+                            if (isDtcClearCmd) {
+                                onToggleDtcClearLock(false)
+                            } else {
+                                onToggleEcuSettingsLock(false)
+                            }
                             pendingRiskyCommand = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),

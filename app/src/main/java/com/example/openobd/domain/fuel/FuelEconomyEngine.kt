@@ -95,10 +95,32 @@ data class FuelEconomySnapshot(
  * speed-density estimation from MAP (010B), IAT (010F), and RPM (010C) when MAF is absent.
  */
 class FuelEconomyEngine(
-    private val stoichAfr: Double = 14.7,
-    private val fuelDensityGramsPerLiter: Double = 745.0,
-    private val fallbackDisplacementLiters: Double = 1.8,
+    @Volatile private var stoichAfr: Double = 14.7,
+    @Volatile private var fuelDensityGramsPerLiter: Double = 745.0,
+    @Volatile private var fallbackDisplacementLiters: Double = 1.8,
 ) {
+    @Volatile private var isDieselMode: Boolean = false
+    @Volatile private var isElectricMode: Boolean = false
+    @Volatile private var isHybridMode: Boolean = false
+
+    /** Dynamically adapts AFR, fuel density, displacement, and RPM scoring to the detected vehicle fuel type. */
+    fun configureForFuel(
+        stoichAfr: Double,
+        fuelDensityGramsPerLiter: Double,
+        displacementLiters: Double = fallbackDisplacementLiters,
+        isDiesel: Boolean = false,
+        isElectric: Boolean = false,
+        isHybrid: Boolean = false,
+    ) {
+        this.stoichAfr = stoichAfr.coerceAtLeast(0.0)
+        this.fuelDensityGramsPerLiter = fuelDensityGramsPerLiter.coerceAtLeast(0.0)
+        if (displacementLiters in 0.5..8.5) {
+            this.fallbackDisplacementLiters = displacementLiters
+        }
+        this.isDieselMode = isDiesel
+        this.isElectricMode = isElectric
+        this.isHybridMode = isHybrid
+    }
     private var lastTimestampMs: Long? = null
     private var lastThrottle: Double? = null
     private var tripDistanceKm: Double = 0.0
@@ -126,14 +148,15 @@ class FuelEconomyEngine(
     fun current(): FuelEconomySnapshot = latestSnapshot
 
     fun ingest(snapshot: VehicleHealthSnapshot): FuelEconomySnapshot {
-        val rawMaf = snapshot.mafGramsPerSec?.takeIf { it >= 0.0 }
-        val rpm = snapshot.rpm ?: 0.0
-        val speedKmh = (snapshot.speedKmh ?: 0.0).coerceAtLeast(0.0)
+        val rawMaf = snapshot.mafGramsPerSec?.takeIf { it.isFinite() && it >= 0.0 }
+        val rpm = (snapshot.rpm?.takeIf { it.isFinite() } ?: 0.0).coerceAtLeast(0.0)
+        val speedKmh = (snapshot.speedKmh?.takeIf { it.isFinite() } ?: 0.0).coerceAtLeast(0.0)
 
         var estimatedFromMap = false
         val effectiveMafGps: Double? = when {
+            isHybridMode && rpm < 150.0 -> 0.0
             rawMaf != null -> rawMaf
-            snapshot.mapKpa != null && snapshot.intakeAirTempC != null && rpm > 0.0 -> {
+            snapshot.mapKpa?.isFinite() == true && snapshot.intakeAirTempC?.isFinite() == true && rpm > 0.0 -> {
                 estimatedFromMap = true
                 estimateMafFromSpeedDensity(
                     mapKpa = snapshot.mapKpa,
@@ -144,13 +167,33 @@ class FuelEconomyEngine(
             else -> null
         }
 
-        if (effectiveMafGps == null) {
+        if (isElectricMode) {
+            latestSnapshot = FuelEconomySnapshot(
+                isStationary = speedKmh < STATIONARY_SPEED_KMH,
+                coachingTip = "Electric drive detected — ICE fuel-flow math disabled (monitor kWh/100km via BMS).",
+                hasValidSample = false,
+            )
             return latestSnapshot
         }
 
-        // Textbook gasoline flow: (MAF g/s / 14.7) * 3600 / 745 g/L
-        val fuelFlowLph = ((effectiveMafGps / stoichAfr) * (3600.0 / fuelDensityGramsPerLiter))
-            .coerceIn(0.0, 120.0)
+        if (effectiveMafGps == null || stoichAfr <= 0.1 || fuelDensityGramsPerLiter <= 1.0) {
+            return latestSnapshot
+        }
+
+        // Adjust AFR for diesel excess-air lean burn (λ ~2.8 idle -> ~1.25 full load)
+        val effectiveAfr = if (isDieselMode) {
+            val loadFrac = ((snapshot.engineLoadPercent ?: 25.0) / 100.0).coerceIn(0.0, 1.0)
+            val dieselLambda = (2.8 - 1.55 * loadFrac).coerceIn(1.22, 3.5)
+            stoichAfr * dieselLambda
+        } else {
+            stoichAfr
+        }
+        val fuelFlowLph = if (isHybridMode && rpm < 150.0) {
+            0.0
+        } else {
+            ((effectiveMafGps / effectiveAfr) * (3600.0 / fuelDensityGramsPerLiter))
+                .takeIf { it.isFinite() }?.coerceIn(0.0, 120.0) ?: 0.0
+        }
         val fuelFlowGph = fuelFlowLph * FuelEconomySnapshot.LITERS_TO_US_GAL
 
         val isStationary = speedKmh < STATIONARY_SPEED_KMH
@@ -196,12 +239,15 @@ class FuelEconomyEngine(
             0.8
         }
 
-        // RPM discipline sample (0..1)
+        // RPM discipline sample adapted for diesel vs petrol redlines
+        val rpmBestMax = if (isDieselMode) 2200.0 else 2800.0
+        val rpmMidMax = if (isDieselMode) 3100.0 else 4000.0
+        val rpmHighMax = if (isDieselMode) 4300.0 else 6000.0
         val rpmSampleScore = when {
             rpm <= 300.0 -> 1.0
-            rpm in 301.0..2800.0 -> 1.0
-            rpm in 2800.0..4000.0 -> 1.0 - ((rpm - 2800.0) / 1200.0) * 0.35
-            rpm in 4000.0..6000.0 -> 0.65 - ((rpm - 4000.0) / 2000.0) * 0.45
+            rpm in 301.0..rpmBestMax -> 1.0
+            rpm in rpmBestMax..rpmMidMax -> 1.0 - ((rpm - rpmBestMax) / (rpmMidMax - rpmBestMax)) * 0.35
+            rpm in rpmMidMax..rpmHighMax -> 0.65 - ((rpm - rpmMidMax) / (rpmHighMax - rpmMidMax)) * 0.45
             else -> 0.15
         }.coerceIn(0.0, 1.0)
 

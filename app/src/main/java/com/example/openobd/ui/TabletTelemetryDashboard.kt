@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -178,6 +179,9 @@ internal fun TabletOneScreenDashboard(
     onOpenPerfHub: () -> Unit = {},
     onOpenVehicle360: () -> Unit = {},
     onOpenOneClickDiag: () -> Unit = {},
+    onOpenEcuScreen: () -> Unit = {},
+    onClearDtcs: () -> Unit = {},
+    dtcClearLocked: Boolean = true,
     simpleMode: Boolean = true,
     onToggleSimpleMode: () -> Unit = {},
     onOpenToolHub: () -> Unit = {},
@@ -404,6 +408,7 @@ internal fun TabletOneScreenDashboard(
                                 palette = palette,
                                 onResetTrip = onResetTripEconomy,
                                 onOpenAlerts = onOpenAlertsScreen,
+                                onOpenDtcs = onOpenEcuScreen,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(0.68f),
@@ -492,6 +497,7 @@ internal fun TabletOneScreenDashboard(
                                 palette = palette,
                                 onResetTrip = onResetTripEconomy,
                                 onOpenAlerts = onOpenAlertsScreen,
+                                onOpenDtcs = onOpenEcuScreen,
                                 modifier = Modifier
                                     .weight(0.95f)
                                     .fillMaxHeight(),
@@ -543,6 +549,7 @@ internal fun TabletOneScreenDashboard(
             listOf(
                 TabletDockSpec("Check Car", Icons.Filled.AutoAwesome, TelemetryEmerald, onOpenOneClickDiag, "tablet_dock_simple_check"),
                 TabletDockSpec(if (dtcCount > 0) "Faults ($dtcCount)" else "Fault Codes", Icons.Filled.Warning, if (dtcCount > 0) CrimsonRedline else TelemetryEmerald, onOpenMotorsportDtc, "tablet_dock_simple_faults"),
+                TabletDockSpec(if (dtcClearLocked) "Clear / ECU" else "Clear DTCs", Icons.Filled.Build, if (dtcCount > 0) AmberWarning else OfficialCyan, onOpenEcuScreen, "tablet_dock_simple_ecu"),
                 TabletDockSpec("Driving", Icons.Filled.Dashboard, OfficialCyan, onOpenCockpit, "tablet_dock_simple_drive"),
                 TabletDockSpec("All Tools", Icons.Filled.GridView, palette.textPrimary, onOpenToolHub, "tablet_dock_simple_tools"),
             )

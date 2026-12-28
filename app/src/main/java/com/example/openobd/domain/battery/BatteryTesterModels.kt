@@ -124,6 +124,10 @@ data class CrankingTestResult(
     val durationMs: Long,
     val verdictLabel: String,
     val isHealthy: Boolean,
+    val peakCrankAmpsA: Double? = null,
+    val avgCrankAmpsA: Double? = null,
+    val crankMahUsed: Double? = null,
+    val ampBasisBadge: String = "EST",
 )
 
 data class ChargingTestResult(

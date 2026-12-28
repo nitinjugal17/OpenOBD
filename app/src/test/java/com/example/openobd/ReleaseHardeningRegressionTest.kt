@@ -55,18 +55,22 @@ class ReleaseHardeningRegressionTest {
             raw.version = 4
             raw.close()
 
-            // Re-open with Room v6 using MIGRATION_4_5 + MIGRATION_5_6 (strictly no fallback wipe!)
+            // Re-open with current Room version using ALL_MIGRATIONS (strictly no fallback wipe!)
             val roomDb = Room.databaseBuilder(ctx, OpenObdDatabase::class.java, dbFile.absolutePath)
-                .addMigrations(OpenObdDatabase.MIGRATION_4_5, OpenObdDatabase.MIGRATION_5_6)
+                .addMigrations(*OpenObdDatabase.ALL_MIGRATIONS)
                 .allowMainThreadQueries()
                 .build()
             try {
                 val profile = roomDb.dao().observeVehicleProfile().first()
-                assertNotNull("Existing v4 profile must survive MIGRATION_4_5 -> MIGRATION_5_6", profile)
+                assertNotNull("Existing v4 profile must survive v4 -> v7 migrations", profile)
                 assertEquals("Accord", profile?.model)
                 assertEquals("Preserved note", profile?.notes)
                 assertTrue(roomDb.dao().observeExternalAiResults().first().isEmpty())
                 assertTrue(roomDb.dao().observeCustomPids().first().isEmpty())
+                assertTrue(roomDb.dao().observeVitalTrips().first().isEmpty())
+                assertEquals(0, roomDb.dao().countVitalSnapshots())
+                assertTrue(roomDb.dao().observeElectricalCrankEvents().first().isEmpty())
+                assertTrue(roomDb.dao().observeElectricalTripSummaries().first().isEmpty())
             } finally {
                 roomDb.close()
             }

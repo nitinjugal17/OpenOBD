@@ -62,6 +62,8 @@ data class EcuDeepInfo(
     val runtimeSinceStartSec: Int? = null,
     val supportedMode01Pids: Set<Int> = emptySet(),
     val supportedMode09Pids: Set<Int> = emptySet(),
+    val ethanolPct: Double? = null,
+    val hybridBatteryPct: Double? = null,
     val detectedModules: List<String> = emptyList(),
     val hardwarePartNumber: String? = null,
     val softwareVersion: String? = null,
@@ -120,7 +122,7 @@ enum class EcuLockCapability(val badge: String) {
 }
 
 data class VehicleLockState(
-    val dtcClearLocked: Boolean = false,
+    val dtcClearLocked: Boolean = true,
     val ecuSettingsLocked: Boolean = true,
     val doorsLocked: Boolean? = null,
     val autoLockAtSpeed: Boolean? = null,

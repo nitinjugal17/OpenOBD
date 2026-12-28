@@ -14,11 +14,20 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.openobdai.krxmzp"
+    val appId = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("APP_ID")?.takeIf { it.isNotBlank() }
+      ?: "com.openobd.ai"
+    val appVersionCode = ((findProperty("VERSION_CODE") as String?)
+      ?: System.getenv("VERSION_CODE"))?.toIntOrNull()
+      ?: 10000
+    val appVersionName = (findProperty("VERSION_NAME") as String?)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+      ?: "1.0.0"
+    applicationId = appId
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -44,11 +53,19 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
+    }
+    create("r8Test") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release")
+      // Local/CI R8 verification build signed with debugConfig so minified APKs can be installed
+      // and smoke-tested without requiring the production upload keystore.
+      signingConfig = signingConfigs.getByName("debugConfig")
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
@@ -88,6 +105,18 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Serialize variant KSP tasks so Room never truncates/reads the shared schema JSON concurrently.
+tasks.matching { it.name == "kspReleaseKotlin" }.configureEach {
+  mustRunAfter("kspDebugKotlin")
+}
+tasks.matching { it.name == "kspR8TestKotlin" }.configureEach {
+  mustRunAfter("kspDebugKotlin", "kspReleaseKotlin")
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
@@ -122,6 +151,9 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.pdfbox.android)
+  implementation(libs.droiduvc)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.exoplayer.rtsp)
   // implementation(libs.retrofit)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)

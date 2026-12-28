@@ -961,6 +961,13 @@ private fun LiveAndTestTab(
                             BatteryMetricTile("SAG DROP", "${"%.2f".format(Locale.US, c.sagDropV)} V", AmberWarning, Modifier.weight(1f))
                             BatteryMetricTile("TIME", "${c.durationMs} ms", OfficialCyan, Modifier.weight(1f))
                         }
+                        if (c.peakCrankAmpsA != null) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BatteryMetricTile("PEAK A (${c.ampBasisBadge})", "${"%.0f".format(Locale.US, c.peakCrankAmpsA)} A", AmberWarning, Modifier.weight(1f))
+                                BatteryMetricTile("AVG A", c.avgCrankAmpsA?.let { "${"%.0f".format(Locale.US, it)} A" } ?: "--", PureWhite, Modifier.weight(1f))
+                                BatteryMetricTile("USED mAh", c.crankMahUsed?.let { "${"%.1f".format(Locale.US, it)}" } ?: "--", OfficialCyan, Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }

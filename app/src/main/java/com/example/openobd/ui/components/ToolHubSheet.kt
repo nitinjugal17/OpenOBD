@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.TireRepair
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Icon
@@ -142,14 +143,20 @@ fun ToolHubScreen(
     onOpenOilCheck: () -> Unit = {},
     onOpenTollCheck: () -> Unit = {},
     onOpenCaptureGuide: () -> Unit = {},
+    onOpenEcuControls: () -> Unit = {},
+    onOpenCarXRay: () -> Unit = {},
+    onOpenFogVision: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     var search by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(!simpleMode) }
 
-    val essential = remember(onOpenOneClickDiag, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
+    val essential = remember(onOpenCarXRay, onOpenFogVision, onOpenOneClickDiag, onOpenEcuControls, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
         listOf(
+            ToolHubItem("3D Live Car X-Ray", "Interactive inside/outside car, module power & noise map", Icons.Filled.DirectionsCar, OfficialCyan, { onClose(); onOpenCarXRay() }, "3d car xray model inside outside engine power voltage watts noise mic live"),
+            ToolHubItem("Fog Vision (Internal GPU)", "Real-time fog dehazing, lane assist, night boost & cartoon shaders", Icons.Filled.Visibility, AmberWarning, { onClose(); onOpenFogVision() }, "fog vision dehaze haze mist night boost lane assist cartoon gpu glsl camera"),
             ToolHubItem("Full Health Check", "Checks all 14 car systems in one tap", Icons.Filled.VerifiedUser, TelemetryEmerald, { onClose(); onOpenOneClickDiag() }, "diagnose scan health all check one click"),
+            ToolHubItem("Clear DTCs & ECU Locks", "Erase check-engine codes safely, unlock writes & VIN", Icons.Filled.Lock, CrimsonRedline, { onClose(); onOpenEcuControls() }, "clear dtc erase fault code check engine mil reset lock unlock ecu vin protocol"),
             ToolHubItem("Adapter Setup & Live Capture", "BLE/USB guide, protocol check & raw hex audit", Icons.Filled.Hub, OfficialCyan, { onClose(); onOpenCaptureGuide() }, "ble konnwei vgate veepeak obdlink gatt mtu capture protocol decode sensor hardware setup"),
             ToolHubItem("Safe Pace Guard (GPS)", "Live speed limits, road hazards & smart ETA", Icons.Filled.Shield, OfficialCyan, { onClose(); onOpenTollCheck() }, "toll pace guard gps maps gmap expressway speed limit bump camera signal route eta timing"),
             ToolHubItem("Engine Oil Check (Mobil)", "Sensor health, oil life & capacity for all cars", Icons.Filled.OilBarrel, AmberWarning, { onClose(); onOpenOilCheck() }, "oil mobil mobile change service capacity quantity liter quart filter grade viscosity"),

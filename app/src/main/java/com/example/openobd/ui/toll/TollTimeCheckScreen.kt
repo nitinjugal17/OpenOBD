@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.WbSunny
@@ -73,6 +75,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -162,6 +166,7 @@ fun TollTimeCheckScreen(
     onToggleFullScreen: () -> Unit = {},
     onToggleAlwaysOn: () -> Unit = {},
     onLockScreen: () -> Unit = {},
+    onOpenFogVision: () -> Unit = {},
 ) {
     BackHandler { onClose() }
     val context = LocalContext.current
@@ -187,6 +192,7 @@ fun TollTimeCheckScreen(
     var showChecksDialog by remember { mutableStateOf(false) }
     var showRecorderDialog by remember { mutableStateOf(false) }
     var showDearGormintDialog by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
     var pendingMarkDraft by remember { mutableStateOf<Pair<String, com.example.openobd.domain.deargormint.JoltSeverity>?>(null) }
     var pendingPhotoPath by remember { mutableStateOf<String?>(null) }
 
@@ -285,7 +291,8 @@ fun TollTimeCheckScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val canUseOnePage = maxWidth >= 820.dp
+                val canUseOnePage = maxWidth >= 820.dp && maxHeight >= 600.dp
+                val isCompactHeader = maxWidth < 600.dp
                 val useOnePage = canUseOnePage && !forceScrollMode
                 val activeAnalysis = roadAdvisorState.routeAnalysis ?: session.lastRouteAnalysis
                 val liveRoad = roadAdvisorState.liveRoadAhead
@@ -359,51 +366,90 @@ fun TollTimeCheckScreen(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = onToggleAlwaysOn,
-                            modifier = Modifier.size(40.dp).testTag("pace_guard_always_on_toggle"),
-                        ) {
-                            Icon(
-                                imageVector = if (isAlwaysOn) Icons.Filled.WbSunny else Icons.Outlined.WbSunny,
-                                contentDescription = if (isAlwaysOn) "Turn off always-on screen" else "Keep screen always on",
-                                tint = if (isAlwaysOn) AmberWarning else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleFullScreen,
-                            modifier = Modifier.size(40.dp).testTag("pace_guard_fullscreen_toggle"),
-                        ) {
-                            Icon(
-                                imageVector = if (isFullScreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                contentDescription = if (isFullScreen) "Exit full screen" else "Enter full screen",
-                                tint = if (isFullScreen) OfficialCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = onLockScreen,
-                            modifier = Modifier.size(40.dp).testTag("pace_guard_lock_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = "Lock touch screen",
-                                tint = CrimsonRedline,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                        TextButton(
-                            onClick = { showPickerDialog = true },
-                            modifier = Modifier.testTag("pace_guard_presets_button"),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) {
-                            Text("Presets", color = OfficialCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                        IconButton(
-                            onClick = onReverseCorridor,
-                            modifier = Modifier.size(40.dp).testTag("pace_guard_reverse_button"),
-                        ) {
-                            Icon(Icons.Filled.SwapHoriz, contentDescription = "Swap start and destination", tint = OfficialCyan)
+                        if (!isCompactHeader) {
+                            IconButton(
+                                onClick = onOpenFogVision,
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_fog_vision_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Visibility,
+                                    contentDescription = "Open Fog Vision GPU",
+                                    tint = AmberWarning,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleAlwaysOn,
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_always_on_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isAlwaysOn) Icons.Filled.WbSunny else Icons.Outlined.WbSunny,
+                                    contentDescription = if (isAlwaysOn) "Turn off always-on screen" else "Keep screen always on",
+                                    tint = if (isAlwaysOn) AmberWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleFullScreen,
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_fullscreen_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullScreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    contentDescription = if (isFullScreen) "Exit full screen" else "Enter full screen",
+                                    tint = if (isFullScreen) OfficialCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onLockScreen,
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_lock_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Lock touch screen",
+                                    tint = CrimsonRedline,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            TextButton(
+                                onClick = { showPickerDialog = true },
+                                modifier = Modifier.testTag("pace_guard_presets_button"),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text("Presets", color = OfficialCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(
+                                onClick = onReverseCorridor,
+                                modifier = Modifier.size(40.dp).testTag("pace_guard_reverse_button"),
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, contentDescription = "Swap start and destination", tint = OfficialCyan)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { showPickerDialog = true },
+                                modifier = Modifier.testTag("pace_guard_presets_button"),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text("Presets", color = OfficialCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showHeaderMenu = true },
+                                    modifier = Modifier.size(40.dp).testTag("pace_guard_overflow_menu"),
+                                ) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "More controls", tint = OfficialCyan)
+                                }
+                                DropdownMenu(
+                                    expanded = showHeaderMenu,
+                                    onDismissRequest = { showHeaderMenu = false },
+                                ) {
+                                    DropdownMenuItem(text = { Text("Fog Vision (GPU)") }, leadingIcon = { Icon(Icons.Filled.Visibility, null, tint = AmberWarning) }, onClick = { showHeaderMenu = false; onOpenFogVision() })
+                                    DropdownMenuItem(text = { Text(if (isAlwaysOn) "Always-On: ON" else "Always-On: OFF") }, leadingIcon = { Icon(if (isAlwaysOn) Icons.Filled.WbSunny else Icons.Outlined.WbSunny, null, tint = AmberWarning) }, onClick = { showHeaderMenu = false; onToggleAlwaysOn() })
+                                    DropdownMenuItem(text = { Text(if (isFullScreen) "Exit Full Screen" else "Full Screen") }, leadingIcon = { Icon(if (isFullScreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, null, tint = OfficialCyan) }, onClick = { showHeaderMenu = false; onToggleFullScreen() })
+                                    DropdownMenuItem(text = { Text("Lock Touch Screen") }, leadingIcon = { Icon(Icons.Filled.Lock, null, tint = CrimsonRedline) }, onClick = { showHeaderMenu = false; onLockScreen() })
+                                    DropdownMenuItem(text = { Text("Swap A ↔ B") }, leadingIcon = { Icon(Icons.Filled.SwapHoriz, null, tint = OfficialCyan) }, onClick = { showHeaderMenu = false; onReverseCorridor() })
+                                }
+                            }
                         }
                     }
 
@@ -439,7 +485,7 @@ fun TollTimeCheckScreen(
                         ) {
                             // LEFT COLUMN: Speed Sign + Route/Planner + Hero Pace Verdict + Start/Stop + Buffers
                             Column(
-                                modifier = Modifier.weight(0.46f).fillMaxHeight(),
+                                modifier = Modifier.weight(0.46f).fillMaxHeight().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 LiveSpeedLimitBanner(
@@ -498,9 +544,9 @@ fun TollTimeCheckScreen(
                                     )
                                 }
 
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
                                     Column(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         PaceHeroCard(
@@ -519,7 +565,7 @@ fun TollTimeCheckScreen(
                                             onFindCafe = {
                                                 launchGoogleMapsUrl(context, TollGeoUtils.buildGoogleMapsWaitStopUrl(searchLat, searchLon, "cafe highway food plaza"))
                                             },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                         AutoTollAndRecorderStrip(
                                             recorder = roadAdvisorState.tripRecorder,
