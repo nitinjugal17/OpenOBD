@@ -225,6 +225,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
     val isScreenLocked by vm.isScreenLocked.collectAsStateWithLifecycle()
     val dashboardCustomizerRequest by vm.dashboardCustomizerRequest.collectAsStateWithLifecycle()
     var showTrackExportSheet by remember { mutableStateOf(false) }
+    var showStartupSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
     val gForceUiState by vm.gForceUiState.collectAsStateWithLifecycle()
     val egtUiState by vm.egtUiState.collectAsStateWithLifecycle()
@@ -560,6 +561,7 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                             onOpenCharm = vm::openCharm,
                             onOpenStackHub = vm::openStackHub,
                             onOpenVault = vm::openVault,
+                            onOpenObscura = vm::openObscura,
                             onOpenConnectorHub = vm::openConnectorHub,
                             onOpenMasterReport = vm::openMasterReport,
                             onOpenAllLibsHub = vm::openAllLibsHub,
@@ -861,6 +863,8 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
 
         FederatedStackOverlayHost(vm, openExternalUrl)
 
+        ObscuraOverlayHost(vm, openExternalUrl)
+
         AssetVaultOverlayHost(vm)
 
         ConnectorHubOverlayHost(vm)
@@ -902,6 +906,12 @@ private fun OpenObdAppShell(vm: MainDiagnosticViewModel) {
                 modifier = Modifier.fillMaxSize(),
             )
         }
+
+        com.example.openobd.ui.components.OpenObdStartupSplash(
+            visible = showStartupSplash,
+            onDismiss = { showStartupSplash = false },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -1727,6 +1737,7 @@ private fun IntelligenceAndHubHost(
             onOpenCharm = vm::openCharm,
             onOpenStackHub = vm::openStackHub,
             onOpenVault = vm::openVault,
+            onOpenObscura = vm::openObscura,
             onOpenConnectorHub = vm::openConnectorHub,
             onOpenMasterReport = vm::openMasterReport,
             onOpenAllLibsHub = vm::openAllLibsHub,
@@ -3316,6 +3327,44 @@ private fun FederatedStackOverlayHost(vm: MainDiagnosticViewModel, openExternalU
         onSyncDb = { vm.refreshFederatedTrace() },
         onExportDb = { vm.exportFederatedSqliteDb() },
         onAddUserOemLink = vm::addUserOemIcLink,
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    )
+}
+
+@Composable
+private fun ObscuraOverlayHost(vm: MainDiagnosticViewModel, openExternalUrl: (String) -> Unit) {
+    val isOpen by vm.isObscuraOpen.collectAsStateWithLifecycle()
+    if (!isOpen) return
+    val uiState by vm.obscuraUiState.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val profile by vm.vehicleProfile.collectAsStateWithLifecycle()
+    val detected by vm.detectedVehicle.collectAsStateWithLifecycle()
+    val dtcs by vm.dtcs.collectAsStateWithLifecycle()
+    val label = detected.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+        ?: listOf(profile.year, profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ")
+    com.example.openobd.ui.obscura.ObscuraAutomationScreen(
+        uiState = uiState,
+        config = settings.obscuraConfig,
+        embeddedConfig = settings.embeddedObscuraConfig,
+        embeddedStatus = vm.embeddedObscuraStatus.collectAsStateWithLifecycle().value,
+        vehicleLabel = label,
+        topDtcCode = dtcs.firstOrNull()?.code.orEmpty(),
+        onSaveConfig = vm::saveObscuraConfig,
+        onToggleEmbeddedServer = vm::toggleEmbeddedObscuraServer,
+        onUpdateEmbeddedConfig = vm::updateEmbeddedObscuraConfig,
+        onRotateEmbeddedToken = vm::rotateEmbeddedObscuraToken,
+        onProbeServer = vm::probeObscuraServer,
+        onRefreshTargets = vm::refreshObscuraTargets,
+        onToggleTarget = vm::toggleObscuraTarget,
+        onRunCheckAll = vm::runObscuraCheckAll,
+        onPullDiscovered = vm::pullObscuraDiscovered,
+        onRunSearch = vm::runObscuraSearch,
+        onOpenVault = vm::openVault,
+        onOpenExternalUrl = openExternalUrl,
+        onShowMessage = vm::showUiMessage,
+        onClose = vm::closeObscura,
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),

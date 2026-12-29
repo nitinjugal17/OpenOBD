@@ -152,6 +152,7 @@ fun ToolHubScreen(
     onOpenCharm: () -> Unit = {},
     onOpenStackHub: () -> Unit = {},
     onOpenVault: () -> Unit = {},
+    onOpenObscura: () -> Unit = {},
     onOpenConnectorHub: () -> Unit = {},
     onOpenMasterReport: () -> Unit = {},
     onOpenAllLibsHub: () -> Unit = {},
@@ -160,8 +161,9 @@ fun ToolHubScreen(
     var search by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(!simpleMode) }
 
-    val essential = remember(onOpenCarXRay, onOpenFogVision, onOpenAndroidAuto, onOpenMechObdium, onOpenVpicGuides, onOpenCharm, onOpenStackHub, onOpenVault, onOpenConnectorHub, onOpenMasterReport, onOpenAllLibsHub, onOpenOneClickDiag, onOpenEcuControls, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
+    val essential = remember(onOpenCarXRay, onOpenFogVision, onOpenAndroidAuto, onOpenMechObdium, onOpenVpicGuides, onOpenCharm, onOpenStackHub, onOpenVault, onOpenObscura, onOpenConnectorHub, onOpenMasterReport, onOpenAllLibsHub, onOpenOneClickDiag, onOpenEcuControls, onOpenCaptureGuide, onOpenOilCheck, onOpenTollCheck, onOpenFaultCodes, onOpenVehicle360, onOpenCockpit) {
         listOf(
+            ToolHubItem("Obscura Web Automation Hub", "Auto-check & pull manuals/PDFs/PNGs/DBCs via Obscura MCP", Icons.Filled.Search, OfficialCyan, { onClose(); onOpenObscura() }, "obscura mcp headless browser auto pull check pdf png markdown vault search"),
             ToolHubItem("Offline Diagrams & Datasheets Vault", "Cached wiring PNGs, PubChem PNGs, PDF viewer & Share-Back", Icons.Filled.Build, TelemetryEmerald, { onClose(); onOpenVault() }, "vault cache offline diagram pdf datasheet png image share back dbc import"),
             ToolHubItem("Federated 4-Layer Vehicle Stack", "IN↔Global twins · boodmo · PCB ICs · PubChem · SQLite DDL", Icons.Filled.DirectionsCar, OfficialCyan, { onClose(); onOpenStackHub() }, "federated stack 4 layer twin maruti swift suzuki hyundai honda tata mahindra boodmo pubchem nexar digikey pcb ic datasheet"),
             ToolHubItem("All-Libs Hub, Cleanup & Help", "Select & run 18 libs · collated report · safe cleanup · help", Icons.Filled.Build, OfficialCyan, { onClose(); onOpenAllLibsHub() }, "all libs hub unified cleanup verify clear dtc help guide presets"),

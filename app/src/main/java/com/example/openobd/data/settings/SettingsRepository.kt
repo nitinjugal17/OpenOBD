@@ -78,6 +78,10 @@ data class UserSettings(
     val nexarAccessToken: String = "",
     val digikeyClientId: String = "",
     val digikeyAccessToken: String = "",
+    val obscuraConfig: com.example.openobd.domain.obscura.ObscuraConfig =
+        com.example.openobd.domain.obscura.ObscuraConfig(),
+    val embeddedObscuraConfig: com.example.openobd.domain.obscura.EmbeddedObscuraConfig =
+        com.example.openobd.domain.obscura.EmbeddedObscuraConfig(),
 ) {
     fun toCloudAiConfig() = CloudAiConfig(
         provider = cloudProvider,
@@ -179,6 +183,12 @@ class SettingsRepository(context: Context) {
             nexarAccessToken = prefs.getString(KEY_NEXAR_ACCESS_TOKEN, "").orEmpty(),
             digikeyClientId = prefs.getString(KEY_DIGIKEY_CLIENT_ID, "").orEmpty(),
             digikeyAccessToken = prefs.getString(KEY_DIGIKEY_ACCESS_TOKEN, "").orEmpty(),
+            obscuraConfig = com.example.openobd.domain.obscura.ObscuraConfigCodec.decode(
+                prefs.getString(KEY_OBSCURA_CONFIG, null)
+            ),
+            embeddedObscuraConfig = com.example.openobd.domain.obscura.EmbeddedObscuraConfigCodec.decode(
+                prefs.getString(KEY_EMBEDDED_OBSCURA_CONFIG, null)
+            ),
         )
     }
 
@@ -471,6 +481,22 @@ class SettingsRepository(context: Context) {
         )
     }
 
+    fun updateObscuraConfig(config: com.example.openobd.domain.obscura.ObscuraConfig) {
+        val norm = config.normalized()
+        prefs.edit {
+            putString(KEY_OBSCURA_CONFIG, com.example.openobd.domain.obscura.ObscuraConfigCodec.encode(norm))
+        }
+        _settings.value = _settings.value.copy(obscuraConfig = norm)
+    }
+
+    fun updateEmbeddedObscuraConfig(config: com.example.openobd.domain.obscura.EmbeddedObscuraConfig) {
+        val norm = config.normalized()
+        prefs.edit {
+            putString(KEY_EMBEDDED_OBSCURA_CONFIG, com.example.openobd.domain.obscura.EmbeddedObscuraConfigCodec.encode(norm))
+        }
+        _settings.value = _settings.value.copy(embeddedObscuraConfig = norm)
+    }
+
     companion object {
         private const val PREFS_NAME = "openobd_secure_prefs"
         private const val FALLBACK_PREFS_NAME = "openobd_prefs_fallback"
@@ -517,5 +543,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_NEXAR_ACCESS_TOKEN = "nexar_access_token"
         private const val KEY_DIGIKEY_CLIENT_ID = "digikey_client_id"
         private const val KEY_DIGIKEY_ACCESS_TOKEN = "digikey_access_token"
+        private const val KEY_OBSCURA_CONFIG = "obscura_mcp_config_json"
+        private const val KEY_EMBEDDED_OBSCURA_CONFIG = "embedded_obscura_mcp_config_json"
     }
 }

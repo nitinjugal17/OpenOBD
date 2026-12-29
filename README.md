@@ -18,8 +18,8 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%20–%2017%20(API%2024–37)-10D88A?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-00D1FF?style=flat-square&logo=jetpackcompose&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit%20Tests-492%20passing%20(91%20suites)-10D88A?style=flat-square)
-![Lint](https://img.shields.io/badge/Release%20Lint-0%20errors%20·%20109%20warn-10D88A?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit%20Tests-500%20passing%20(93%20suites)-10D88A?style=flat-square)
+![Lint](https://img.shields.io/badge/Release%20Lint-0%20errors%20·%20111%20warn-10D88A?style=flat-square)
 ![Security](https://img.shields.io/badge/Integrity%20Shield-R8%20·%20Cert%20Pin%20·%20Anti--Debug-00D1FF?style=flat-square)
 
 [Features](#-feature-suite) · [Brand & Bharat Emblem](#-brand-identity--made-in-bharat) · [Screenshots](#-screenshots) · [Security & Anti-Tamper](#-security-integrity-shield--anti-repack-protection) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Specs](#-documentation)
@@ -66,6 +66,7 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
         <li><strong>Persistent 8-Table Offline SQLite DB</strong> — <code>federated_vehicle_graph.db</code> linking <code>vehicle_twins</code>, <code>manual_sources</code>, <code>bus_signal_maps</code>, <code>oem_parts</code>, <code>ic_components</code>, <code>part_ic_links</code>, <code>material_specs</code> &amp; <code>dtc_graph_edges</code> with <strong>System Priority</strong> ranking (ECU Pinouts / Powertrain Wiring / Sensor &amp; IC Datasheets) and <code>Export .db</code>.</li>
         <li><strong>Cross-Source Collision &amp; Mismatch Auditor</strong> — detects overlapping CAN arbitration IDs, DLC/extended-frame mismatches across <code>opendbc</code> vs <code>OVCS</code>, model-year gaps, RHD vs LHD warnings &amp; fuel/protocol conflicts.</li>
         <li><strong>Offline Diagrams &amp; Datasheets Vault</strong> — native <code>PdfRenderer</code> &amp; pinch-zoom image viewers, SSRF/HTTPS-downgrade blocked remote pulls, <code>ACTION_SEND</code> Share-Back receiver for <code>HTTP 403</code> portals (<code>cardiagn.com</code>, <code>alldatasheet.com</code>, <code>componentsearchengine.com</code>, <code>matweb.com</code>, <code>boodmo</code>), and canonical <code>filesDir</code> safety.</li>
+        <li><strong>Obscura Web Automation Hub + On-Device Embedded MCP Server</strong> — includes a <strong>toggleable ON/OFF Embedded Obscura-Compatible MCP Server</strong> right inside the app (loopback <code>127.0.0.1</code>, hardened zero-JS-bridge Android System WebView Chromium/V8, 32-byte constant-time Bearer auth, <code>Origin</code> block, smart port fallback, real Markdown/PNG/PDF rendering — zero PC/Docker needed), plus optional external <code>h4ckf0r0day/obscura</code> companion MCP &amp; automatic <strong>Android Direct HTTPS</strong> fallback. Zero stealth/anti-bot bypass — stops cleanly on <code>403</code>/CAPTCHA/login gates with Share-Back.</li>
       </ul>
       <h3>🏎️ Live Telemetry, 3D Car &amp; Safety</h3>
       <ul>
@@ -137,7 +138,7 @@ Most OBD-II apps stop at basic code reading. **OpenOBD AI** combines a hardware-
 > **Real-Vehicle & Binary Protection**: Raw firmware writes (`UDS 0x34 / 0x36`) are blocked on physical vehicles, DTC clearing is gated behind a persistent Safety Lock, and non-debug APKs undergo runtime anti-repack, anti-debug, and anti-hook verification.
 
 ### Compile / Recompile & Anti-Tamper Hardening
-- **R8 Code Shrinking & Repackaging** (`app/proguard-rules.pro`): `isMinifyEnabled = true`, `isShrinkResources = true`, `-allowaccessmodification`, `-repackageclasses ''`, and `-assumenosideeffects` stripping `android.util.Log.v/d` calls from release/R8 builds to minimize reverse-engineering clues and flatten class hierarchies.
+- **R8 Code Shrinking & Obfuscation** (`app/build.gradle.kts`, `app/proguard-rules.pro`): Always enabled in `r8Test` and CI releases (`-PENABLE_R8=true` in `.github/workflows/android-release.yml`; optional on local `release` via `ENABLE_R8`), with `-renamesourcefileattribute SourceFile` and `-assumenosideeffects` stripping `android.util.Log.v/d` calls from minified builds.
 - **Runtime Integrity Guard** (`AppBrandAndIntegrity.kt`, `AppIntegrityGuard.kt`):
   - **Anti-Repack / Signing Cert Pin**: Reads `GET_SIGNING_CERTIFICATES` SHA-256 and compares against build-time `BuildConfig.EXPECTED_CERT_SHA256` (when embedded).
   - **Package ID Lock**: Verifies runtime `packageName == BuildConfig.APPLICATION_ID` to catch cloned packages.
@@ -156,8 +157,8 @@ Pass your upload certificate's 64-character SHA-256 fingerprint when building a 
 # Find your upload keystore SHA-256 (remove colons)
 keytool -list -v -keystore my-upload-key.jks -alias upload
 
-# Build hardened release with pinned certificate
-./gradlew :app:assembleRelease -PEXPECTED_CERT_SHA256=<64-hex-sha256>
+# Build hardened release with R8 enabled and pinned certificate
+./gradlew :app:assembleRelease -PENABLE_R8=true -PEXPECTED_CERT_SHA256=<64-hex-sha256>
 ```
 *(Or export `EXPECTED_CERT_SHA256` as a CI/environment variable — when omitted on local `debug` / `r8Test` builds, the shield displays `DEV / R8TEST` or `WARNING` with no false lockout.)*
 
@@ -347,9 +348,9 @@ flowchart LR
 | Layer | Highlights |
 | --- | --- |
 | **UI** | Material 3 Compose (`Theme.OpenObdAi`), adaptive `NavigationBar` / `NavigationRail`, `WindowInsets.safeDrawing`, custom Canvas gauges, 3D X-Ray & `PdfRenderer` Vault |
-| **Domain** | Pure-Kotlin engines covered by **492 JVM & Robolectric unit tests across 91 suites** (`0` failures) |
+| **Domain** | Pure-Kotlin engines covered by **500 JVM & Robolectric unit tests across 93 suites** (`0` failures) |
 | **Data** | Room (`openobd_ai.db`) + 8-table persistent SQLite graph (`federated_vehicle_graph.db`), AES-256 `EncryptedSharedPreferences`, SAF/Photo Picker |
-| **Security** | `AppIntegrityGuard`, R8 `-repackageclasses ''` + `-allowaccessmodification`, `Log.v/d` stripping, SSRF/HTTPS/canonical path guards |
+| **Security** | `AppIntegrityGuard`, R8 (`ENABLE_R8=true` in CI/`r8Test`), `Log.v/d` stripping, SSRF/HTTPS/loopback-scoped `network_security_config.xml` |
 | **Hardware** | BLE GATT, Classic BT SPP, USB OTG Serial, Wi-Fi TCP, GPS + Accelerometer, Multi-Mic `AudioRecord` FFT, UVC/Wi-Fi Fog Vision |
 
 ---
@@ -390,10 +391,10 @@ adb shell am start -n com.openobd.ai/com.example.MainActivity
 Inside the app, open **Scanner** → pick any fault scenario → tap **Launch Simulator**.
 
 **Latest Verified Build (`HA1Z4ZWP` · Android 16 / SDK 36 · `r8Test`)**
-- Unit tests: **`91` suites / `492` tests / `0` failures / `0` errors / `0` skipped**
-- Release Lint: **`0` errors / `109` warnings / `0` hints** (`0` `IconLauncherShape` warnings)
-- Minified APK: **`84,216,113` bytes** (`561` entries, `0` secret/keystore leaks)
-- Cold launch: **`769 ms`**, **`0` app exceptions / crashes / ANRs**
+- Unit tests: **`93` suites / `500` tests / `0` failures / `0` errors / `0` skipped**
+- Release Lint: **`0` errors / `111` warnings / `0` hints** (`0` `IconLauncherShape` warnings)
+- Minified APK: **`84,298,745` bytes** (`562` entries, `0` secret/keystore leaks)
+- Cold launch: **`921 ms`**, **`0` app exceptions / crashes / ANRs**
 
 ---
 
@@ -410,10 +411,10 @@ See [`docs/GITHUB_HOWTO.md`](docs/GITHUB_HOWTO.md) for the complete guide to Git
 
 ## 📚 Documentation
 
-- **[Product & Engineering Specification](docs/SPEC.md)** — full module specs, protocols, permissions, and audit changelog (through `§3.66`)
+- **[Product & Engineering Specification](docs/SPEC.md)** — full module specs, protocols, permissions, and audit changelog (through `§3.68`)
 - **[Architecture Overview](docs/ARCHITECTURE.md)** — layered Mermaid diagram, concurrency/safety model, and technical debt notes
 - **[GitHub Workflow & Release How-To](docs/GITHUB_HOWTO.md)** — local setup (Windows/macOS/Linux), CI/CD secrets, and release checklist
-- **[Third-Party Notices](THIRD_PARTY_NOTICES.md)** — attribution, provenance disclaimers, and licenses for `HondaDiagnosticSuite`, `OBDb`, `commaai/opendbc`, `OVCS`, `Caruspex`, `OBDex`, `open-mechanic`, `obdium`, `dtc-database`, `gor3a`, `vehicle-db`, `Operation CHARM`, `LEMON Manuals`, `PubChem`, `Crankshaft`, `Fog Vision` & `Dear Gormint`
+- **[Third-Party Notices](THIRD_PARTY_NOTICES.md)** — attribution, provenance disclaimers, and licenses for `HondaDiagnosticSuite`, `OBDb`, `commaai/opendbc`, `OVCS`, `Caruspex`, `OBDex`, `open-mechanic`, `obdium`, `dtc-database`, `gor3a`, `vehicle-db`, `Operation CHARM`, `LEMON Manuals`, `PubChem`, `Crankshaft`, `Fog Vision`, `Dear Gormint` & `Obscura`
 
 ---
 

@@ -14005,6 +14005,310 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // --- Obscura (h4ckf0r0day/obscura, Apache-2.0) Automated Web Check & Asset Pull ---
+    private val obscuraEngine = com.example.openobd.data.obscura.ObscuraAutomationEngine(assetVaultRepository)
+    private val embeddedObscuraServer = com.example.openobd.data.obscura.EmbeddedObscuraMcpServer.getInstance(application)
+    val embeddedObscuraStatus: StateFlow<com.example.openobd.domain.obscura.EmbeddedObscuraStatus> =
+        embeddedObscuraServer.status
+
+    init {
+        val embCfg = settingsRepository.settings.value.embeddedObscuraConfig
+        if (embCfg.enabled && !embeddedObscuraServer.status.value.isRunning) {
+            viewModelScope.launch {
+                val ensured = if (com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.isValidToken(embCfg.bearerToken)) {
+                    embCfg
+                } else {
+                    embCfg.copy(bearerToken = com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.generateSecureTokenHex())
+                        .also { settingsRepository.updateEmbeddedObscuraConfig(it) }
+                }
+                embeddedObscuraServer.start(ensured)
+            }
+        }
+    }
+
+    fun toggleEmbeddedObscuraServer(enabled: Boolean) {
+        val current = settingsRepository.settings.value.embeddedObscuraConfig
+        val ensured = if (enabled && !com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.isValidToken(current.bearerToken)) {
+            current.copy(enabled = true, bearerToken = com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.generateSecureTokenHex())
+        } else {
+            current.copy(enabled = enabled)
+        }
+        settingsRepository.updateEmbeddedObscuraConfig(ensured)
+        viewModelScope.launch {
+            val st = if (enabled) embeddedObscuraServer.start(ensured) else embeddedObscuraServer.stop()
+            val wasEmbedded = _obscuraUiState.value.activeEngineLabel == "EMBEDDED MCP"
+            val nextServerStatus = if (!enabled && wasEmbedded) {
+                com.example.openobd.domain.obscura.ObscuraServerStatus(
+                    connected = false,
+                    serverUrl = settingsRepository.settings.value.obscuraConfig.serverUrl,
+                )
+            } else {
+                _obscuraUiState.value.serverStatus
+            }
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                serverStatus = nextServerStatus,
+                activeEngineLabel = when {
+                    st.isRunning && ensured.autoUseWhenRunning -> "EMBEDDED MCP"
+                    nextServerStatus.connected -> "OBSCURA MCP"
+                    else -> "DIRECT FALLBACK"
+                },
+                lastSummary = st.lastError ?: st.lastEvent,
+            )
+            _uiMessages.tryEmit(if (enabled && st.isRunning) "Embedded MCP server ON (${st.endpointUrl})" else st.lastError ?: "Embedded MCP server OFF")
+        }
+    }
+
+    fun updateEmbeddedObscuraConfig(config: com.example.openobd.domain.obscura.EmbeddedObscuraConfig) {
+        val prev = settingsRepository.settings.value.embeddedObscuraConfig
+        val ensured = if (!com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.isValidToken(config.bearerToken)) {
+            config.copy(bearerToken = com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.generateSecureTokenHex())
+        } else config
+        settingsRepository.updateEmbeddedObscuraConfig(ensured)
+        embeddedObscuraServer.updateRuntimeFlags(ensured)
+        if (ensured.enabled && (prev.port != ensured.port || !embeddedObscuraServer.status.value.isRunning)) {
+            viewModelScope.launch {
+                embeddedObscuraServer.start(ensured)
+            }
+        }
+        _uiMessages.tryEmit("Embedded Obscura settings saved.")
+    }
+
+    fun rotateEmbeddedObscuraToken() {
+        val current = settingsRepository.settings.value.embeddedObscuraConfig
+        val updated = current.copy(bearerToken = com.example.openobd.domain.obscura.EmbeddedMcpHttpProtocol.generateSecureTokenHex())
+        settingsRepository.updateEmbeddedObscuraConfig(updated)
+        embeddedObscuraServer.updateRuntimeFlags(updated)
+        _uiMessages.tryEmit("Rotated embedded MCP Bearer token (old clients disconnected).")
+    }
+    private val _isObscuraOpen = MutableStateFlow(false)
+    val isObscuraOpen: StateFlow<Boolean> = _isObscuraOpen.asStateFlow()
+    private val _obscuraUiState = MutableStateFlow(com.example.openobd.domain.obscura.ObscuraUiState())
+    val obscuraUiState: StateFlow<com.example.openobd.domain.obscura.ObscuraUiState> = _obscuraUiState.asStateFlow()
+    private var obscuraJob: Job? = null
+
+    fun openObscura() {
+        _isObscuraOpen.value = true
+        if (_obscuraUiState.value.targets.isEmpty()) {
+            refreshObscuraTargets()
+        }
+        viewModelScope.launch {
+            val count = assetVaultRepository.listAssets().size
+            _obscuraUiState.value = _obscuraUiState.value.copy(totalVaultedCount = count)
+        }
+    }
+
+    fun closeObscura() {
+        _isObscuraOpen.value = false
+    }
+
+    fun saveObscuraConfig(config: com.example.openobd.domain.obscura.ObscuraConfig) {
+        settingsRepository.updateObscuraConfig(config)
+        val validation = com.example.openobd.domain.obscura.ObscuraUrlPolicy.validateServerUrl(config.serverUrl)
+        _obscuraUiState.value = _obscuraUiState.value.copy(
+            error = validation.exceptionOrNull()?.message,
+        )
+        _uiMessages.tryEmit(
+            if (validation.isSuccess) "Obscura config saved securely." else validation.exceptionOrNull()?.message.orEmpty()
+        )
+    }
+
+    private fun resolveActiveObscuraEndpoint(): Pair<com.example.openobd.domain.obscura.ObscuraConfig, Boolean> {
+        val ext = settingsRepository.settings.value.obscuraConfig
+        val embCfg = settingsRepository.settings.value.embeddedObscuraConfig
+        val embSt = embeddedObscuraServer.status.value
+        return if (embCfg.autoUseWhenRunning && embSt.isRunning && embSt.endpointUrl.isNotBlank()) {
+            ext.copy(
+                serverUrl = embSt.endpointUrl,
+                bearerToken = embCfg.bearerToken,
+                enabled = true,
+                autoPreferObscura = true,
+            ) to true
+        } else {
+            ext to false
+        }
+    }
+
+    fun probeObscuraServer() {
+        val (cfg, isEmb) = resolveActiveObscuraEndpoint()
+        obscuraJob?.cancel()
+        obscuraJob = viewModelScope.launch {
+            _obscuraUiState.value = _obscuraUiState.value.copy(isProbing = true, error = null)
+            val status = obscuraEngine.mcpClient.probeServer(cfg)
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                isProbing = false,
+                serverStatus = status,
+                activeEngineLabel = when {
+                    status.connected && isEmb -> "EMBEDDED MCP"
+                    status.connected -> "OBSCURA MCP"
+                    else -> "DIRECT FALLBACK"
+                },
+                lastSummary = if (status.connected) {
+                    "Connected to ${status.serverName} (${status.latencyMs} ms, ${status.tools.size} tools)."
+                } else {
+                    status.error ?: "Obscura server not reachable — using Android Direct fallback."
+                },
+            )
+        }
+    }
+
+    fun refreshObscuraTargets(
+        partOrIcQuery: String = "",
+        materialQuery: String = "",
+        customUrl: String = "",
+    ) {
+        val prof = vehicleProfile.value
+        val det = _detectedVehicle.value
+        val label = det.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+            ?: listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ")
+        val make = det.make.ifBlank { prof.make }
+        val model = det.model.ifBlank { prof.model }
+        val year = det.year.toIntOrNull() ?: prof.year.toIntOrNull()
+        val dtc = _dtcs.value.firstOrNull()?.code.orEmpty()
+        val targets = com.example.openobd.domain.obscura.ObscuraTargetPlanner.buildTargets(
+            vehicleLabel = label,
+            make = make,
+            year = year,
+            model = model,
+            dtcCode = dtc,
+            partOrIcQuery = partOrIcQuery,
+            materialQuery = materialQuery,
+            customUrl = customUrl,
+        )
+        _obscuraUiState.value = _obscuraUiState.value.copy(targets = targets, error = null)
+    }
+
+    fun toggleObscuraTarget(id: String) {
+        val updated = _obscuraUiState.value.targets.map {
+            if (it.id == id) it.copy(selected = !it.selected) else it
+        }
+        _obscuraUiState.value = _obscuraUiState.value.copy(targets = updated)
+    }
+
+    fun runObscuraCheckAll() {
+        val (cfg, isEmb) = resolveActiveObscuraEndpoint()
+        val targets = _obscuraUiState.value.targets
+        if (targets.none { it.selected }) {
+            _uiMessages.tryEmit("Select at least one web source to check.")
+            return
+        }
+        val prof = vehicleProfile.value
+        val det = _detectedVehicle.value
+        val label = det.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+            ?: listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ")
+        val keywords = listOf(det.make, prof.make, det.model, prof.model, _dtcs.value.firstOrNull()?.code.orEmpty())
+            .filter { it.isNotBlank() }
+
+        obscuraJob?.cancel()
+        obscuraJob = viewModelScope.launch {
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                isRunning = true,
+                progressFraction = 0f,
+                progressLabel = "Starting automated check…",
+                results = emptyList(),
+                error = null,
+            )
+            val results = obscuraEngine.checkAllSelected(
+                config = cfg,
+                targets = targets,
+                vehicleLabel = label,
+                keywords = keywords,
+                isEmbeddedEngine = isEmb,
+                onServerStatus = { st ->
+                    _obscuraUiState.value = _obscuraUiState.value.copy(
+                        serverStatus = st,
+                        activeEngineLabel = when {
+                            st.connected && isEmb -> "EMBEDDED MCP"
+                            st.connected -> "OBSCURA MCP"
+                            else -> "DIRECT FALLBACK"
+                        },
+                    )
+                },
+                onProgress = { idx, total, msg, partial ->
+                    _obscuraUiState.value = _obscuraUiState.value.copy(
+                        progressFraction = if (total > 0) idx.toFloat() / total.toFloat() else 0f,
+                        progressLabel = msg,
+                        results = partial,
+                    )
+                },
+            )
+            val vaultCount = assetVaultRepository.listAssets().size
+            val openCount = results.count { it.gateStatus == com.example.openobd.domain.obscura.ObscuraGateStatus.OPEN }
+            val blockedCount = results.count { it.gateStatus.isBlocked }
+            val savedTotal = results.sumOf { it.savedVaultAssetIds.size }
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                isRunning = false,
+                progressFraction = 1f,
+                progressLabel = "",
+                results = results,
+                totalVaultedCount = vaultCount,
+                lastSummary = "Done: $openCount open · $blockedCount gated/failed · $savedTotal item(s) saved to Vault.",
+            )
+            refreshVaultAssets()
+        }
+    }
+
+    fun pullObscuraDiscovered(resources: List<com.example.openobd.domain.obscura.ObscuraDiscoveredResource>) {
+        if (resources.isEmpty()) return
+        val prof = vehicleProfile.value
+        val det = _detectedVehicle.value
+        val label = det.displayTitle.takeUnless { it == "Undetected Vehicle" }?.ifBlank { null }
+            ?: listOf(prof.year, prof.make, prof.model).filter { it.isNotBlank() }.joinToString(" ")
+        obscuraJob?.cancel()
+        obscuraJob = viewModelScope.launch {
+            _obscuraUiState.value = _obscuraUiState.value.copy(isPullingAssets = true, progressLabel = "Pulling resources to Vault…")
+            val (ok, errs) = obscuraEngine.pullResources(resources, label) { idx, total, msg ->
+                _obscuraUiState.value = _obscuraUiState.value.copy(
+                    progressFraction = if (total > 0) idx.toFloat() / total.toFloat() else 0f,
+                    progressLabel = msg,
+                )
+            }
+            val count = assetVaultRepository.listAssets().size
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                isPullingAssets = false,
+                progressLabel = "",
+                totalVaultedCount = count,
+                lastSummary = "Pulled $ok/${resources.size} asset(s) to Vault" +
+                    if (errs.isNotEmpty()) " · ${errs.size} blocked/skipped" else "",
+            )
+            refreshVaultAssets()
+        }
+    }
+
+    fun runObscuraSearch(rawQuery: String) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return
+        val cfg = settingsRepository.settings.value.obscuraConfig
+        obscuraJob?.cancel()
+        obscuraJob = viewModelScope.launch {
+            _obscuraUiState.value = _obscuraUiState.value.copy(isSearching = true, error = null)
+            val status = if (cfg.enabled && cfg.autoPreferObscura) {
+                obscuraEngine.mcpClient.probeServer(cfg)
+            } else {
+                com.example.openobd.domain.obscura.ObscuraServerStatus(connected = false)
+            }
+            val hits = if (status.connected && status.hasWebSearchTool) {
+                obscuraEngine.mcpClient.webSearch(cfg, q, limit = 10).getOrDefault(emptyList())
+            } else {
+                val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                listOf(
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("LEMON Manuals (1960–2025)", "https://lemon-manuals.la/", "Open static workshop manual archive"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("Operation CHARM (charm.li)", "https://charm.li/", "Open factory wiring & repair archive (1982–2014)"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("iFixit Guides: $q", "https://www.ifixit.com/Search?query=$enc", "DIY repair walkthroughs"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("boodmo OEM Search: $q", "https://boodmo.com/search/$enc/", "Indian OEM part catalog & exploded views"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("CardiagN Search: $q", "https://cardiagn.com/?s=$enc", "Workshop manuals (Share-Back if HTTP 403)"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("PubChem Compound Search: $q", "https://pubchem.ncbi.nlm.nih.gov/#query=$enc", "Open NIH chemical & MSDS specs"),
+                    com.example.openobd.domain.obscura.ObscuraSearchHit("Web Search (DuckDuckGo): $q", "https://duckduckgo.com/?q=$enc", "External browser search"),
+                )
+            }
+            _obscuraUiState.value = _obscuraUiState.value.copy(
+                isSearching = false,
+                serverStatus = status,
+                searchHits = hits,
+                activeEngineLabel = if (status.connected && status.hasWebSearchTool) "OBSCURA SEARCH" else "SMART LINKS",
+            )
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         dragSimJob?.cancel()
@@ -14033,6 +14337,7 @@ class MainDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         stackTraceJob?.cancel()
         stackApiJob?.cancel()
         vaultJob?.cancel()
+        obscuraJob?.cancel()
         androidAutoController.release()
         scanner.release()
         val leftoverTransport = activeTransport

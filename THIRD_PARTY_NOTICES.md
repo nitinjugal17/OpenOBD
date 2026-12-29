@@ -228,3 +228,12 @@ Per the upstream OBDb README & signalset `notice`: if you ship a commercial/publ
 - **Optional User-Key Free-Tier APIs:** **Nexar (Octopart) GraphQL** (`https://api.nexar.com/graphql`) and **DigiKey Product Information v4** (`https://api.digikey.com/products/v4`) — keys stored locally via AES-256-GCM `EncryptedSharedPreferences`.
 - **External Browser Handoffs:** `boodmo` (`boodmo.com`), `CardiagN` (`cardiagn.com`), `AllDataSheet` (`alldatasheet.com`), `SamacSys Component Search Engine` (`componentsearchengine.com`), `MatWeb` (`matweb.com`), `open-vehicle-control-system/dbc` (MIT, GitHub), and `BogGyver/opendbc` (MIT, GitHub). All offline IC entries in `FederatedStackEngine.AUTOMOTIVE_IC_SPECS` are concise engineering reference notes explicitly marked to be verified against official manufacturer datasheets.
 - **Offline Asset Vault (`domain/vault/`, `data/vault/`, `ui/vault/`):** Stores on-demand user-initiated downloads (PubChem 2D structure PNGs, `charm.li` diagram PNGs, MIT `open-vehicle-control-system/dbc` `.dbc` files, user-key Nexar/DigiKey PDFs) and user-imported/shared files locally only (`filesDir/asset_vault/`); zero third-party images, PDFs, or catalogs are bundled in the APK.
+
+---
+
+## Obscura (`h4ckf0r0day/obscura`) — Optional Companion MCP Server Integration
+
+- **Upstream Repository:** <https://github.com/h4ckf0r0day/obscura>
+- **License:** **Apache License 2.0**
+- **Bundled Binaries/Code:** **None.** Zero Obscura executables, Rust crates, or V8 libraries are bundled inside the OpenOBD AI APK.
+- **Integration Behavior:** `domain/obscura/ObscuraModelsAndPlanner.kt`, `data/obscura/ObscuraMcpClient.kt`, `data/obscura/ObscuraAutomationEngine.kt`, and `ui/obscura/ObscuraAutomationScreen.kt` implement a standard Streamable HTTP MCP JSON-RPC 2.0 client (`POST /mcp`, optional encrypted `Authorization: Bearer` token, native zero-`Origin` caller) with polite Android Direct HTTPS fallback when no companion server is configured. OpenOBD AI never enables `--stealth`, fingerprint spoofing, or anti-bot/CAPTCHA evasion; any `HTTP 403`/`401`/`429`, Cloudflare/Turnstile/CAPTCHA, or login gate halts automation immediately and routes the user to visible browser + `ACTION_SEND` Share-Back into the Offline Asset Vault.

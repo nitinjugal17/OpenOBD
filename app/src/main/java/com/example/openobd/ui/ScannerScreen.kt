@@ -138,6 +138,7 @@ fun ScannerScreen(
     onOpenCharm: () -> Unit = {},
     onOpenStackHub: () -> Unit = {},
     onOpenVault: () -> Unit = {},
+    onOpenObscura: () -> Unit = {},
     onOpenConnectorHub: () -> Unit = {},
     onOpenMasterReport: () -> Unit = {},
     onOpenAllLibsHub: () -> Unit = {},
@@ -1038,6 +1039,41 @@ fun ScannerScreen(
                         )
                     }
                     StatusPill("4-LAYER", OfficialCyan, dot = false)
+                }
+            }
+        }
+
+        // Dedicated Home Page shortcut to Obscura Web Automation Hub (h4ckf0r0day/obscura MCP + Direct fallback)
+        item {
+            Surface(
+                color = CarbonSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, OfficialCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenObscura() }
+                    .testTag("scanner_open_obscura"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = OfficialCyan, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Obscura Web Automation Hub",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            "One-tap check & Vault pull via Obscura MCP (or Android Direct) — stops cleanly on 403/CAPTCHA.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GunmetalMuted,
+                        )
+                    }
+                    StatusPill("AUTO-PULL", OfficialCyan, dot = false)
                 }
             }
         }
