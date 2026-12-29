@@ -34,8 +34,8 @@ class ReleaseHardeningAndMigrationTest {
     @Test
     fun buildConfig_usesReleaseDefaultsWithoutPlaceholderAppId() {
         assertEquals("com.openobd.ai", BuildConfig.APPLICATION_ID)
-        assertEquals(10000, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.0", BuildConfig.VERSION_NAME)
+        assertEquals(10001, BuildConfig.VERSION_CODE)
+        assertEquals("10001.0", BuildConfig.VERSION_NAME)
     }
 
     @Test

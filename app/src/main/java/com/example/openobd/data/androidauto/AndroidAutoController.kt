@@ -213,12 +213,12 @@ class AndroidAutoController(
         }
         if (!mgr.hasPermission(target)) {
             val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             } else {
-                0
+                PendingIntent.FLAG_UPDATE_CURRENT
             }
             val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
-            val pi = PendingIntent.getBroadcast(appContext, 0, permIntent, piFlags)
+            val pi = PendingIntent.getBroadcast(appContext, target.deviceId, permIntent, piFlags)
             mgr.requestPermission(target, pi)
             _state.update { it.copy(statusText = "Requesting USB permission for ${target.productName ?: target.deviceName}…") }
             return

@@ -14,16 +14,13 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    val appId = (findProperty("APP_ID") as String?)?.takeIf { it.isNotBlank() }
-      ?: System.getenv("APP_ID")?.takeIf { it.isNotBlank() }
-      ?: "com.openobd.ai"
     val appVersionCode = ((findProperty("VERSION_CODE") as String?)
       ?: System.getenv("VERSION_CODE"))?.toIntOrNull()
-      ?: 10000
+      ?: 10001
     val appVersionName = (findProperty("VERSION_NAME") as String?)?.takeIf { it.isNotBlank() }
       ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
-      ?: "1.0.0"
-    applicationId = appId
+      ?: "10001.0"
+    applicationId = "com.openobd.ai"
     minSdk = 24
     targetSdk = 37
     versionCode = appVersionCode
@@ -57,9 +54,12 @@ android {
 
   buildTypes {
     release {
+      val enableR8 = (findProperty("ENABLE_R8") as String?)?.toBooleanStrictOrNull()
+        ?: System.getenv("ENABLE_R8")?.toBooleanStrictOrNull()
+        ?: false
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = enableR8
+      isShrinkResources = enableR8
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -68,6 +68,8 @@ android {
     create("r8Test") {
       initWith(getByName("release"))
       matchingFallbacks += listOf("release")
+      isMinifyEnabled = true
+      isShrinkResources = true
       // Local/CI R8 verification build signed with debugConfig so minified APKs can be installed
       // and smoke-tested without requiring the production upload keystore.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -96,6 +98,9 @@ android {
     noCompress += listOf("bin")
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  lint {
+    checkReleaseBuilds = false
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

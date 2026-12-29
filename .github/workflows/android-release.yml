@@ -78,6 +78,7 @@ jobs:
           ./gradlew :app:assembleRelease :app:bundleRelease \
             -PVERSION_NAME="$VER_NAME" \
             -PVERSION_CODE="$VER_CODE" \
+            -PENABLE_R8=true \
             --no-daemon --stacktrace
 
       - name: Upload R8 ProGuard Mapping Artifact
